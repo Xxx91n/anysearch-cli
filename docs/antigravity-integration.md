@@ -4,7 +4,7 @@ Verified hosts: **Antigravity CLI (`agy`) 1.2.5** (Windows 11, headless
 `agy -p` probes). We checked the hook contract and the end-to-end adapter on
 2026-09-17. **Antigravity IDE 2.12.2** does not run hooks (we reproduced
 this). On that host the supported surface is the rules fallback
-`.antigravity/rules/anysearch.mdc`. The probe records were removed from the
+`.antigravity/rules/ans.mdc`. The probe records were removed from the
 tree in 3f85fee8, when working notes stopped being tracked, and are not
 republished here; the conclusions below are kept as the known behavior of
 these two host versions at that time.
@@ -132,23 +132,23 @@ What each event does (adapter behavior, verified on the real host):
 
 | Event | Behavior |
 |-------|----------|
-| PreToolUse | Sends `{decision:"allow"}`: an explicit allow, never `{}` (which would deny). For `ans_*` tools it stages the recall preheat to `anysearch-pending.jsonl`. The protojson deny path (`{decision:"deny", reason}` blocks the tool) is proven by a sentinel probe, but this adapter never gates. |
+| PreToolUse | Sends `{decision:"allow"}`: an explicit allow, never `{}` (which would deny). For `ans_*` tools it stages the recall preheat to `ans-pending.jsonl`. The protojson deny path (`{decision:"deny", reason}` blocks the tool) is proven by a sentinel probe, but this adapter never gates. |
 | PostToolUse | For `ans_*` tools: distills from `toolCall.args` (the host sends no tool output), POSTs `/index` to the plugin server (fire-and-forget), and stages the distilled summary. Sends `{}`, the only shape the host accepts. |
 | PreInvocation | When `invocationNum === 0`, `injectSteps[].ephemeralMessage` carries the routing card (verified reaching the transcript). It also flushes staged preheat and distill text. |
 | PostInvocation | Flushes any remaining staged text as `ephemeralMessage`; otherwise sends `{}`. |
 | Stop | `{}`. |
 
-Every hook invocation also ensures `.antigravity/rules/anysearch.mdc` exists
+Every hook invocation also ensures `.antigravity/rules/ans.mdc` exists
 in the workspace. That file is the IDE fallback surface, because this host
 has no SessionStart event. Pending staging lives at
-`<artifactDirectoryPath>/anysearch-pending.jsonl`; it falls back to
+`<artifactDirectoryPath>/ans-pending.jsonl`; it falls back to
 `.antigravity/` when the host sends no artifact dir.
 
 ## 6. Antigravity IDE — rules fallback
 
 The IDE host does not run hooks. We reproduced this on 2.12.2: IDE session
 transcripts show no hook execution. The supported surface is the rules file
-`.antigravity/rules/anysearch.mdc`. Any hook invocation writes it under the
+`.antigravity/rules/ans.mdc`. Any hook invocation writes it under the
 project working directory. If the file has not appeared, run a hook once by
 hand:
 

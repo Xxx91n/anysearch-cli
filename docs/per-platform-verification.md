@@ -43,7 +43,7 @@ The IDE does not run hooks, so its supported surface is the rules fallback.
 
 - [ ] `hooks.json` is registered with Antigravity
 - [ ] There is no SessionStart event, so the `.mdc` file is generated on the first hook call
-- [ ] The fallback file is generated at `.antigravity/rules/anysearch.mdc`
+- [ ] The fallback file is generated at `.antigravity/rules/ans.mdc`
 - [ ] PreToolUse/PreInvocation fires, and preheat runs
 - [ ] PostToolUse/PostInvocation fires, and distill runs
 - [ ] With the server down, the hooks keep going (nothing is blocked)

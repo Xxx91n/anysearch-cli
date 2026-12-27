@@ -108,7 +108,7 @@ flowchart LR
 | Claude Code | 2.1.251 | `.mcp.json` 注册 + `.claude/settings.json` hooks + plugin 骨架 | 真跑过 · [专文](docs/claude-integration.md) |
 | Codex CLI | 0.142.5 | `config.toml` MCP 注册 + `.codex/hooks.json` hooks | 真跑过 · [专文](docs/codex-integration.md) |
 | Antigravity CLI（`agy`） | 1.2.5 | named-hook map `hooks.json`（5 个事件经 argv 传入） | 真跑过（部分范围） · [专文](docs/antigravity-integration.md) |
-| Antigravity IDE | 2.12.2 | `.antigravity/rules/anysearch.mdc` 兜底 | IDE 不执行 hooks（已复现） · [专文](docs/antigravity-integration.md) |
+| Antigravity IDE | 2.12.2 | `.antigravity/rules/ans.mdc` 兜底 | IDE 不执行 hooks（已复现） · [专文](docs/antigravity-integration.md) |
 | DeepSeek Harness（`dsh`） | 0.2.2-rc.1 | 原生注册（`ctx.tools`）+ `dsh-plugin` Cordis bundle | 真跑过（网页对话 + 热重载） · [专文](docs/deepseek-harness-integration.md) |
 
 “已验证”是指在真实宿主里端到端跑过并抓到完整 `stream-json` 对话记录。WindSurf 和 Kiro 是指令型宿主（`ans host connect` 只写一份只读 `SKILL.md`，不接 MCP 也不装钩子），目前还没真机验过。

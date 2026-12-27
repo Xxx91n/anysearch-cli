@@ -1,6 +1,6 @@
 # Configuration and Data Layout (`.ans`)
 
-AnySearch uses two directories: **`~/.ans` for user-level state** and **`<project>/.ans` for project-level state**. Every path is defined once in `packages/store/src/ans-paths.ts` (with two intentional leaf exceptions noted at the end). Earlier versions split state across `~/.anysearch` and `~/.anysearch-cli` (and the same pair inside projects); consolidating under `.ans` removes the guesswork.
+AnySearch uses two directories: **`~/.ans` for user-level state** and **`<project>/.ans` for project-level state**. Every path is defined once in `packages/store/src/ans-paths.ts` (with two intentional leaf exceptions noted at the end). Older layouts are no longer read; see [Scope Notes and Breaking Change](#scope-notes-and-breaking-change).
 
 ## The Two Roots
 
@@ -9,7 +9,7 @@ AnySearch uses two directories: **`~/.ans` for user-level state** and **`<projec
 | User | `~/.ans` | `USERPROFILE` (Windows) or `HOME`, falling back to `os.homedir()` |
 | Project | `<project>/.ans` | Current working directory |
 
-Environment variable names did not change — they all remain `ANS_*` (plus `ANYSEARCH_MODEL_CACHE` for the optional embedding model cache).
+Layout environment variables use the `ANS_*` prefix, including `ANS_MODEL_CACHE` for the optional embedding model cache.
 
 ## Where Each File Lives
 
@@ -17,7 +17,7 @@ Environment variable names did not change — they all remain `ANS_*` (plus `ANY
 
 | Path | Purpose |
 | --- | --- |
-| `anysearch.db` | Persistent SQLite database: sessions, messages, budget ledger, task/process registry, observations |
+| `ans.db` | Persistent SQLite database: sessions, messages, budget ledger, task/process registry, observations |
 | `project-index.db` | Shared project index across all workspaces, keyed by `project_path` |
 | `config.env` | Persisted active domain (`ANS_DOMAIN`) written by `ans domain` |
 | `config.toml` | User-level `[llm]` and `[recall]` configuration |
@@ -31,7 +31,6 @@ Environment variable names did not change — they all remain `ANS_*` (plus `ANY
 | `pi-sessions/` | Append-only conversation records (follows `~/.ans`; placed beside the DB only when `ANS_DB_PATH` is explicitly set) |
 | `attribution-gold-revisions/` | Versioned root for attribution calibration snapshots |
 | `host-wiring/` | Operation logs and pre-write backups for `ans host` |
-| `.layout.json` | Migration record listing what moved from legacy roots, what stayed pending, and why |
 | `.upgrade-pause.json` | Upgrade pause baseline written by `ans upgrade wait` (see [upgrade.md](upgrade.md)) |
 | `.upgrade-history.json` | Last 20 upgrade switch records (from/to versions, timestamp, reconnect list) |
 | `.install-migrations/` | Pre-uninstall snapshots saved before `ans upgrade install --apply` removes legacy packages |
@@ -50,7 +49,7 @@ Environment variable names did not change — they all remain `ANS_*` (plus `ANY
 | `host-wiring/` | Project-level `ans host` operation logs and backups |
 | `domains/` | Custom project domain TOML files; `ans hitl review --allow-url` appends entries here |
 
-Custom domain files previously lived at `<project>/domains/`. They now belong under `<project>/.ans/domains/` and move automatically on the next CLI run in that project. While the old folder is the only one present, AnySearch still reads it, and `ANS_DOMAINS_DIR` overrides both. The built-in `domains/` directory at the repository root is source data for bundled domains and is never moved.
+Custom domain files belong under `<project>/.ans/domains/`, and `ANS_DOMAINS_DIR` overrides that directory. The built-in `domains/` directory at the repository root is source data for bundled domains, not a user directory.
 
 ## Optional Vector Search Model Cache (`~/.ans/models`)
 
@@ -63,8 +62,8 @@ ans memory backfill-vectors   # backfills vectors for existing rows; downloads t
 ```
 
 - On first use, the model downloads from `huggingface.co` and caches under `~/.ans/models`.
-- Set `ANYSEARCH_MODEL_CACHE` to store or read the model cache from a different directory.
-- **Offline machines**: copy an already populated cache directory from a connected machine into `~/.ans/models` (or your `ANYSEARCH_MODEL_CACHE` path).
+- Set `ANS_MODEL_CACHE` to store or read the model cache from a different directory.
+- **Offline machines**: copy an already populated cache directory from a connected machine into `~/.ans/models` (or your `ANS_MODEL_CACHE` path).
 - **Uninstalling**: removing `@anysearch-cli/embedding` cleanly falls back to FTS-only without crashing, and `ans doctor` reports the vector arm as unconfigured (not failed).
 
 ## Credentials Boundary and Permissions (`~/.ans/credentials.json`)
@@ -85,63 +84,17 @@ Security and reliability rules:
 - **Provider and endpoint binding**: every key is bound to one provider, and a model key is also bound to the endpoint it was entered for. If you change the provider or endpoint, the old key is not sent; enter a new one.
 - **OS-native permissions (strict for credentials, best-effort for DB/token)**:
   - Before `~/.ans/credentials.json` is left on disk, AnySearch sets and verifies native OS permissions: mode `0600` on POSIX, and a parsed owner-only Windows DACL on Windows (a POSIX mode is never accepted as a stand-in on Windows). If permissions cannot be enforced, the write fails instead of leaving a world-readable copy.
-  - On Windows, `~/.ans` receives one inheritable owner-only DACL (current user, `SYSTEM`, `Administrators`) so `anysearch.db` and its SQLite sidecars (`-wal`, `-shm`, `-journal`) inherit it. Permissions on the database and `server-token` are best-effort: a failure warns once and surfaces in `ans doctor`, but does not block commands.
+  - On Windows, `~/.ans` receives one inheritable owner-only DACL (current user, `SYSTEM`, `Administrators`) so `ans.db` and its SQLite sidecars (`-wal`, `-shm`, `-journal`) inherit it. Permissions on the database and `server-token` are best-effort: a failure warns once and surfaces in `ans doctor`, but does not block commands.
 - **Corrupted file handling (`[BROKEN]` and `ans auth repair`)**: if `~/.ans/credentials.json` is invalid JSON, has the wrong shape, or contains an unreadable record, `ans auth set` and `ans auth remove` refuse to overwrite it and name the file. `ans auth` marks every unreadable provider as `[BROKEN]` (instead of `not set`) and exits `1`. Run `ans auth repair` to keep the valid records and drop only the corrupted ones.
-
-## Legacy Directory Migration
-
-### User Scope: Automatic on First Run
-
-CLI, MCP, and the plugin server run `ensureAnsLayout()` on startup:
-
-1. Moves files from `~/.anysearch` and `~/.anysearch-cli` into `~/.ans` (rename on the same volume; copy-then-remove across volumes).
-2. **Databases are copied, never renamed**: a running plugin server may hold the database open, and moving the main file out from under its `-wal` corrupts SQLite. AnySearch copies the database using SQLite's online backup (`VACUUM INTO`) and leaves the old file in place as a pre-migration backup.
-3. **Conflicts keep the newer file**: if `~/.ans` already has a file with the same name, AnySearch keeps it, leaves the legacy file untouched, records it under `pending` in `.layout.json`, and prints the conflict to stderr.
-4. Empty legacy directories are removed; non-empty ones stay.
-5. Pending entries are retried on the next run and reported on every run until resolved.
-6. **`.layout.json` is a log, not a one-time flag**: every startup still checks legacy roots, so if an older version of `ans` writes to `~/.anysearch` again, the next run migrates it too.
-
-### Project Scope: On Demand Per Project
-
-AnySearch does not scan your disk for projects. When you run `ans` inside a project, it moves `<project>/.anysearch` and `<project>/.anysearch-cli` into `<project>/.ans` (typically a straight rename; failures retry on the next run without writing a `.layout.json`).
-
-**Exception — project-local databases are never moved**: `project-index.db` belongs in `~/.ans/project-index.db` (partitioned by `project_path`), not inside each project. Any leftover `<project>/.anysearch/project-index.db` is left alone; `ans` explains what it is so you can delete it or point `ANS_PROJECT_DB` at it.
-
-### Read-Only Commands and Hooks
-
-- **Hooks are read-only compatible**: hooks run on the host's hot tool-call path and never migrate directories. They check `.ans` first and fall back to legacy names until you run `ans` once in that project.
-- **Read-only CLI commands skip migration**: `ans upgrade status` and `ans doctor` do not modify the layout before reporting on it; they use read-time fallback instead.
-- **Reads always prefer `.ans`**: every path helper resolves "use `.ans` if present, else legacy path if present, else target `.ans` path." Writes use the same resolved path so a setting never splits across two files.
-- **Conversation records follow `~/.ans`**: `pi-sessions/` lives under `~/.ans` rather than beside the database (unless `ANS_DB_PATH` is explicitly set), so history stays readable even if a database snapshot failed.
-
-## Failure Handling and `.layout.json`
-
-- **Cannot create `~/.ans`** (permissions, full disk): fails immediately and stops the command. Legacy directories stay intact; fix permissions and rerun.
-- **Database snapshot fails**: logs the reason to stderr, keeps reading the legacy DB for this run, records the entry in `.layout.json`, and retries next run.
-- **Single file cannot move** (locked or permission denied): logs each path and reason to stderr, keeps reading from the old location for this run, and retries next run.
-
-Example `~/.ans/.layout.json`:
-
-```json
-{
-  "version": 1,
-  "migratedAt": "2026-11-20T00:00:00.000Z",
-  "moved": [{ "from": ".../.anysearch/config.env", "to": ".../.ans/config.env", "how": "moved" }],
-  "pending": [{ "path": ".../.anysearch/anysearch.db", "reason": "..." }]
-}
-```
-
-`how` is one of `"moved"` (rename), `"copied"` (cross-volume copy), or `"snapshot"` (SQLite online backup).
-
-## After Upgrading to `.ans`
-
-1. Keep using `ans` normally. The first run migrates files silently when clean, or lists any pending items on stderr.
-2. Verify your state is intact (`ans doctor`, `ans chat --list`, `ans skill list`).
-3. Once satisfied, you can delete any leftover `~/.anysearch` or `~/.anysearch-cli` directories manually. **AnySearch never deletes legacy databases automatically** — keeping or deleting the pre-upgrade copy is your call.
 
 ## Scope Notes and Breaking Change
 
-- **No disk-wide project scanning**: only the current working directory is migrated when you run `ans` there.
-- **No automatic deletion of old data**: legacy databases, sessions, and ledgers stay untouched.
+- **No legacy layout compatibility**: `~/.anysearch`, `~/.anysearch-cli`, `<project>/.anysearch`, `<project>/.anysearch-cli`, and `<project>/domains/` are no longer read, migrated, or deleted. Data left there is ignored; move it by hand if you still need it.
+- **No automatic deletion of old data**: old directories, old database files, sessions, and ledgers stay where they are and are ignored. Pre-migration backups and `ans upgrade prune` snapshots keep working.
+- **Schema migration backups still apply**: opening a database with an old schema still writes a pre-migration backup (`<dbPath>.pre-migration.db` plus a JSON record) before migrating it, `ans doctor` still reports the store layout and migration diagnostics, and `ans upgrade prune` still snapshots before deleting. This covers schema migrations, not file-name migrations.
+- **Renamed data files**: `~/.ans/ans.db` replaces `~/.ans/anysearch.db`, `ans-pending.jsonl` replaces `anysearch-pending.jsonl`, and `ans.mdc` replaces `anysearch.mdc`. Old files are not read, migrated, or deleted.
+- **Renamed environment variable**: `ANS_MODEL_CACHE` replaces `ANYSEARCH_MODEL_CACHE` (no fallback). `ANYSEARCH_API_KEY` and `ANYSEARCH_ENDPOINT` are external provider variables and are unchanged.
+- **`.layout.json`**: no longer written or read; delete any leftover by hand.
 - **Two intentional exceptions outside `ans-paths.ts`**: `scripts/ans-home.mjs` (a plain-Node release script that mirrors the same two home-dir rules outside TypeScript) and `@anysearch-cli/embedding`'s default cache directory (a zero-dependency leaf package whose default is overridden via `setModelCacheDir` before loading).
-- **Breaking change for external scripts**: any shell alias, CI job, or script that hard-coded `~/.anysearch`, `~/.anysearch-cli`, `.anysearch`, or `.anysearch-cli` must switch to `~/.ans` or `.ans`. Environment variables (`ANS_*`) do not need to change.
+- **Breaking change for external scripts**: any shell alias, CI job, or script that hard-coded `~/.anysearch`, `~/.anysearch-cli`, `.anysearch`, `.anysearch-cli`, `anysearch.db`, `anysearch-pending.jsonl`, `anysearch.mdc`, or `ANYSEARCH_MODEL_CACHE` must switch to the new names. Other `ANS_*` variables are unchanged.
+- **No disk-wide project scanning**: only the current working directory is used when you run `ans` there; AnySearch never scans your disk for projects.

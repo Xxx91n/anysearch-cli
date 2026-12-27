@@ -59,6 +59,6 @@ Rejected files are never altered by a single byte.
 ## Related Docs
 
 - [domains.md](domains.md) — exit codes (including exit code `3` when `ans chat` has no usable model config).
-- [ans-layout.md](ans-layout.md) — where `pi-sessions/` and `anysearch.db` live.
+- [ans-layout.md](ans-layout.md) — where `pi-sessions/` and `ans.db` live.
 - [mcp-server.md](mcp-server.md) — how MCP `ans_chat` handles server-minted `sessionId` handles.
 - [rag-adapters.md](rag-adapters.md) — how `ans chat` internal searches are indexed and recalled across sessions.

@@ -262,9 +262,9 @@
   server) call the shared `ensureOwnerOnlyDb` (`@anysearch-cli/store`). On
   POSIX the directory is 0700 only when that call creates it, and the main DB
   plus its `-wal`/`-shm`/`-journal` sidecars are 0600 (#156). On Windows the
-  boundary is an owner-only, inheritable ACL on the user root (`~/.ans`, and
-  the pre-#323 roots while they exist), naming only this account, SYSTEM and
-  Administrators; SQLite's sidecars inherit it (#703 / #711). This is
+  boundary is an owner-only, inheritable ACL on the user root (`~/.ans`),
+  naming only this account, SYSTEM and Administrators; SQLite's sidecars
+  inherit it (#703 / #711). This is
   best-effort: a foreign-owned file, FAT, or a roaming home never fails the
   command, and a custom `ANS_DB_PATH` outside the root gets a one-time file
   ACL on the main DB and any sidecars present when it is created; sidecars

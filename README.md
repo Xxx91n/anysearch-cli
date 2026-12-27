@@ -108,7 +108,7 @@ flowchart LR
 | Claude Code | 2.1.251 | `.mcp.json` registration + `.claude/settings.json` hooks + plugin skeleton | Live-tested · [doc](docs/claude-integration.md) |
 | Codex CLI | 0.142.5 | `config.toml` MCP registration + `.codex/hooks.json` hooks | Live-tested · [doc](docs/codex-integration.md) |
 | Antigravity CLI (`agy`) | 1.2.5 | named-hook map `hooks.json` (5 events via argv) | Live-tested (partial scope) · [doc](docs/antigravity-integration.md) |
-| Antigravity IDE | 2.12.2 | `.antigravity/rules/anysearch.mdc` fallback | IDE does not run hooks (reproduced) · [doc](docs/antigravity-integration.md) |
+| Antigravity IDE | 2.12.2 | `.antigravity/rules/ans.mdc` fallback | IDE does not run hooks (reproduced) · [doc](docs/antigravity-integration.md) |
 | DeepSeek Harness (`dsh`) | 0.2.2-rc.1 | native registration (`ctx.tools`) + `dsh-plugin` Cordis bundle | Live-tested (web UI + live reload) · [doc](docs/deepseek-harness-integration.md) |
 
 "Verified" means tested end-to-end on a real host with captured `stream-json` logs. WindSurf and Kiro are instruction-only hosts (`ans host connect` writes a read-only `SKILL.md` with no MCP or hooks) and are not live-tested yet.
