@@ -41,7 +41,7 @@ After the setup, the release sequence is:
 # 2. tag the merged commit (authorized step) — annotated, and the tag must be
 #    v<root package.json version>
 git tag -a v0.0.4 && git push origin v0.0.4
-# 3. tag push → the five tag version rules run as the first step of the release-gate job
+# 3. tag push → the five tag version rules run as a pre-step in the release-gate job
 #    (a red tag publishes nothing and spends no look); then release-gate waits for the seven
 #    legs, spends the one OF look, and appends the look row to the release-ledger branch
 # 4. publish job runs → npm + provenance; then github-release creates the GitHub Release
@@ -292,8 +292,8 @@ and/or add the missing CHANGELOG version section (`pnpm release:prepare <version
 writes the 11 version locations and prints a section template without editing
 CHANGELOG text), then rerun the checks.
 
-**Tag time** (`node scripts/check-version-rules.mjs --tag`). It runs as the first
-step of the release workflow's `release-gate` job, before `wait-on-check-action`
+**Tag time** (`node scripts/check-version-rules.mjs --tag`). It runs as a pre-step
+inside the release workflow's `release-gate` job, before `wait-on-check-action`
 waits for the seven OS legs. It checks five rules in one pass:
 
 1. the root version is strict SemVer 2.0.0;
@@ -308,9 +308,11 @@ waits for the seven OS legs. It checks five rules in one pass:
 
 `release-gate --pre-tag` keeps its own tag-names-root-version check before the
 eval look. A red tag rule fails in seconds with **zero publish and zero eval look
-spent**. The failed tag cannot be moved or deleted: fix the cause, then either set
-the root version to the tag's version (if that is the version you meant to ship)
-or bump patch from the tag's version and push a new annotated tag.
+spent**. The failed tag cannot be moved or deleted. Fix the cause (for example,
+add the missing CHANGELOG version section, get the tagged commit onto `main`, or
+tag an annotated commit), then either set the root version to the tag's version
+(if that is the version you meant to ship) or bump patch from the tag's version
+and push a new annotated tag.
 
 **Rulesets vs CI.** GitHub tag rulesets govern identity and immutability; the CI
 checks above govern release semantics. Two `v*` tag rulesets target Tags with

@@ -191,7 +191,10 @@ export function tagTypeRule({ refs, currentTag }) {
  * Plain string equality against "v" + rootVersion: no semver parsing, so the numbers get
  * one rule and the version value keeps one copy.
  */
-// Design: tags are immutable once created (the v* tag immutability ruleset blocks update, deletion, and force-push) — never suggest moving a tag; offer only the two real fixes: set the root version to the tag's version, or bump patch from the tag's version and push a new tag.
+// Design: tags are immutable once created (the v* tag immutability ruleset blocks
+// update, deletion, and force-push) — never suggest moving a tag; offer only the
+// two real fixes: set the root version to the tag's version, or bump patch from
+// the tag's version and push a new tag.
 export function tagVersionProblem({ refName, rootVersion }) {
   const tag = typeof refName === "string" ? refName : "";
   const expected = "v" + rootVersion;
