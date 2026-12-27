@@ -11,15 +11,21 @@
 //
 // 这条车道查什么（全部对着这次刚打出来的包）
 // ------------------------------------------
-//   A. 装出来的 CLI：--version / doctor / consolidate 没范围要拒绝
-//   A2. 配置文件状态：装出来的 ans llm / doctor / chat / stdio ans_chat（#583）
-//   B. 装出来的 MCP：initialize + tools/list，然后真跑一轮 ans_chat
-//   C. 会话续接：第二轮请求里必须带着第一轮的问答
+//   A. 装出来的 CLI：--version / doctor / consolidate 没范围要拒绝 / 默认库路径 / 旧名不出现
+//   A2. 配置文件状态：装出来的 ans llm / doctor / chat / stdio ans_chat（#583）；CLI print 和中断的一轮
+//   A3. 旧目录和旧库不再被读：旧文件原样留着，新库建在 ~/.ans/ans.db
+//   B/C. 装出来的 MCP：initialize + tools/list，然后真跑一轮 ans_chat，再显式续接
+//   C2. 冷启动：两个服务同时对着一个全新的库
+//   C3. CLI 聊天：一次执行一份预算
 //   C4. MCP 聊天的任务账：一次调用一个任务一份预算，取消之后收尾状态看得见
 //   C5. 搜索和独立整理的任务账：CLI 搜索、MCP 搜索/研究、跨会话整理各记各的任务
+//   C6. N4：收尾期间升级
 //   D. 整理：dry-run 不落库，apply 写一条知识行，用量和费用如实报
 //   E. 内部搜索入库 → 另一个会话用 query_knowledge 把那行捞回来
 //   F. 旧一点的库：能打开、能迁移、原来的行还在、再开一次不报错
+//   G. 凭据：录一次，装出来的两个入口不带环境也能用
+//   I. 迁移入口走真实产物
+//   J. 常驻 MCP 服务自己那条进程记录
 //
 // 这条车道守的三条规矩
 // --------------------
@@ -697,10 +703,28 @@ async function main() {
     check(noScope.code === 2, "整理不带范围时退出码 2，不会去整理全库", noScope.out);
     check(/explicit scope is required/.test(noScope.out), "拒绝整理时说明了缺什么", noScope.out);
 
-    // #323: 全新环境只认 .ans。旧名字的目录一个都不该出现——出现了就说明还有
-    // 代码在按老路径写，用户升级后会同时看到两套目录。
-    const strayLegacy = [".anysearch", ".anysearch-cli"].filter((d) => existsSync(join(work, d)));
-    check(strayLegacy.length === 0, "全新环境没有产生 .anysearch / .anysearch-cli", strayLegacy.join(","));
+    // #323 / #1139: 全新环境只认 .ans。旧目录和旧文件名一个都不该出现——出现了
+    // 就说明还有代码在按老名字写，用户升级后会同时看到两套东西。
+    const strayLegacy = [
+      join(work, ".anysearch"),
+      join(work, ".anysearch-cli"),
+      join(work, ".ans", "anysearch.db"),
+      join(work, "anysearch.db"),
+      join(work, "anysearch-pending.jsonl"),
+      join(work, "anysearch.mdc"),
+      join(work, ".antigravity", "anysearch-pending.jsonl"),
+      join(work, ".antigravity", "rules", "anysearch.mdc"),
+      join(prefix, ".anysearch"),
+      join(prefix, ".anysearch-cli"),
+      join(prefix, "anysearch.db"),
+      join(prefix, "anysearch-pending.jsonl"),
+      join(prefix, "anysearch.mdc"),
+      join(prefix, ".antigravity", "anysearch-pending.jsonl"),
+      join(prefix, ".antigravity", "rules", "anysearch.mdc"),
+    ].filter((p) => existsSync(p));
+    check(strayLegacy.length === 0,
+      "全新环境没有产生旧目录或旧文件名（.anysearch / .anysearch-cli / anysearch.db / anysearch-pending.jsonl / anysearch.mdc）",
+      strayLegacy.join(","));
 
     // ================= 假模型端点 =================
     await new Promise((r) => endpoint.listen(0, "127.0.0.1", r));
@@ -721,13 +745,54 @@ async function main() {
       ...process.env,
       ...llmEnv,
       ANS_DOMAINS_DIR: domainsDir,
-      ANS_DB_PATH: join(work, "anysearch.db"),
+      ANS_DB_PATH: join(work, "ans.db"),
       ANS_PI_SESSION_DIR: join(work, "pi"),
       ANS_NO_INTERACTIVE: "1",
       // HOME/USERPROFILE 指到沙箱，开发机自己的 ~/.ans 不会混进来。
       USERPROFILE: work,
       HOME: work,
     };
+
+    // A 段默认路径子检查：不设 ANS_DB_PATH，产品自己落到 ~/.ans/ans.db。
+    // doctor 只读不建库、--version 提前退出，所以先用 consolidate 把库建出来，
+    // 再让 doctor 报路径。
+    {
+      const freshHome = join(work, "fresh-default-home");
+      mkdirSync(freshHome, { recursive: true });
+      const { ANS_DB_PATH: _dropFreshDb, ...freshEnvBase } = baseEnv;
+      const freshEnv = {
+        ...freshEnvBase,
+        USERPROFILE: freshHome,
+        HOME: freshHome,
+        ANS_PI_SESSION_DIR: join(freshHome, "pi"),
+        ANS_DOMAIN: "probe",
+      };
+      const freshRun = runAns(["consolidate", "--session", "fresh-default"], { cwd: prefix, env: freshEnv });
+      check(freshRun.code === 0, "不设 ANS_DB_PATH 时 consolidate 走默认库并退出码 0", freshRun.out.slice(0, 400));
+      const freshDb = join(freshHome, ".ans", "ans.db");
+      check(existsSync(freshDb), "默认库落在 ~/.ans/ans.db", freshDb);
+      check(!existsSync(join(freshHome, ".ans", "anysearch.db")), "默认路径没有生成 ~/.ans/anysearch.db");
+      const freshStray = [
+        join(freshHome, ".anysearch"),
+        join(freshHome, ".anysearch-cli"),
+        join(prefix, ".anysearch"),
+        join(prefix, ".anysearch-cli"),
+        join(freshHome, "anysearch.db"),
+        join(freshHome, "anysearch-pending.jsonl"),
+        join(freshHome, "anysearch.mdc"),
+        join(prefix, "anysearch.db"),
+        join(prefix, "anysearch-pending.jsonl"),
+        join(prefix, "anysearch.mdc"),
+      ].filter((p) => existsSync(p));
+      check(freshStray.length === 0, "默认路径没有生成 .anysearch* 或旧文件名", freshStray.join(","));
+      const { ANS_DOMAIN: _dropFreshDomain, ...freshDoctorBase } = freshEnv;
+      const freshDoctor = runAns(["doctor"], {
+        cwd: prefix,
+        env: { ...freshDoctorBase, ANS_DOMAINS_DIR: cliEnv.ANS_DOMAINS_DIR },
+      });
+      check(freshDoctor.code === 0, "默认路径下 ans doctor 退出码 0", freshDoctor.out.slice(-400));
+      check(freshDoctor.out.includes(freshDb), "ans doctor 报出默认库路径 ~/.ans/ans.db", freshDoctor.out.slice(0, 600));
+    }
 
     // ================= A2. 配置文件状态：装出来的包也要这么说 =================
     //
@@ -1302,6 +1367,77 @@ async function main() {
         "-p 和 -c 各自记入本次任务预算，-p 也记了补搜前的模型调用", JSON.stringify(spent));
     } finally {
       printCheck.close();
+    }
+
+    // ================= A3. 旧目录和旧库不再被读 =================
+    //
+    // #1079 / #1139：不做向下兼容。旧目录、旧库留在盘上，但产品不读、不搬、
+    // 不删，也不写 .layout.json；默认库直接新建 ~/.ans/ans.db。
+    console.log("\n== A3. old directories and old database are ignored ==");
+    {
+      const oldHome = join(work, "legacy-ignored-home");
+      const oldProject = join(work, "legacy-ignored-project");
+      mkdirSync(join(oldHome, ".anysearch"), { recursive: true });
+      mkdirSync(join(oldHome, ".anysearch-cli"), { recursive: true });
+      mkdirSync(join(oldProject, ".anysearch"), { recursive: true });
+      mkdirSync(join(oldProject, ".anysearch-cli"), { recursive: true });
+      mkdirSync(join(oldProject, ".antigravity", "rules"), { recursive: true });
+      mkdirSync(join(oldProject, ".git"), { recursive: true });
+      const oldConfig = join(oldHome, ".anysearch-cli", "config.toml");
+      const oldEnv = join(oldHome, ".anysearch", "config.env");
+      const oldToken = join(oldHome, ".anysearch-cli", "server-token");
+      const oldPending = join(oldProject, ".antigravity", "anysearch-pending.jsonl");
+      const oldMdc = join(oldProject, ".antigravity", "rules", "anysearch.mdc");
+      writeFileSync(oldConfig, '[llm]\nprovider = "openai"\nmodel = "probe-model"\n', "utf8");
+      writeFileSync(oldEnv, "ANS_DOMAIN=probe\n", "utf8");
+      writeFileSync(oldToken, "legacy-token-ignored\n", "utf8");
+      writeFileSync(oldPending, JSON.stringify({ text: "legacy pending" }) + "\n", "utf8");
+      writeFileSync(oldMdc, "legacy mdc\n", "utf8");
+
+      // 预置一个能打开的旧默认库，带一条哨兵行。产品要是读了它，新库里就会
+      // 看到这行；不读的话它一个字节都不会动。
+      const oldDb = join(oldHome, ".ans", "anysearch.db");
+      const warm = runAns(["consolidate", "--session", "legacy-warm"], {
+        cwd: oldProject,
+        env: { ...baseEnv, USERPROFILE: oldHome, HOME: oldHome, ANS_PI_SESSION_DIR: join(oldHome, "pi"), ANS_DB_PATH: oldDb, ANS_DOMAIN: "probe" },
+      });
+      check(warm.code === 0, "旧默认库能建起来（预置现场）", warm.out.slice(0, 400));
+      {
+        const db = new Database(oldDb);
+        try {
+          db.prepare("INSERT OR IGNORE INTO sessions (id, domain) VALUES (?, ?)").run("legacy-ignored-session", "probe");
+          db.prepare("INSERT INTO retrieval_results (session_id, url, title, snippet, source) VALUES (?,?,?,?,?)")
+            .run("legacy-ignored-session", "https://legacy-ignored.example/x", "LEGACY-IGNORED-TITLE", "LEGACY-IGNORED-SNIPPET", "exa");
+        } finally { db.close(); }
+      }
+      const fingerprint = (p) => {
+        const buf = readFileSync(p);
+        return buf.length + ":" + statSync(p).mtimeMs + ":" + createHash("sha256").update(buf).digest("hex");
+      };
+      const oldDbStamp = fingerprint(oldDb);
+      const oldFiles = [oldConfig, oldEnv, oldToken, oldPending, oldMdc];
+      const oldStamps = oldFiles.map(fingerprint);
+
+      const { ANS_DB_PATH: _dropOldDb, ...oldEnvBase } = baseEnv;
+      const oldRun = runAns(["consolidate", "--session", "fresh-default"], {
+        cwd: oldProject,
+        env: { ...oldEnvBase, USERPROFILE: oldHome, HOME: oldHome, ANS_PI_SESSION_DIR: join(oldHome, "pi"), ANS_DOMAIN: "probe" },
+      });
+      check(oldRun.code === 0, "旧目录和旧库在场时 consolidate 退出码 0", oldRun.out.slice(0, 400));
+
+      const newDb = join(oldHome, ".ans", "ans.db");
+      check(existsSync(newDb), "新库建在 ~/.ans/ans.db", newDb);
+      check(!existsSync(join(oldHome, ".ans", ".layout.json")), "没有生成 .layout.json");
+      check(fingerprint(oldDb) === oldDbStamp, "旧的 ~/.ans/anysearch.db 一个字节都没动");
+      check(oldFiles.every((p, i) => existsSync(p) && fingerprint(p) === oldStamps[i]), "旧目录里的文件原样留着");
+      check(existsSync(join(oldHome, ".anysearch")) && existsSync(join(oldHome, ".anysearch-cli")), "旧目录本身没有被删");
+      {
+        const db = new Database(newDb, { readonly: true });
+        try {
+          const row = db.prepare("SELECT title FROM retrieval_results WHERE title = ?").get("LEGACY-IGNORED-TITLE");
+          check(!row, "旧库里的数据没有被搬进新库");
+        } finally { db.close(); }
+      }
     }
 
     // ================= B/C. MCP：初始化、对话、显式续接 =================
@@ -2444,7 +2580,7 @@ async function main() {
             const rootSddl = aclSddl(ansRoot);
             check(/^D:[A-Z]*P/.test(rootSddl) && rootSddl.includes("OI") && rootSddl.includes("CI") && ownerSystemAdmins(rootSddl, true),
               "Windows 上用户根是可继承的 owner-only DACL", rootSddl.slice(0, 300));
-            const dbFile = join(ansRoot, "anysearch.db");
+            const dbFile = join(ansRoot, "ans.db");
             writeFileSync(dbFile, "");
             for (const suffix of ["-wal", "-shm", "-journal"]) writeFileSync(dbFile + suffix, "");
             writeFileSync(join(ansRoot, "project-index.db"), "");
@@ -2591,156 +2727,6 @@ async function main() {
       const everything = [entered, listed, credDoctor, removed].map((r) => r.out).join("\n");
       check(!everything.includes(credKey), "录入、列表、doctor、移除的输出里都没有密钥值");
     }
-    // ================= H. 从旧目录升级：配置、token、领域选择都还在 =================
-    console.log("\n== H. upgrade from the pre-#323 directories: config, token and domain survive ==");
-    {
-      const legacyHome = join(work, "legacy-home");
-      mkdirSync(join(legacyHome, ".anysearch-cli"), { recursive: true });
-      mkdirSync(join(legacyHome, ".anysearch"), { recursive: true });
-      writeFileSync(join(legacyHome, ".anysearch-cli", "server-token"), "legacy-token-323\n", "utf8");
-      writeFileSync(join(legacyHome, ".anysearch-cli", "config.toml"), '[llm]\nprovider = "openai"\nmodel = "probe-model"\n', "utf8");
-      writeFileSync(join(legacyHome, ".anysearch", "config.env"), "ANS_DOMAIN=probe\n", "utf8");
-
-      // `ans domain` 不带参数：读持久选择、报当前领域，退出码 0。它不在只读豁免
-      // 名单里，所以这一次运行就是升级后的第一次运行，搬迁应该在这里发生。
-      const upgraded = runAns(["domain"], {
-        cwd: prefix,
-        env: { ...baseEnv, USERPROFILE: legacyHome, HOME: legacyHome, ANS_DB_PATH: join(legacyHome, "upgrade.db") },
-      });
-      check(upgraded.code === 0, "旧目录升级后 ans domain 退出码 0", upgraded.out);
-      check(/probe/.test(upgraded.out), "升级后仍然认得旧目录里记下的领域", upgraded.out.slice(0, 300));
-      check(existsSync(join(legacyHome, ".ans", "server-token")), "token 搬进了 .ans", legacyHome);
-      check(readFileSync(join(legacyHome, ".ans", "server-token"), "utf8").trim() === "legacy-token-323",
-        "token 的值一个字节都没变");
-      check(existsSync(join(legacyHome, ".ans", "config.toml")), "用户配置搬进了 .ans");
-      check(existsSync(join(legacyHome, ".ans", "config.env")), "领域选择搬进了 .ans");
-      check(!existsSync(join(legacyHome, ".anysearch-cli")), "旧的 .anysearch-cli 搬空后删掉了");
-      check(!existsSync(join(legacyHome, ".anysearch")), "旧的 .anysearch 搬空后删掉了");
-      check(existsSync(join(legacyHome, ".ans", ".layout.json")), "搬迁结果记在 .layout.json 里");
-    }
-
-    // ================= H2. 旧目录里的数据库：在线备份复制，不搬主文件 =================
-    console.log("\n== H2. a database in the old directory is snapshotted, not renamed ==");
-    {
-      // 数据库是唯一不能改名搬的东西：正在跑的插件服务可能开着它，把主文件从
-      // -wal 底下挪走就是损坏数据库的经典做法。所以这里验的是「复制一份、旧
-      // 文件留着当副本」，而不是「搬走了」。
-      const dbHome = join(work, "legacy-db-home");
-      const legacyDb = join(dbHome, ".anysearch", "anysearch.db");
-      mkdirSync(join(dbHome, ".anysearch"), { recursive: true });
-      const warm = runAns(["consolidate", "--session", "legacy-warm"], {
-        cwd: prefix,
-        env: { ...baseEnv, USERPROFILE: dbHome, HOME: dbHome, ANS_DB_PATH: legacyDb, ANS_DOMAIN: "probe" },
-      });
-      check(warm.code === 0, "旧目录里的库能建起来", warm.out.slice(0, 400));
-      {
-        const db = new Database(legacyDb);
-        try {
-          db.prepare("INSERT OR IGNORE INTO sessions (id, domain) VALUES (?, ?)").run("legacy-session", "probe");
-          db.prepare("INSERT INTO retrieval_results (session_id, url, title, snippet, source) VALUES (?,?,?,?,?)")
-            .run("legacy-session", "https://legacy.example/y", "LEGACY-ROW-TITLE", "LEGACY-ROW-SNIPPET", "exa");
-        } finally { db.close(); }
-      }
-
-      // 不带 ANS_DB_PATH：让产品自己按布局找库，这样搬迁才会碰到它。
-      const { ANS_DB_PATH: _dropDb, ANS_PI_SESSION_DIR: _dropPi, ...noExplicitPaths } = baseEnv;
-      const moved = runAns(["domain"], {
-        cwd: prefix,
-        env: { ...noExplicitPaths, USERPROFILE: dbHome, HOME: dbHome, ANS_DOMAIN: "probe" },
-      });
-      check(moved.code === 0, "旧目录里的库在场时 ans domain 退出码 0", moved.out.slice(0, 400));
-
-      const newDb = join(dbHome, ".ans", "anysearch.db");
-      check(existsSync(newDb), "库被复制进了 .ans", newDb);
-      if (existsSync(newDb)) {
-        const db = new Database(newDb, { readonly: true });
-        try {
-          const row = db.prepare("SELECT title FROM retrieval_results WHERE title = ?").get("LEGACY-ROW-TITLE");
-          check(Boolean(row), "复制出来的库里旧数据还在");
-        } finally { db.close(); }
-      }
-      check(existsSync(legacyDb), "旧库文件原地留着，当作升级前的副本", legacyDb);
-      const layout = JSON.parse(readFileSync(join(dbHome, ".ans", ".layout.json"), "utf8"));
-      check(layout.moved.some((m) => m.how === "snapshot" && /anysearch\.db$/.test(m.from)),
-        "搬迁记录把这条标成 snapshot（在线备份），不是改名");
-      check(layout.pending.length === 0, "没有留下没搬成的条目");
-    }
-
-    // ================= H3. 升级前开始的对话，升级后能接着聊 =================
-    console.log("\n== H3. a conversation started before the upgrade continues after it ==");
-    {
-      // 验收单上写的是「历史会话仍能续聊」。H2 只证明库里的行还在；这一段真的
-      // 用旧库开一段对话，升级以后再问一句，看上游请求里有没有上一轮的内容。
-      const resumeHome = join(work, "legacy-chat-home");
-      const legacyDb = join(resumeHome, ".anysearch", "anysearch.db");
-      mkdirSync(join(resumeHome, ".anysearch"), { recursive: true });
-      const chatProject = join(work, "legacy-chat-project");
-      mkdirSync(join(chatProject, ".git"), { recursive: true });
-      const { ANS_PI_SESSION_DIR: _dropPi, ...chatEnv } = baseEnv;
-      const beforeUpgrade = {
-        ...chatEnv,
-        USERPROFILE: resumeHome,
-        HOME: resumeHome,
-        ANS_DB_PATH: legacyDb,
-        ANS_DOMAIN: "probe",
-      };
-
-      const firstTurn = await runAnsAsync(["chat", "LEGACY-FIRST-QUESTION"], { cwd: chatProject, env: beforeUpgrade });
-      check(firstTurn.code === 0 && firstTurn.out.includes("REPLY-TO-LEGACY-FIRST-QUESTION"),
-        "升级前那一轮能跑完并落库", firstTurn.out.slice(0, 400));
-      const legacySession = firstTurn.out.match(/\[session\] (\S+)/)?.[1];
-      check(Boolean(legacySession), "升级前的会话有句柄", firstTurn.out.slice(0, 300));
-
-      // 不带 ANS_DB_PATH：让产品按布局自己找库，搬迁才会碰到这一段对话。
-      const { ANS_DB_PATH: _dropDb, ...layoutPicked } = chatEnv;
-      const upgraded = runAns(["domain"], {
-        cwd: chatProject,
-        env: { ...layoutPicked, USERPROFILE: resumeHome, HOME: resumeHome, ANS_DOMAIN: "probe" },
-      });
-      check(upgraded.code === 0, "会话库在场时升级运行退出码 0", upgraded.out.slice(0, 400));
-
-      const legacyStamp = existsSync(legacyDb) ? statSync(legacyDb).size + ":" + statSync(legacyDb).mtimeMs : "";
-      const beforeSecond = requestLog.length;
-      const secondTurn = await runAnsAsync(["chat", "--continue", "LEGACY-SECOND-QUESTION"], {
-        cwd: chatProject,
-        env: { ...layoutPicked, USERPROFILE: resumeHome, HOME: resumeHome, ANS_DOMAIN: "probe" },
-      });
-      check(secondTurn.code === 0 && secondTurn.out.includes("REPLY-TO-LEGACY-SECOND-QUESTION"),
-        "升级后能接着同一条会话问下一句", secondTurn.out.slice(0, 400));
-      const resumedBody = requestLog.slice(beforeSecond).filter((r) => r.role === "chat").pop()?.body ?? "";
-      let resumedMessages = [];
-      try { resumedMessages = JSON.parse(resumedBody)?.messages ?? []; } catch { /* not JSON */ }
-      check(resumedMessages.some((m) => m.role === "user" && messageText(m).includes("LEGACY-FIRST-QUESTION")),
-        "续聊的上游请求里带着升级前那一轮的问题", resumedBody.slice(0, 300));
-      // 文件存在只说明搬迁做过，说明不了第二轮读的是哪个库。查第二轮那句话落在
-      // 哪份库里，再确认旧库一个字节都没动。
-      // 搬迁失败时这里要给出结论，而不是甩一段 stack 把前面的计数全吃掉。但结论
-      // 只能是这条断言自己的结论：「拿不到句柄」是上面那条的账，在这里再报一次
-      // 会把人指向错误的库。
-      if (!legacySession) {
-        check(false, "续聊那一轮写进了搬到 .ans 的库", "拿不到升级前的会话句柄，判断不了这一轮落在哪个库");
-      } else {
-        let rows;
-        try {
-          const db = new Database(join(resumeHome, ".ans", "anysearch.db"), { readonly: true });
-          try {
-            rows = db.prepare("SELECT COUNT(*) AS n FROM messages WHERE session_id = ? AND content LIKE ?")
-              .get(legacySession, "%LEGACY-SECOND-QUESTION%");
-          } finally { db.close(); }
-        } catch { /* 开不了库，按没查到处理，detail 里说明 */ }
-        check((rows?.n ?? 0) > 0, "续聊那一轮写进了搬到 .ans 的库",
-          rows ? "" : "打不开 " + join(resumeHome, ".ans", "anysearch.db"));
-      }
-      let legacyUntouched = false;
-      if (legacyStamp !== "") {
-        try {
-          legacyUntouched = existsSync(legacyDb) &&
-            statSync(legacyDb).size + ":" + statSync(legacyDb).mtimeMs === legacyStamp;
-        } catch { /* 旧库不在了：自然不算「没写回」 */ }
-      }
-      check(legacyUntouched, "续聊没有写回旧库");
-    }
-
     // ================= I. 迁移入口走真实产物 =================
     //
     // #311 要求"迁移入口须能在旧命令占用导致新包尚未装好时启动"。那条路不能靠

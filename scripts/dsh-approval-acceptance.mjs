@@ -454,7 +454,7 @@ async function main() {
     ANS_SERVER_TOKEN: token,
     ANS_MCP_URL: "",
     ANS_DOMAINS_DIR: domains,
-    ANS_DB_PATH: join(ansHome, "anysearch.db"),
+    ANS_DB_PATH: join(ansHome, "ans.db"),
   };
 
   for (const [profile, template] of [
@@ -508,7 +508,7 @@ async function main() {
       ANS_SERVER_TOKEN: token,
       ANS_SERVER_PORT: String(policyPort),
       ANS_PROJECT_DB: join(ansHome, "project-index.db"),
-      ANS_DB_PATH: join(ansHome, "anysearch.db"),
+      ANS_DB_PATH: join(ansHome, "ans.db"),
       ANS_DOMAINS_DIR: domains,
     },
   });
@@ -522,7 +522,7 @@ async function main() {
 
   start("node", [mcpDist, "--transport", "http", "--port", String(mcpPort)], {
     cwd: temp,
-    env: { ANS_DB_PATH: join(ansHome, "anysearch.db"), ANS_DOMAINS_DIR: domains },
+    env: { ANS_DB_PATH: join(ansHome, "ans.db"), ANS_DOMAINS_DIR: domains },
   });
   await waitFor("the ans-mcp server", async () => (await sessionIsListening(mcpPort)) === true);
   recordPass("ans-mcp server", `127.0.0.1:${mcpPort}, tool calls have a real destination`);

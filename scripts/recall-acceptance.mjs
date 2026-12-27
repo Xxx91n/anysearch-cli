@@ -154,7 +154,7 @@ async function main() {
     process.exit(2);
   }
   const work = mkdtempSync(join(tmpdir(), "ans-recall-acc-"));
-  const dbPath = join(work, "anysearch.db");
+  const dbPath = join(work, "ans.db");
   const domainsDir = join(work, "domains");
   mkdirSync(domainsDir, { recursive: true });
   // A domain that opts into archive recall, derived from the shipped default.
