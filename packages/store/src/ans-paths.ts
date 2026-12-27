@@ -254,7 +254,7 @@ export function findRepoCheckoutRoot(start: string): string | undefined {
   return undefined;
 }
 
-/** True when child sits inside parent; used to skip a checkout's own cwd. */
+/** True when child sits inside parent (or equals it). */
 export function isPathInside(child: string, parent: string): boolean {
   const rel = relative(resolve(parent), resolve(child));
   return rel === "" || (rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel));
