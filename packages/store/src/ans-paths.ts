@@ -98,7 +98,7 @@ export const ANS_PROJECT_INDEX_FILENAME = "project-index.db";
 /** The provider credentials file. */
 const CREDENTIALS_FILENAME = "credentials.json";
 
-// Design: drop the pre-#323 directory compatibility — `~/.anysearch`, `~/.anysearch-cli`, `<project>/.anysearch`, and `<project>/.anysearch-cli` are not resolved, migrated, or deleted; pre-1.0 with no users, so every resolver returns the current `.ans` path directly.
+// Design: drop the pre-#323 directory compatibility — `~/.anysearch`, `~/.anysearch-cli`, `<project>/.anysearch`, `<project>/.anysearch-cli`, and the `<project>/domains` fallback are not resolved, migrated, or deleted; pre-1.0 with no users, so every resolver returns the current `.ans` path directly.
 export function ansDbPath(env: NodeJS.ProcessEnv = process.env): string {
   return join(ansHomeDir(env), ANS_DB_FILENAME);
 }

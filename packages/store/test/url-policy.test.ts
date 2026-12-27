@@ -185,23 +185,23 @@ const future3 = Date.now() / 1000 + 6;
 utimesSync(tomlPath, future3, future3);
 assert("reloader: repaired TOML -> reloaded again", rel().kind === "reloaded");
 
-// --- source checkout: caller dirs beat the generated apps/*/domains copy ---
+// --- source checkout: caller dirs beat the cwd convention ---
 // The reloader's path must come from the same chain the loader used, or a
-// checkout edit updates the loader and leaves the runtime watching the copy.
+// checkout edit updates the loader and leaves the runtime watching the wrong dir.
 {
   const savedEnv = process.env.ANS_DOMAINS_DIR;
   delete process.env.ANS_DOMAINS_DIR;
   const cwdDir = join(tmpDir, "checkout", "apps", "cli");
   const rootDir = join(tmpDir, "checkout", "domains");
-  const copyDir = join(cwdDir, ".ans", "domains");
+  const cwdDomains = join(cwdDir, ".ans", "domains");
   mkdirSync(rootDir, { recursive: true });
-  mkdirSync(copyDir, { recursive: true });
+  mkdirSync(cwdDomains, { recursive: true });
   writeFileSync(join(rootDir, "default.toml"), 'name = "root"\n', "utf8");
-  writeFileSync(join(copyDir, "default.toml"), 'name = "copy"\n', "utf8");
-  assert("domainTomlPath: caller dirs (repo root) beat the cwd build copy",
-    domainTomlPath(cwdDir, "default", [rootDir, copyDir], process.env) === join(rootDir, "default.toml"));
+  writeFileSync(join(cwdDomains, "default.toml"), 'name = "cwd"\n', "utf8");
+  assert("domainTomlPath: caller dirs (repo root) beat the cwd convention",
+    domainTomlPath(cwdDir, "default", [rootDir, cwdDomains], process.env) === join(rootDir, "default.toml"));
   assert("domainTomlPath: no dirs falls back to the cwd convention",
-    domainTomlPath(cwdDir, "default", [], process.env) === join(copyDir, "default.toml"));
+    domainTomlPath(cwdDir, "default", [], process.env) === join(cwdDomains, "default.toml"));
   if (savedEnv === undefined) delete process.env.ANS_DOMAINS_DIR;
   else process.env.ANS_DOMAINS_DIR = savedEnv;
 }
