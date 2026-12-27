@@ -241,21 +241,6 @@ test("a stale work file the sweep cannot remove does not stop the write", {
   assert.ok(existsSync(stuck), "what the sweep could not remove stays where it was");
 });
 
-test("a write through the legacy config home sweeps there too", () => {
-  const home = mkdtempSync(join(tmpdir(), "ans-config-write-legacy-"));
-  const legacy = join(home, ".anysearch-cli");
-  mkdirSync(legacy, { recursive: true });
-  const path = join(legacy, "config.toml");
-  writeFileSync(path, GOOD);
-  assert.equal(userConfigPath(home), path, "the fixture starts on the legacy file");
-  const stale = join(legacy, ".config.toml.999.deadbeef1234.tmp");
-  writeFileSync(stale, "stale");
-  const twoHoursAgo = new Date(Date.now() - 2 * STALE_WORK_FILE_AGE_MS);
-  utimesSync(stale, twoHoursAgo, twoHoursAgo);
-  writeUserLlmConfig({ model: "gpt-5" }, home);
-  assert.ok(!existsSync(stale), "the sweep follows the path the writer actually uses");
-});
-
 test("a symlinked config is swept beside the real file, not the link", (context) => {
   const { home, path } = fixture();
   const realDir = join(home, "dotfiles");

@@ -167,8 +167,8 @@ test("project identity: the hook copy matches the store resolver", () => {
 });
 
 function writeDomainToml(root: string, allow: string[], deny: string[]): void {
-  mkdirSync(join(root, "domains"), { recursive: true });
-  writeFileSync(join(root, "domains", "default.toml"), [
+  mkdirSync(join(root, ".ans", "domains"), { recursive: true });
+  writeFileSync(join(root, ".ans", "domains", "default.toml"), [
     'name = "default"',
     "[sources]",
     'enabled = ["tavily"]',

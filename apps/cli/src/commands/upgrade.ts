@@ -29,7 +29,6 @@ import {
   ansUpgradePausePath,
   ensureOwnerOnlyDb,
   openTaskRegistry,
-  readAnsLayoutRecord,
   snapshotBeforeDestructiveOp,
   HISTORY_RETENTION_DAYS,
   type ProcessPrunePlan,
@@ -88,8 +87,7 @@ Options:
   --prefix <dir>      install 用：npm 全局前缀（默认问 npm）
   --apply             install 用：真的执行方案
   --json              机器可读输出
-  --db <path>         持久库路径（默认 ANS_DB_PATH，否则 ~/.ans/anysearch.db；
-                      旧布局的库还在时会沿用那个位置）
+  --db <path>         持久库路径（默认 ANS_DB_PATH，否则 ~/.ans/ans.db）
   --help, -h          显示这段说明
 
 说明：新命令用不了的时候（旧包的 ans 还占着名字），迁移入口可以照路径直接跑：
@@ -854,15 +852,6 @@ export async function runUpgrade(args: string[], opts: UpgradeCommandOptions = {
         out("[upgrade] 本命令不重启任何进程：什么时候重启由你决定\n");
         out("[upgrade] 宿主配置里若还写着旧安装的命令路径，用 ans host status 看、ans host repair <宿主> 更新" +
           "（接线那套流程只管本工具条目，不动别的）\n");
-      }
-      // 旧库副本只说不动：恢复旧快照可能丢掉换版之后写进去的数据，这不是一条
-      // 命令该替人做的决定。
-      const layout = readAnsLayoutRecord(env);
-      const snapshots = (layout?.moved ?? []).filter((move) => move.how === "snapshot");
-      if (snapshots.length > 0) {
-        out("[upgrade] 旧库副本还在原处（升级前那一份，不是现在的库）：\n");
-        for (const move of snapshots) out("  - " + move.from + "（" + (move.at ?? "时间没记") + "）\n");
-        out("[upgrade] 程序不会拿它自动恢复：恢复会丢掉那之后写进去的东西，要恢复请自己确认后手动做\n");
       }
     }
     return 0;

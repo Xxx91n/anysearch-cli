@@ -335,7 +335,7 @@ async function main(): Promise<number> {
   const ob = report.metrics.observational;
 
   // impl-plan 3/8: advance the consumed/synthetic switch state machine.
-  // Reads the durable DB (ANS_DB_PATH or ~/.ans/anysearch.db), never the eval temp DB.
+  // Reads the durable DB (ANS_DB_PATH or ~/.ans/ans.db), never the eval temp DB.
   // IO failures are loud stderr but never crash the run (exit-code contract unchanged);
   // the chain verifier at ship-gate step 1 remains the authority on chain health.
   try {

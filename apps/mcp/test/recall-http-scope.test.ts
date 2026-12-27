@@ -38,18 +38,6 @@ test("HTTP transport: implicit scope is unavailable, explicit projectPaths still
     assert.ok(implicit.notes.join("; ").includes(join(home, ".ans", "config.toml")),
       "the HTTP refusal names the config file actually in use");
 
-    // Only the legacy layout exists: the note must follow the reader there.
-    const legacyHome = mkdtempSync(join(tmpdir(), "ans-mcp-http-legacy-"));
-    mkdirSync(join(legacyHome, ".anysearch-cli"), { recursive: true });
-    writeFileSync(join(legacyHome, ".anysearch-cli", "config.toml"), "", "utf8");
-    try {
-      const legacy = resolveRecallProjects([], { ...env, HOME: legacyHome, USERPROFILE: legacyHome }, process.cwd());
-      assert.ok(legacy.notes.join("; ").includes(join(legacyHome, ".anysearch-cli", "config.toml")),
-        "the refusal follows the reader to the legacy layout");
-    } finally {
-      rmSync(legacyHome, { recursive: true, force: true });
-    }
-
     const explicit = resolveRecallProjects([current], env, process.cwd());
     assert.deepEqual(explicit.projects, [realpathSync(current)], "a listed projectPaths still works on HTTP");
     const emptyHome = join(home, "no-config");

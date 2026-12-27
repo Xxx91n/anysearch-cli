@@ -25,7 +25,7 @@ import { runHost, HOST_HELP_LINE } from "./commands/host";
 import { describeAdmissionRefusal, runUpgrade } from "./commands/upgrade";
 import { rehydrateConfigEnv } from "./config-env";
 import { DEFAULT_REQUEST_TIMEOUT_MS } from "@anysearch-cli/kernel";
-import { ensureAnsLayoutOrExit, REPAIR_COMMAND, STORE_KEY_COMMAND } from "@anysearch-cli/store";
+import { REPAIR_COMMAND, STORE_KEY_COMMAND } from "@anysearch-cli/store";
 import { runTeardown, unrefPendingHandles } from "./teardown";
 import { trackCliCommand } from "./cli-task-tracking";
 import { PKG_VERSION as VERSION } from "./version";
@@ -103,26 +103,6 @@ if (!known.has(cmd)) {
 }
 
 const cmdArgs = argv.slice(1);
-
-// Move the pre-#323 directories into ~/.ans before anything reads them. A
-// failure stops the command: continuing would write into a layout we could not
-// establish.
-//
-// Read-only commands are exempt: `ans upgrade status` and `ans doctor` report
-// the current state, and a migration in front of either would make the report
-// describe a layout the command itself just changed. So are the invocations that
-// do nothing at all — no arguments, `--help`, or a leading option, which
-// `runUpgrade` rejects with the usage. `status` is the only subcommand that
-// reads; every other one writes. This is the test `runUpgrade` applies, so an
-// option's value is never taken for the subcommand.
-const upgradeReadOnly =
-  cmdArgs.length === 0 ||
-  cmdArgs.includes("--help") ||
-  cmdArgs.includes("-h") ||
-  cmdArgs[0] === "status" ||
-  cmdArgs[0]!.startsWith("-");
-const readOnly = cmd === "doctor" || (cmd === "upgrade" && upgradeReadOnly);
-if (!readOnly) ensureAnsLayoutOrExit("ans");
 
 // CLI wiring: dispatch to command implementation.
 // Each command receives remaining args and returns exit code.

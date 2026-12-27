@@ -15,8 +15,8 @@ test("source checkout reads the committed repo-root domains before the generated
   const before = process.cwd();
   const project = mkdtempSync(join(tmpdir(), "ans-cli-domains-"));
   try {
-    // Run from a neutral project: a cwd that is apps/cli would make the
-    // generated apps/cli/domains look like a project-local domains/ dir.
+    // Run from a neutral project: a cwd that is apps/cli would put the
+    // generated apps/cli/domains next to the project-local .ans/domains dir.
     process.chdir(project);
     const dirs = domainSearchDirs({}, process.cwd());
     const root = join(repoRoot, "domains");
@@ -47,10 +47,10 @@ test("a user project inside the checkout keeps its own domains dir", () => {
   const before = process.cwd();
   const project = mkdtempSync(join(repoRoot, ".tmp-ans-project-"));
   try {
-    mkdirSync(join(project, "domains"));
+    mkdirSync(join(project, ".ans", "domains"), { recursive: true });
     process.chdir(project);
     const dirs = domainSearchDirs({}, process.cwd());
-    assert.ok(dirs.includes(join(project, "domains")), "the project-local domains dir is not treated as a build copy");
+    assert.ok(dirs.includes(join(project, ".ans", "domains")), "the project-local domains dir is not treated as a build copy");
   } finally {
     process.chdir(before);
     rmSync(project, { recursive: true, force: true });

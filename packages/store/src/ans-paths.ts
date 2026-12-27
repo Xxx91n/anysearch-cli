@@ -4,12 +4,9 @@
 //   user     ~/.ans            (USERPROFILE on Windows, HOME elsewhere)
 //   project  <project>/.ans
 //
-// Each resolver returns the file currently in use: the new one when it exists,
-// the old pre-#323 one when only that exists, and the new path otherwise. So an
-// upgrade never starts from an empty config or database, and a writer lands on
-// the same file its reader does. Moving the old files is `ans-layout.ts`'s job;
-// this module only guarantees nothing is lost meanwhile. Builtins only: hook
-// bundles are esbuild-bundled and must not pull the store index's native
+// Every resolver returns the current `.ans` path directly; see the Design
+// comments below for why there is no pre-#323 compatibility. Builtins only:
+// hook bundles are esbuild-bundled and must not pull the store index's native
 // dependencies.
 
 import { existsSync, readFileSync, realpathSync } from "node:fs";
@@ -18,10 +15,6 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 
 /** The directory name both scopes use. */
 export const ANS_DIR_NAME = ".ans";
-/** Pre-#323 user data root (databases, model cache, config.env). */
-export const LEGACY_DATA_DIR_NAME = ".anysearch";
-/** Pre-#323 user config root (config.toml, token, session, skills). */
-export const LEGACY_CONFIG_DIR_NAME = ".anysearch-cli";
 
 /**
  * The user config root every credential/config reader must agree on: an
@@ -94,47 +87,22 @@ export function ansProjectDir(cwd: string = process.cwd()): string {
   return join(cwd, ANS_DIR_NAME);
 }
 
-/** The two pre-#323 user roots, data first. */
-export function legacyHomeDirs(env: NodeJS.ProcessEnv = process.env): string[] {
-  return [join(homeOf(env), LEGACY_DATA_DIR_NAME), join(homeOf(env), LEGACY_CONFIG_DIR_NAME)];
-}
-
-/** The two pre-#323 project roots, data first. */
-export function legacyProjectDirs(cwd: string = process.cwd()): string[] {
-  return [join(cwd, LEGACY_DATA_DIR_NAME), join(cwd, LEGACY_CONFIG_DIR_NAME)];
-}
-
-/**
- * The path currently in use: `next` when it exists, else `legacy` when that
- * exists, else `next`.
- *
- * Every resolver below goes through this, which is what makes "the old file
- * still works" a property of the layout rather than a rule each caller has to
- * remember. A writer that lands on the old path is not a bug: it keeps one
- * file instead of splitting the same setting across two.
- */
-function pathInUse(next: string, legacy: string): string {
-  if (existsSync(next)) return next;
-  if (existsSync(legacy)) return legacy;
-  return next;
-}
-
 // ---------------------------------------------------------------------------
 // User scope
 // ---------------------------------------------------------------------------
 
-/** The durable database's file name, shared with the migration. */
-export const ANS_DB_FILENAME = "anysearch.db";
-/** The shared project index's file name, shared with the migration. */
+// Design: rename the durable database from `anysearch.db` to `ans.db` — it matches the `ans` command and the `.ans` layout root, while the old name collided with the internal anysearch MCP provider; no backward compatibility (pre-1.0, no users), so an old file is ignored, not read, copied, or migrated.
+export const ANS_DB_FILENAME = "ans.db";
+/** The shared project index's file name. */
 export const ANS_PROJECT_INDEX_FILENAME = "project-index.db";
+/** The attribution calibration revisions directory name. */
+export const ANS_ATTRIBUTION_DIR_NAME = "attribution-gold-revisions";
 /** The provider credentials file. */
 const CREDENTIALS_FILENAME = "credentials.json";
 
+// Design: drop the pre-#323 directory compatibility — `~/.anysearch`, `~/.anysearch-cli`, `<project>/.anysearch`, `<project>/.anysearch-cli`, and the `<project>/domains` fallback are not resolved, migrated, or deleted; pre-1.0 with no users, so every resolver returns the current `.ans` path directly.
 export function ansDbPath(env: NodeJS.ProcessEnv = process.env): string {
-  return pathInUse(
-    join(ansHomeDir(env), ANS_DB_FILENAME),
-    join(homeOf(env), LEGACY_DATA_DIR_NAME, ANS_DB_FILENAME),
-  );
+  return join(ansHomeDir(env), ANS_DB_FILENAME);
 }
 
 /** The database path the operator named explicitly, if any. */
@@ -152,70 +120,43 @@ export function ansDurableDbPath(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 export function ansProjectIndexDbPath(env: NodeJS.ProcessEnv = process.env): string {
-  return pathInUse(
-    join(ansHomeDir(env), ANS_PROJECT_INDEX_FILENAME),
-    join(homeOf(env), LEGACY_DATA_DIR_NAME, ANS_PROJECT_INDEX_FILENAME),
-  );
+  return join(ansHomeDir(env), ANS_PROJECT_INDEX_FILENAME);
 }
 
 /** Attribution calibration revisions. */
 export function ansAttributionRoot(env: NodeJS.ProcessEnv = process.env): string {
-  return pathInUse(
-    join(ansHomeDir(env), "attribution-gold-revisions"),
-    join(homeOf(env), LEGACY_DATA_DIR_NAME, "attribution-gold-revisions"),
-  );
+  return join(ansHomeDir(env), ANS_ATTRIBUTION_DIR_NAME);
 }
 
 /** The CLI's persisted key=value config (`config.env`). */
 export function ansConfigEnvPath(env: NodeJS.ProcessEnv = process.env): string {
-  return pathInUse(
-    join(ansHomeDir(env), "config.env"),
-    join(homeOf(env), LEGACY_DATA_DIR_NAME, "config.env"),
-  );
+  return join(ansHomeDir(env), "config.env");
 }
 
 /** The user-level `[llm]` config. */
 export function ansUserConfigPathFor(home: string): string {
-  return pathInUse(
-    join(ansHomeDirFor(home), "config.toml"),
-    join(home, LEGACY_CONFIG_DIR_NAME, "config.toml"),
-  );
+  return join(ansHomeDirFor(home), "config.toml");
 }
 
 /** The plaintext, owner-only provider credential file. */
 export function ansCredentialsPathFor(home: string): string {
-  return pathInUse(
-    join(ansHomeDirFor(home), CREDENTIALS_FILENAME),
-    join(home, LEGACY_CONFIG_DIR_NAME, CREDENTIALS_FILENAME),
-  );
+  return join(ansHomeDirFor(home), CREDENTIALS_FILENAME);
 }
 
 export function ansServerTokenPath(env: NodeJS.ProcessEnv = process.env): string {
-  return pathInUse(
-    join(ansHomeDir(env), "server-token"),
-    join(homeOf(env), LEGACY_CONFIG_DIR_NAME, "server-token"),
-  );
+  return join(ansHomeDir(env), "server-token");
 }
 
 export function ansServerRegistryPath(env: NodeJS.ProcessEnv = process.env): string {
-  return pathInUse(
-    join(ansHomeDir(env), "server.json"),
-    join(homeOf(env), LEGACY_CONFIG_DIR_NAME, "server.json"),
-  );
+  return join(ansHomeDir(env), "server.json");
 }
 
 export function ansSessionPath(env: NodeJS.ProcessEnv = process.env): string {
-  return pathInUse(
-    join(ansHomeDir(env), "session"),
-    join(homeOf(env), LEGACY_CONFIG_DIR_NAME, "session"),
-  );
+  return join(ansHomeDir(env), "session");
 }
 
 export function ansUserSkillsDirFor(home: string): string {
-  return pathInUse(
-    join(ansHomeDirFor(home), "skills"),
-    join(home, LEGACY_CONFIG_DIR_NAME, "skills"),
-  );
+  return join(ansHomeDirFor(home), "skills");
 }
 
 /** The user-level MEMORY.md projection. Regenerated, so write-only. */
@@ -232,9 +173,8 @@ export function ansUserMemoryPath(env: NodeJS.ProcessEnv = process.env): string 
 // vanish with the files it was supposed to describe.
 
 // All three are dot-prefixed like every other internal marker in this directory
-// (`.layout.json`, `.build-stamp.json`): they are bookkeeping, not something a
-// user opens. One naming rule for the group, so `ls ~/.ans` reads the same way
-// for all of them.
+// (`.permissions.json`): they are bookkeeping, not something a user opens. One
+// naming rule for the group, so `ls ~/.ans` reads the same way for all of them.
 
 /** The pause record `ans upgrade wait` writes once the drain completes. */
 export function ansUpgradePausePath(env: NodeJS.ProcessEnv = process.env): string {
@@ -262,23 +202,15 @@ export function ansModelCacheDir(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 export function ansUserWiringDirFor(home: string): string {
-  return pathInUse(
-    join(ansHomeDirFor(home), "host-wiring"),
-    join(home, LEGACY_CONFIG_DIR_NAME, "host-wiring"),
-  );
+  return join(ansHomeDirFor(home), "host-wiring");
 }
 
 /**
  * Conversation records. They live under the layout root, not beside the
- * database, so a migration that moved the directory but could not copy the
- * database still leaves history readable. The pre-#323 directory is read when
- * the new one is absent.
+ * database.
  */
 export function ansPiSessionsDir(env: NodeJS.ProcessEnv = process.env): string {
-  return pathInUse(
-    join(ansHomeDir(env), "pi-sessions"),
-    join(homeOf(env), LEGACY_DATA_DIR_NAME, "pi-sessions"),
-  );
+  return join(ansHomeDir(env), "pi-sessions");
 }
 
 // ---------------------------------------------------------------------------
@@ -287,12 +219,7 @@ export function ansPiSessionsDir(env: NodeJS.ProcessEnv = process.env): string {
 
 /**
  * The project's own domain TOMLs, inside the layout root like everything else.
- *
- * They lived at `<project>/domains` before the rename, so the old location is
- * still read while it is the only one there. `ans-layout.ts` moves the whole
- * directory in one rename on the next run in that project — all of it or none
- * of it — so this two-way choice never exposes a half-filled set.
- * `ANS_DOMAINS_DIR` overrides both.
+ * `ANS_DOMAINS_DIR` overrides this.
  */
 export const ANS_DOMAINS_DIR_NAME = "domains";
 
@@ -329,53 +256,35 @@ export function findRepoCheckoutRoot(start: string): string | undefined {
   return undefined;
 }
 
-/** True when child sits inside parent; used to skip a checkout's own cwd. */
+/** True when child sits inside parent (or equals it). */
 export function isPathInside(child: string, parent: string): boolean {
   const rel = relative(resolve(parent), resolve(child));
   return rel === "" || (rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel));
 }
 
 export function ansProjectDomainsDir(cwd: string = process.cwd()): string {
-  return pathInUse(
-    join(ansProjectDir(cwd), ANS_DOMAINS_DIR_NAME),
-    join(cwd, ANS_DOMAINS_DIR_NAME),
-  );
+  return join(ansProjectDir(cwd), ANS_DOMAINS_DIR_NAME);
 }
 
 /** The project-level `[llm]` config, and the marker that makes a directory a project. */
 export function ansProjectConfigPath(cwd: string = process.cwd()): string {
-  return pathInUse(
-    join(ansProjectDir(cwd), "config.toml"),
-    join(cwd, LEGACY_DATA_DIR_NAME, "config.toml"),
-  );
+  return join(ansProjectDir(cwd), "config.toml");
 }
 
 export function ansProjectSkillsDir(cwd: string = process.cwd()): string {
-  return pathInUse(
-    join(ansProjectDir(cwd), "skills"),
-    join(cwd, LEGACY_DATA_DIR_NAME, "skills"),
-  );
+  return join(ansProjectDir(cwd), "skills");
 }
 
 export function ansProjectPolicyPath(cwd: string = process.cwd()): string {
-  return pathInUse(
-    join(ansProjectDir(cwd), "policy.json"),
-    join(cwd, LEGACY_CONFIG_DIR_NAME, "policy.json"),
-  );
+  return join(ansProjectDir(cwd), "policy.json");
 }
 
 export function ansProjectHitlPath(cwd: string = process.cwd()): string {
-  return pathInUse(
-    join(ansProjectDir(cwd), "hitl.pending"),
-    join(cwd, LEGACY_CONFIG_DIR_NAME, "hitl.pending"),
-  );
+  return join(ansProjectDir(cwd), "hitl.pending");
 }
 
 export function ansProjectRoutingCardPath(cwd: string = process.cwd()): string {
-  return pathInUse(
-    join(ansProjectDir(cwd), "routing-card.json"),
-    join(cwd, LEGACY_DATA_DIR_NAME, "routing-card.json"),
-  );
+  return join(ansProjectDir(cwd), "routing-card.json");
 }
 
 /** The project-level MEMORY.md projection. Regenerated, so write-only. */
@@ -389,8 +298,5 @@ export function ansProjectPiAgentDir(cwd: string = process.cwd()): string {
 }
 
 export function ansProjectWiringDir(cwd: string = process.cwd()): string {
-  return pathInUse(
-    join(ansProjectDir(cwd), "host-wiring"),
-    join(cwd, LEGACY_DATA_DIR_NAME, "host-wiring"),
-  );
+  return join(ansProjectDir(cwd), "host-wiring");
 }

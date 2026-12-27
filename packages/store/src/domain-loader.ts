@@ -5,8 +5,8 @@
 import { parse as tomlParse } from "smol-toml";
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { resolve, validate, type DomainSchema, type RawDomain } from "./domain-schema";
-import { join, relative } from "node:path";
-import { ANS_DOMAINS_DIR_NAME, ansProjectDomainsDir, findRepoCheckoutRoot, isPathInside } from "./ans-paths.js";
+import { join } from "node:path";
+import { ANS_DOMAINS_DIR_NAME, ansProjectDomainsDir, findRepoCheckoutRoot } from "./ans-paths.js";
 import { assertDomainName, tryDomainName } from "./domain-name";
 
 // Parse a TOML string into a RawDomain object.
@@ -204,17 +204,9 @@ export function hostDomainsDirs(
   const dirs = defaultDomainsDirs(env, cwd);
   const repoRoot = findRepoCheckoutRoot(self);
   if (repoRoot) {
-    // Only the two package build copies are generated. A user project created
-    // inside the checkout keeps its own <cwd>/domains; remove just apps/cli or
-    // apps/mcp. Leave <cwd>/.ans/domains alone either way.
-    const cwdDomains = ansProjectDomainsDir(cwd);
-    const rel = isPathInside(cwd, repoRoot) ? relative(repoRoot, cwd) : undefined;
-    const isBuildCopyCwd = rel === join("apps", "cli") || rel === join("apps", "mcp");
-    if (isBuildCopyCwd && cwdDomains === join(cwd, ANS_DOMAINS_DIR_NAME)) {
-      // lastIndexOf skips an identical ANS_DOMAINS_DIR entry at the chain head.
-      const at = dirs.lastIndexOf(cwdDomains);
-      if (at >= 0) dirs.splice(at, 1);
-    }
+    // In a source checkout the committed repo-root domains/ comes before the
+    // build-generated package copy; a user project's own <cwd>/.ans/domains
+    // stays at the chain head.
     if (existsSync(join(repoRoot, ANS_DOMAINS_DIR_NAME))) dirs.push(join(repoRoot, ANS_DOMAINS_DIR_NAME));
   }
   dirs.push(join(self, "..", ANS_DOMAINS_DIR_NAME));

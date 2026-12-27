@@ -79,9 +79,8 @@ export * from "./access-chain";
 // and export mapping at the volatile OTel GenAI boundary.
 export * from "./observation";
 
-// The on-disk layout; ans-layout.ts moves the old directories into it.
+// The on-disk layout; every resolver returns the current `.ans` path.
 export * from "./ans-paths";
-export * from "./ans-layout";
 
 // session_id persistence (.ans/session file + env override).
 export * from "./session-id";

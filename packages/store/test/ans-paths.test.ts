@@ -4,24 +4,28 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  ansAttributionRoot,
   ansConfigEnvPath,
   ansCredentialsPathFor,
   ansDbPath,
   ansHomeDir,
+  ansPiSessionsDir,
   ansProjectConfigPath,
   ansProjectDir,
+  ansProjectDomainsDir,
   ansProjectHitlPath,
   ansProjectIndexDbPath,
   ansProjectPolicyPath,
   ansProjectRoutingCardPath,
   ansProjectSkillsDir,
+  ansProjectWiringDir,
+  ansServerRegistryPath,
   ansServerTokenPath,
   ansSessionPath,
   ansUserConfigPathFor,
   ansUserSkillsDirFor,
+  ansUserWiringDirFor,
   isPathInside,
-  legacyHomeDirs,
-  legacyProjectDirs,
 } from "../src/ans-paths";
 
 function sandbox(): { home: string; cwd: string; env: NodeJS.ProcessEnv; done: () => void } {
@@ -38,58 +42,76 @@ function sandbox(): { home: string; cwd: string; env: NodeJS.ProcessEnv; done: (
   };
 }
 
-test("a fresh install resolves every file under .ans, user and project", () => {
+type Sandbox = ReturnType<typeof sandbox>;
+
+function assertLegacyFallbackResolversUnderAns(box: Sandbox): void {
+  assert.equal(ansDbPath(box.env), join(box.home, ".ans", "ans.db"));
+  assert.equal(ansProjectIndexDbPath(box.env), join(box.home, ".ans", "project-index.db"));
+  assert.equal(ansAttributionRoot(box.env), join(box.home, ".ans", "attribution-gold-revisions"));
+  assert.equal(ansConfigEnvPath(box.env), join(box.home, ".ans", "config.env"));
+  assert.equal(ansUserConfigPathFor(box.home), join(box.home, ".ans", "config.toml"));
+  assert.equal(ansCredentialsPathFor(box.home), join(box.home, ".ans", "credentials.json"));
+  assert.equal(ansServerTokenPath(box.env), join(box.home, ".ans", "server-token"));
+  assert.equal(ansServerRegistryPath(box.env), join(box.home, ".ans", "server.json"));
+  assert.equal(ansSessionPath(box.env), join(box.home, ".ans", "session"));
+  assert.equal(ansUserSkillsDirFor(box.home), join(box.home, ".ans", "skills"));
+  assert.equal(ansUserWiringDirFor(box.home), join(box.home, ".ans", "host-wiring"));
+  assert.equal(ansPiSessionsDir(box.env), join(box.home, ".ans", "pi-sessions"));
+  assert.equal(ansProjectDomainsDir(box.cwd), join(box.cwd, ".ans", "domains"));
+  assert.equal(ansProjectConfigPath(box.cwd), join(box.cwd, ".ans", "config.toml"));
+  assert.equal(ansProjectSkillsDir(box.cwd), join(box.cwd, ".ans", "skills"));
+  assert.equal(ansProjectPolicyPath(box.cwd), join(box.cwd, ".ans", "policy.json"));
+  assert.equal(ansProjectHitlPath(box.cwd), join(box.cwd, ".ans", "hitl.pending"));
+  assert.equal(ansProjectRoutingCardPath(box.cwd), join(box.cwd, ".ans", "routing-card.json"));
+  assert.equal(ansProjectWiringDir(box.cwd), join(box.cwd, ".ans", "host-wiring"));
+}
+
+test("a fresh install resolves the layout files under .ans, user and project", () => {
   const box = sandbox();
   try {
     assert.equal(ansHomeDir(box.env), join(box.home, ".ans"));
     assert.equal(ansProjectDir(box.cwd), join(box.cwd, ".ans"));
-    assert.equal(ansDbPath(box.env), join(box.home, ".ans", "anysearch.db"));
-    assert.equal(ansProjectIndexDbPath(box.env), join(box.home, ".ans", "project-index.db"));
-    assert.equal(ansConfigEnvPath(box.env), join(box.home, ".ans", "config.env"));
-    assert.equal(ansUserConfigPathFor(box.home), join(box.home, ".ans", "config.toml"));
-    assert.equal(ansCredentialsPathFor(box.home), join(box.home, ".ans", "credentials.json"));
-    assert.equal(ansServerTokenPath(box.env), join(box.home, ".ans", "server-token"));
-    assert.equal(ansSessionPath(box.env), join(box.home, ".ans", "session"));
-    assert.equal(ansUserSkillsDirFor(box.home), join(box.home, ".ans", "skills"));
-    assert.equal(ansProjectConfigPath(box.cwd), join(box.cwd, ".ans", "config.toml"));
-    assert.equal(ansProjectSkillsDir(box.cwd), join(box.cwd, ".ans", "skills"));
-    assert.equal(ansProjectPolicyPath(box.cwd), join(box.cwd, ".ans", "policy.json"));
-    assert.equal(ansProjectHitlPath(box.cwd), join(box.cwd, ".ans", "hitl.pending"));
-    assert.equal(ansProjectRoutingCardPath(box.cwd), join(box.cwd, ".ans", "routing-card.json"));
+    assertLegacyFallbackResolversUnderAns(box);
   } finally { box.done(); }
 });
 
-test("a file that only exists under the pre-#323 name is still read", () => {
+test("an old ~/.ans/anysearch.db does not change the database path", () => {
+  const box = sandbox();
+  try {
+    mkdirSync(join(box.home, ".ans"), { recursive: true });
+    writeFileSync(join(box.home, ".ans", "anysearch.db"), "old");
+    assert.equal(ansDbPath(box.env), join(box.home, ".ans", "ans.db"));
+  } finally { box.done(); }
+});
+
+test("old pre-#323 roots are ignored by every fallback resolver", () => {
   const box = sandbox();
   try {
     mkdirSync(join(box.home, ".anysearch"), { recursive: true });
     writeFileSync(join(box.home, ".anysearch", "anysearch.db"), "");
+    writeFileSync(join(box.home, ".anysearch", "project-index.db"), "");
+    mkdirSync(join(box.home, ".anysearch", "attribution-gold-revisions"), { recursive: true });
     writeFileSync(join(box.home, ".anysearch", "config.env"), "ANS_DOMAIN=research\n");
+    mkdirSync(join(box.home, ".anysearch", "pi-sessions"), { recursive: true });
     mkdirSync(join(box.home, ".anysearch-cli"), { recursive: true });
-    writeFileSync(join(box.home, ".anysearch-cli", "server-token"), "old-token\n");
     writeFileSync(join(box.home, ".anysearch-cli", "config.toml"), "");
+    writeFileSync(join(box.home, ".anysearch-cli", "credentials.json"), "{}");
+    writeFileSync(join(box.home, ".anysearch-cli", "server-token"), "old-token\n");
+    writeFileSync(join(box.home, ".anysearch-cli", "server.json"), "{}");
+    writeFileSync(join(box.home, ".anysearch-cli", "session"), "");
+    mkdirSync(join(box.home, ".anysearch-cli", "skills"), { recursive: true });
+    mkdirSync(join(box.home, ".anysearch-cli", "host-wiring"), { recursive: true });
+    mkdirSync(join(box.cwd, "domains"), { recursive: true });
     mkdirSync(join(box.cwd, ".anysearch"), { recursive: true });
     writeFileSync(join(box.cwd, ".anysearch", "config.toml"), "");
+    mkdirSync(join(box.cwd, ".anysearch", "skills"), { recursive: true });
+    writeFileSync(join(box.cwd, ".anysearch", "routing-card.json"), "{}");
+    mkdirSync(join(box.cwd, ".anysearch", "host-wiring"), { recursive: true });
     mkdirSync(join(box.cwd, ".anysearch-cli"), { recursive: true });
     writeFileSync(join(box.cwd, ".anysearch-cli", "policy.json"), "{}");
+    writeFileSync(join(box.cwd, ".anysearch-cli", "hitl.pending"), "");
 
-    assert.equal(ansDbPath(box.env), join(box.home, ".anysearch", "anysearch.db"));
-    assert.equal(ansConfigEnvPath(box.env), join(box.home, ".anysearch", "config.env"));
-    assert.equal(ansServerTokenPath(box.env), join(box.home, ".anysearch-cli", "server-token"));
-    assert.equal(ansUserConfigPathFor(box.home), join(box.home, ".anysearch-cli", "config.toml"));
-    assert.equal(ansProjectConfigPath(box.cwd), join(box.cwd, ".anysearch", "config.toml"));
-    assert.equal(ansProjectPolicyPath(box.cwd), join(box.cwd, ".anysearch-cli", "policy.json"));
-  } finally { box.done(); }
-});
-
-test("the new name wins once both exist, so a finished move is not undone", () => {
-  const box = sandbox();
-  try {
-    mkdirSync(join(box.home, ".ans"), { recursive: true });
-    mkdirSync(join(box.home, ".anysearch"), { recursive: true });
-    writeFileSync(join(box.home, ".ans", "anysearch.db"), "new");
-    writeFileSync(join(box.home, ".anysearch", "anysearch.db"), "old");
-    assert.equal(ansDbPath(box.env), join(box.home, ".ans", "anysearch.db"));
+    assertLegacyFallbackResolversUnderAns(box);
   } finally { box.done(); }
 });
 
@@ -103,16 +125,10 @@ test("isPathInside does not mistake a ..-prefixed child name for a parent escape
   } finally { box.done(); }
 });
 
-test("the legacy roots are the two pre-#323 families, data first", () => {
+test("a project domains/ directory does not replace .ans/domains", () => {
   const box = sandbox();
   try {
-    assert.deepEqual(legacyHomeDirs(box.env), [
-      join(box.home, ".anysearch"),
-      join(box.home, ".anysearch-cli"),
-    ]);
-    assert.deepEqual(legacyProjectDirs(box.cwd), [
-      join(box.cwd, ".anysearch"),
-      join(box.cwd, ".anysearch-cli"),
-    ]);
+    mkdirSync(join(box.cwd, "domains"), { recursive: true });
+    assert.equal(ansProjectDomainsDir(box.cwd), join(box.cwd, ".ans", "domains"));
   } finally { box.done(); }
 });

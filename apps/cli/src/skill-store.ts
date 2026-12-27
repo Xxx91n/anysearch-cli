@@ -241,10 +241,9 @@ function skillsRootFromManaged(managed: string): string {
   return resolve(managed, "..");
 }
 
-/** Derive the scope anchor from a managed path: `~/.ans` or `<project>/.ans`, and
- *  `.anysearch-cli` / `.anysearch` while an old layout has not moved yet. The
- *  anchor is part of the trust boundary — a project-controlled symlink must not
- *  alias the user store — so it is validated before manifest authority. */
+/** Derive the scope anchor from a managed path: `~/.ans` or `<project>/.ans`.
+ *  The anchor is part of the trust boundary — a project-controlled symlink must
+ *  not alias the user store — so it is validated before manifest authority. */
 function scopeRootFromManaged(managed: string): string {
   return resolve(managed, "..", "..");
 }

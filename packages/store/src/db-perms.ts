@@ -11,10 +11,12 @@
 
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync } from "node:fs";
 import { dirname } from "node:path";
-import { ansHomeDir, isPathInside, legacyHomeDirs } from "./ans-paths.js";
+import { ansHomeDir, isPathInside } from "./ans-paths.js";
 import { applyOwnerOnly, errorText, warnOwnerOnlyOnce } from "./file-protection.js";
-import { SQLITE_SIDECAR_SUFFIXES } from "./migration-backup.js";
 import { ensureUserRootProtected } from "./user-root-permissions.js";
+
+/** The files a live SQLite connection keeps beside the main one. */
+export const SQLITE_SIDECAR_SUFFIXES = ["-wal", "-shm", "-journal"] as const;
 
 // A custom-path DB has no record to read, so do the ACL work for each path at
 // most once per process instead of spawning whoami/icacls on every open.
@@ -37,11 +39,7 @@ export function ensureOwnerOnlyDb(dbPath: string, env: NodeJS.ProcessEnv = proce
   if (dbPath === ":memory:") return;
   const dir = dirname(dbPath);
   const userRoot = ansHomeDir(env);
-  // A legacy root (~/.anysearch) is still a user root: the DB may live there
-  // while the new one does not exist yet, so both roots count when deciding
-  // whether a root DACL covers this DB.
-  const userRoots = [userRoot, ...legacyHomeDirs(env)];
-  const insideRoot = userRoots.some((root) => isPathInside(dbPath, root));
+  const insideRoot = isPathInside(dbPath, userRoot);
   const rootExisted = existsSync(userRoot);
   const dirExisted = existsSync(dir);
   mkdirSync(dir, { recursive: true, mode: 0o700 });

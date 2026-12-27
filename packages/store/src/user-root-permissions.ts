@@ -9,7 +9,7 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
-import { ansHomeDir, legacyHomeDirs, samePath } from "./ans-paths.js";
+import { ansHomeDir, samePath } from "./ans-paths.js";
 import { applyOwnerOnly, currentUserSid, errorText, verifyOwnerOnly, type OwnerOnlyResult } from "./file-protection.js";
 
 /** Where the pass records its outcome, inside the root it protects. */
@@ -115,9 +115,9 @@ function writePermissionsRecord(home: string, record: PermissionsRecord): void {
   }
 }
 
-/** Every user root that exists right now: `~/.ans`, then the legacy roots. */
+/** Every user root that exists right now: `~/.ans`. */
 export function existingUserRoots(env: NodeJS.ProcessEnv = process.env): string[] {
-  return [ansHomeDir(env), ...legacyHomeDirs(env)].filter((dir) => existsSync(dir));
+  return [ansHomeDir(env)].filter((dir) => existsSync(dir));
 }
 
 const rootWarnings = new Set<string>();
@@ -176,8 +176,7 @@ export function ensureUserRootProtected(
     return { ok: false, reason: "用户根还不存在", missingRoot: true };
   }
   const roots = existingUserRoots(env);
-  // POSIX only verifies the current root; a legacy root is reported by the
-  // migration, not claimed as covered here.
+  // POSIX only verifies the current root.
   const coveredRoots = process.platform === "win32" ? roots : [home];
   const previous = readPermissionsRecord(home);
   // permissionsRecordUsable already checks that `at` parses and that the age is
