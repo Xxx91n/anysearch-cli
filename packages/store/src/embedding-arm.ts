@@ -48,8 +48,8 @@ function withCacheDir(m: EmbeddingModule): EmbeddingModule {
   // nothing wrong, so the mismatch is reported instead.
   if (typeof m.setModelCacheDir !== "function") {
     warnSink(
-      "[anysearch] 这个 embedding 副本不支持指定缓存目录，模型会下到它自己的默认位置" +
-      "（配了 ANS_MODEL_CACHE 时按那个来）。装一个匹配的版本可以消掉这条。\n",
+      "[anysearch] 这个 embedding 副本不支持指定缓存目录，模型会下到它自己的默认位置。" +
+      "装一个匹配的版本可以消掉这条。\n",
     );
     return m;
   }

@@ -75,11 +75,10 @@ export function setModelCacheDir(dir: string): void {
   modelCacheDirOverride = dir;
 }
 
-// Design: the cache override is ANS_MODEL_CACHE, not ANYSEARCH_MODEL_CACHE — #323
-// kept the old env var name unchanged, but the rename map (#1068/#1078/#1080)
-// aligns the one data-path env var with the ANS_* prefix used by the layout root
-// and the other data files. The old name is ignored silently, with no fallback:
-// dev stage, no users to keep compatible.
+// Design: the cache override is ANS_MODEL_CACHE, not ANYSEARCH_MODEL_CACHE — the
+// layout root and the other data files use the ANS_* prefix, so the one
+// data-path env var follows it. #323 had kept the old name unchanged; it is now
+// ignored silently, with no fallback (dev stage, no users to keep compatible).
 function configureEnv(mod: TransformersModule): void {
   if (envConfigured) return;
   mod.env.cacheDir = process.env.ANS_MODEL_CACHE ?? modelCacheDirOverride ?? join(homedir(), ".ans", "models");
