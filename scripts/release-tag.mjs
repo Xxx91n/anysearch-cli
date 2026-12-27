@@ -192,6 +192,7 @@ export function tagTypeRule({ refs, currentTag }) {
  * Plain string equality against "v" + rootVersion: no semver parsing, so the numbers get
  * one rule and the version value keeps one copy.
  */
+// Design: tags are immutable once created (the v* tag immutability ruleset blocks update, deletion, and force-push) — never suggest moving a tag; offer only the two real fixes: set the root version to the tag's version, or bump patch and push a new tag.
 export function tagVersionProblem({ refName, rootVersion }) {
   const tag = typeof refName === "string" ? refName : "";
   const expected = "v" + rootVersion;
@@ -209,9 +210,8 @@ export function tagVersionProblem({ refName, rootVersion }) {
 
   return (
     "tag " + tag + " (tag version " + tagVersion + ") != root package.json version " + rootVersion +
-    " — refusing to publish a divergent release; if " + tagVersion +
-    " is the version you meant to ship, set the root version to " + tagVersion +
-    " (check-version-lockstep keeps the workspace copies on it) and re-tag; if " + rootVersion +
-    " is right, move the tag onto that commit as " + expected
+    " — refusing to publish a divergent release; the tag is already created and immutable, so it cannot be moved: " +
+    "set the root version to " + tagVersion +
+    " (check-version-lockstep keeps the workspace copies on it), or bump patch and push a new tag"
   );
 }

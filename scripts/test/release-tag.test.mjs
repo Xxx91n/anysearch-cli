@@ -156,14 +156,18 @@ test("a tag behind the root version names the tag, its version and the root vers
   assert.match(problem, /refusing to publish a divergent release/);
 });
 
-test("the fixes follow the direction: ship the tag's version, or move the tag to the root's", () => {
+test("a divergent tag cannot be moved: set the root version to the tag's version, or bump patch and push a new tag", () => {
   const tagAhead = tagVersionProblem({ refName: "v1.2.3", rootVersion: "1.2.2" });
+  assert.match(tagAhead, /already created and immutable, so it cannot be moved/);
   assert.match(tagAhead, /set the root version to 1\.2\.3/);
-  assert.match(tagAhead, /move the tag onto that commit as v1\.2\.2/);
+  assert.match(tagAhead, /bump patch and push a new tag/);
+  assert.doesNotMatch(tagAhead, /move the tag/);
 
   const tagBehind = tagVersionProblem({ refName: "v1.2.3", rootVersion: "1.2.4" });
+  assert.match(tagBehind, /already created and immutable, so it cannot be moved/);
   assert.match(tagBehind, /set the root version to 1\.2\.3/);
-  assert.match(tagBehind, /move the tag onto that commit as v1\.2\.4/);
+  assert.match(tagBehind, /bump patch and push a new tag/);
+  assert.doesNotMatch(tagBehind, /move the tag/);
 });
 
 test("a tag naming no version is a problem in every shape it can take", () => {
@@ -325,7 +329,9 @@ test("post-tag fails before publishing when the tag and the root version disagre
   const run = postTag(fixture(t, { version: "1.2.2" }), "tag", "v1.2.3");
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stderr, /release-gate: FAIL: tag v1\.2\.3 \(tag version 1\.2\.3\) != root package\.json version 1\.2\.2/);
+  assert.match(run.stderr, /already created and immutable, so it cannot be moved/);
   assert.match(run.stderr, /set the root version to 1\.2\.3/);
+  assert.doesNotMatch(run.stderr, /move the tag/);
 });
 
 test("the version check runs before the verdict check, so a bad tag fails without a ledger", (t) => {

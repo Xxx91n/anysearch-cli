@@ -33,15 +33,18 @@ before you try to save its trusted-publisher row.
 After the setup, the release sequence is:
 
 ```bash
-# 1. node scripts/sync-version.mjs <version> on a branch; it rewrites the root
-#    manifest, every workspace copy, plugin.json and MCP_CLIENT_VERSION, then runs
-#    check-version-lockstep. Commit, push, and merge after check-build and ship-gate
-#    are green
-# 2. tag the merged commit (authorized step) — the tag must be v<root package.json version>
-git tag v0.0.4 && git push origin v0.0.4
-# 3. tag push → release-gate checks the tag and the seven legs, spends the one OF look,
-#    and appends the look row to the release-ledger branch
-# 4. publish job runs → npm + provenance
+# 1. On a branch, run `pnpm release:prepare <version>`: it bumps the root manifest,
+#    every workspace copy, plugin.json and MCP_CLIENT_VERSION, runs
+#    check-version-lockstep, and checks the CHANGELOG.md <version> section. Write
+#    that version section in the bump commit, then commit, push, and merge after
+#    check-build and ship-gate are green
+# 2. tag the merged commit (authorized step) — annotated, and the tag must be
+#    v<root package.json version>
+git tag -a v0.0.4 && git push origin v0.0.4
+# 3. tag push → the five tag version rules run first (a red tag publishes nothing and
+#    spends no look); then release-gate checks the tag and the seven legs, spends the
+#    one OF look, and appends the look row to the release-ledger branch
+# 4. publish job runs → npm + provenance; then github-release creates the GitHub Release
 ```
 
 The real eval look ledger is the `release-ledger` branch. The tag run restores it
@@ -123,7 +126,7 @@ dsh-plugin@0.0.8:
    `release.yml`, environment *(empty)*. **Since 2026-05-20 npm also requires
    an explicit allowed-actions selection. Tick `npm publish`** or the OIDC
    exchange is rejected. (Trusted Publisher slots: up to 10 per package.)
-3. **Tag the version.** Run `git tag v0.0.8 && git push origin v0.0.8` (user
+3. **Tag the version.** Run `git tag -a v0.0.8 && git push origin v0.0.8` (user
    action) once steps 1 and 2 are confirmed. The tag must name the root
    `package.json` version exactly (`v<version>`); a `v*` tag whose version
    differs from the root reds `release-gate` before `npm publish` runs, and a
@@ -254,13 +257,82 @@ from now on. The next release after 0.4.0 is **0.4.1 (patch)**.
 1. `pnpm install && pnpm build` (turbo builds all; every publishable package's
    `prepack` rebuilds its output during packing, so a pack never ships stale
    or missing `dist/` / `lib/`).
-2. On a branch, run `node scripts/sync-version.mjs <version>`; it writes the root
-   manifest, every workspace copy, `apps/plugin/.claude-plugin/plugin.json` and
-   `MCP_CLIENT_VERSION`, then runs `check-version-lockstep`. Commit, push, and
-   merge to `main`; wait for `check-build` and `ship-gate` on that merge commit.
-   Do not run `pnpm -r publish` by hand.
-3. `git tag v<version> && git push origin v<version>` on the merged commit — the
-   tag push runs the eval gate and publishes.
+2. On a branch, run `pnpm release:prepare <version>`; it writes the root manifest,
+   every workspace copy, `apps/plugin/.claude-plugin/plugin.json` and
+   `MCP_CLIENT_VERSION`, runs `check-version-lockstep`, and checks `CHANGELOG.md`
+   for the `## <version> — ...` section (printing a template if it is missing,
+   never editing CHANGELOG text). Write that version section in the bump commit,
+   then commit, push, and merge to `main`; wait for `check-build` and `ship-gate`
+   on that merge commit. Do not run `pnpm -r publish` by hand.
+3. Tag the merged commit (authorized step) with an annotated tag:
+   `git tag -a v<version> && git push origin v<version>`. The tag push runs the
+   five tag version rules and the eval gate, then publishes.
+4. The `publish` job ships the packages through OIDC + sigstore provenance.
+5. After `publish` succeeds, the `github-release` job creates the GitHub Release
+   for the tag from the `CHANGELOG.md` version section; if a Release for that tag
+   already exists, it skips creation.
+
+## Version/tag rules (machine-checked)
+
+Two machine checks guard the version number and the tag. Both use the same strict
+SemVer 2.0.0 judge and the same `CHANGELOG.md` section parser; exit code `0` is a
+pass, `1` a rule violation, and `2` could-not-check (unreadable data or missing
+facts, never a pass).
+
+**Bump time** (`node scripts/check-version-rules.mjs`, default mode). It runs
+unconditionally in CI `check-build` right after `Version lockstep check`, and as
+step 1a of `ship-gate`. There is no docs-only exemption. It checks:
+
+1. the root `package.json` version is strict SemVer 2.0.0;
+2. `CHANGELOG.md` has exactly one current-version section headed
+   `## <version> — ...`.
+
+A red lands in `check-build` (and `ship-gate` step 1a): fix the root version
+and/or add the missing CHANGELOG version section (`pnpm release:prepare <version>`
+writes the 11 version locations and prints a section template without editing
+CHANGELOG text), then rerun the checks.
+
+**Tag time** (`node scripts/check-version-rules.mjs --tag`). It runs as the first
+step of the release workflow's `release-gate` job, before `wait-on-check-action`
+waits for the seven OS legs. It checks five rules in one pass:
+
+1. the root version is strict SemVer 2.0.0;
+2. the root version is strictly greater than every other `v*` tag version
+   (enumerates all `v*` tags, excludes the current tag, so rerunning the same
+   tag passes);
+3. the tagged commit is an ancestor of `main` (`compare/<sha>...main` status
+   `ahead` or `identical`; `behind` and `diverged` fail);
+4. the tag is annotated (`git tag -a`: GitHub ref `object.type` is `tag`, not a
+   lightweight `commit`);
+5. `CHANGELOG.md` has the current root version section (same rule as bump time).
+
+`release-gate --pre-tag` keeps its own tag-names-root-version check before the
+eval look. A red tag rule fails in seconds with **zero publish and zero eval look
+spent**. The failed tag cannot be moved or deleted: fix the cause, then either set
+the root version to the tag's version (if that is the version you meant to ship)
+or bump patch and push a new annotated tag.
+
+**Rulesets vs CI.** GitHub tag rulesets govern identity and immutability; the CI
+checks above govern release semantics. Two `v*` tag rulesets target Tags with
+include `refs/tags/v*` and enforcement `active`:
+
+- **`v* tag creation`** — the only rule is `creation` (Restrict creations).
+  Bypass is only the maintainer `User: Xxx91n` (`actor_id 238613278`,
+  `bypass_mode: always`); if the UI has no user actor, use the Repository admin
+  role. No `update` or `deletion` rule.
+- **`v* tag immutability`** — rules `update` + `deletion` + `non_fast_forward`
+  (Restrict updates, Restrict deletions, Block force pushes). Bypass is empty:
+  no GitHub Actions, GitHub App, or Repository admin bypass, and no `creation`
+  rule.
+
+An admin can still edit or disable a ruleset, so this protects against mistakes
+and ordinary write credentials, not against a repo admin. Neither ruleset checks
+SemVer, ordering, ancestry, annotated type, or CHANGELOG — that is CI's job.
+
+**A wrong tag burns the version.** Tags cannot be moved or deleted, so either set
+the root version to the tag's version (if that is what you meant to ship) or bump
+patch and push a new annotated tag. The historical `v0.4.0` GitHub Release was a
+one-time manual backfill; earlier tags have no Release.
 
 ## Publish failure classification (D-004)
 
@@ -271,7 +343,9 @@ partially landed set. Classify the case before you act:
 - **C1 — zero packages landed** (for example, the OIDC/trusted-publishing
   step fails on the first package). Fix the cause, then run `gh run rerun` on
   the same tag. The R1 idempotent skip makes a rerun a no-op for anything
-  that already landed. A rerun reuses the look row already on `release-ledger`
+  that already landed, and `github-release` is idempotent too: if a GitHub
+  Release for the same tag already exists, it skips creation. A rerun reuses the
+  look row already on `release-ledger`
   when it is fresh and shippable (pass/warn); a red row is not reused, so a
   deliberate rerun spends a new look, and a commit gets at most two non-shippable looks.
   If the earlier run could not push its row, pause other `v*` tag runs, check the
@@ -286,6 +360,10 @@ partially landed set. Classify the case before you act:
 - **C3 — all three landed, but install/smoke fails.** Run `npm deprecate` on
   the bad version with a pointer message, then patch forward. Deprecation
   warns installers without rewriting history.
+
+A red tag-time gate is not a publish failure: no package is published and no eval
+look is spent. The failed tag cannot be moved or deleted, so fix the tree, bump
+patch, and push a new annotated tag.
 
 **Unpublish boundary** — `npm unpublish` is only for catastrophic accidents
 (credential leak, wrong-package publish, license violation). It is never the
