@@ -216,6 +216,7 @@ export function tagVersionProblem({ refName, rootVersion }) {
   const prefix =
     "tag " + tag + " (tag version " + tagVersion + ") != root package.json version " + rootVersion +
     " — refusing to publish a divergent release; the tag is already created and immutable, so it cannot be moved: ";
+  const lockstepNote = " (check-version-lockstep keeps the workspace copies on it)";
 
   // Design: compare with strict SemVer — only a strict order picks the
   // directional wording (an ahead root keeps its number; an ahead tag aligns or
@@ -229,15 +230,20 @@ export function tagVersionProblem({ refName, rootVersion }) {
   }
   if (direction > 0) {
     return (
-      prefix + "set the root version to " + tagVersion +
-      " (check-version-lockstep keeps the workspace copies on it), or bump patch from " + tagVersion +
-      " and push a new tag"
+      prefix + "set the root version to " + tagVersion + lockstepNote +
+      ", or bump patch from " + tagVersion + " and push a new tag"
+    );
+  }
+  if (!isStrictSemVer(tagVersion) || !isStrictSemVer(rootVersion)) {
+    return (
+      prefix + "the two versions are not both strict SemVer, so no direction applies: " +
+      "fix the root version and tag to the same strict SemVer version, then bump patch and push a new tag if needed"
     );
   }
 
   return (
-    prefix + "the two versions are equal by SemVer precedence or not strict SemVer, so no direction applies: " +
-    "make the root version exactly " + tagVersion +
-    " (check-version-lockstep keeps the workspace copies on it), or bump patch and push a new tag"
+    prefix + "the two versions are equal by SemVer precedence, so no direction applies: " +
+    "make the root version exactly " + tagVersion + lockstepNote +
+    ", or bump patch from " + tagVersion + " and push a new tag"
   );
 }

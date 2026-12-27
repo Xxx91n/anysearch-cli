@@ -171,17 +171,18 @@ test("a root version ahead of the tag: keep the root and push its new tag, or bu
   assert.doesNotMatch(problem, /move the tag/);
 });
 
-test("equal SemVer precedence or non-strict values get neutral wording instead of a direction", () => {
+test("build metadata ties and non-strict values get neutral wording instead of a direction", () => {
   const tied = tagVersionProblem({ refName: "v1.2.3+a", rootVersion: "1.2.3+b" });
-  assert.match(tied, /equal by SemVer precedence or not strict SemVer, so no direction applies/);
+  assert.match(tied, /equal by SemVer precedence, so no direction applies/);
   assert.match(tied, /make the root version exactly 1\.2\.3\+a/);
-  assert.match(tied, /bump patch and push a new tag/);
+  assert.match(tied, /bump patch from 1\.2\.3\+a and push a new tag/);
   assert.doesNotMatch(tied, /keep the root version/);
   assert.doesNotMatch(tied, /set the root version to/);
 
   const unparsed = tagVersionProblem({ refName: "v1.2.3+build_1", rootVersion: "01.2.3" });
-  assert.match(unparsed, /equal by SemVer precedence or not strict SemVer, so no direction applies/);
-  assert.match(unparsed, /make the root version exactly 1\.2\.3\+build_1/);
+  assert.match(unparsed, /not both strict SemVer, so no direction applies/);
+  assert.match(unparsed, /fix the root version and tag to the same strict SemVer version/);
+  assert.doesNotMatch(unparsed, /make the root version exactly/);
   assert.doesNotMatch(unparsed, /keep the root version/);
   assert.doesNotMatch(unparsed, /set the root version to/);
 });
