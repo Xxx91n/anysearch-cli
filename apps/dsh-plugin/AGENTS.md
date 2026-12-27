@@ -16,7 +16,7 @@ This package is a small Cordis bundle. It plugs DeepSeek Harness (dsh) into anys
 - `ctx.systemPrompt` gets a section named `anysearch:routing-card`.
 - `tools/pre-execute` applies the URL policy (deny or ask) and injects the early recall lookup text.
 - `tools/post-execute` adds a shorter version of the tool output as `additionalContexts`, and sends the project-index write (`POST /index`), awaiting it so the write belongs to the call.
-- `tools/result` is unused since #307: the host does not await this notification, so the index write moved into the awaited `tools/post-execute`.
+- `tools/result` is unused: the host does not await this notification, so the index write moved into the awaited `tools/post-execute`.
 
 ## When something breaks
 

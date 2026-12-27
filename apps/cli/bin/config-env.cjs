@@ -4,9 +4,9 @@
 // so this mirrors `configEnvPath` / `readConfig` / `rehydrateConfigEnv` in
 // `apps/cli/src/config-env.ts` with Node builtins only. Explicit process env
 // always wins (including an explicitly empty value). ANS_DOMAIN is never copied
-// into the process env: resolveActiveDomain reads config.env itself, and a
-// long-lived bridge must see later `ans domain` switches instead of a value
-// baked in at launch.
+// into the process env: resolveActiveDomain reads config.env itself, so a future
+// bridge entry can follow later `ans domain` switches (the MCP server itself
+// snapshots the domain at startup).
 const { existsSync, readFileSync } = require("node:fs");
 const { homedir } = require("node:os");
 const { join } = require("node:path");
