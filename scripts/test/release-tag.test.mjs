@@ -156,18 +156,23 @@ test("a tag behind the root version names the tag, its version and the root vers
   assert.match(problem, /refusing to publish a divergent release/);
 });
 
-test("a divergent tag cannot be moved: set the root version to the tag's version, or bump patch from it and push a new tag", () => {
-  const tagAhead = tagVersionProblem({ refName: "v1.2.3", rootVersion: "1.2.2" });
-  assert.match(tagAhead, /already created and immutable, so it cannot be moved/);
-  assert.match(tagAhead, /set the root version to 1\.2\.3/);
-  assert.match(tagAhead, /bump patch from 1\.2\.3 and push a new tag/);
-  assert.doesNotMatch(tagAhead, /move the tag/);
+test("a tag ahead of the root version: align the root to the tag, or bump patch from the tag and push a new tag", () => {
+  const problem = tagVersionProblem({ refName: "v1.2.3", rootVersion: "1.2.2" });
+  assert.match(problem, /already created and immutable, so it cannot be moved/);
+  assert.match(problem, /set the root version to 1\.2\.3/);
+  assert.match(problem, /bump patch from 1\.2\.3 and push a new tag/);
+  assert.doesNotMatch(problem, /keep the root version/);
+  assert.doesNotMatch(problem, /move the tag/);
+});
 
-  const tagBehind = tagVersionProblem({ refName: "v1.2.3", rootVersion: "1.2.4" });
-  assert.match(tagBehind, /already created and immutable, so it cannot be moved/);
-  assert.match(tagBehind, /set the root version to 1\.2\.3/);
-  assert.match(tagBehind, /bump patch from 1\.2\.3 and push a new tag/);
-  assert.doesNotMatch(tagBehind, /move the tag/);
+test("a root version ahead of the tag: keep the root and push its new tag, or align the root to the tag", () => {
+  const problem = tagVersionProblem({ refName: "v1.2.3", rootVersion: "1.2.4" });
+  assert.match(problem, /already created and immutable, so it cannot be moved/);
+  assert.match(problem, /keep the root version and push a new tag v1\.2\.4/);
+  assert.match(problem, /bump patch from 1\.2\.4 if you need a later version/);
+  assert.match(problem, /set the root version to 1\.2\.3/);
+  assert.doesNotMatch(problem, /bump patch from 1\.2\.3/);
+  assert.doesNotMatch(problem, /move the tag/);
 });
 
 test("a tag naming no version is a problem in every shape it can take", () => {

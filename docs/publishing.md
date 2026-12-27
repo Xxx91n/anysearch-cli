@@ -310,9 +310,10 @@ waits for the seven OS legs. It checks five rules in one pass:
 eval look. A red tag rule fails in seconds with **zero publish and zero eval look
 spent**. The failed tag cannot be moved or deleted. Fix the cause (for example,
 add the missing CHANGELOG version section, get the tagged commit onto `main`, or
-tag an annotated commit), then either set the root version to the tag's version
-(if that is the version you meant to ship) or bump patch from the tag's version
-and push a new annotated tag.
+tag an annotated commit): if the root version is ahead of the tag, keep it and
+push a new annotated tag for the root version; otherwise set the root version to
+the tag's version, or bump patch from the tag's version and push a new annotated
+tag.
 
 **Rulesets vs CI.** GitHub tag rulesets govern identity and immutability; the CI
 checks above govern release semantics. Two `v*` tag rulesets target Tags with
@@ -331,10 +332,11 @@ An admin can still edit or disable a ruleset, so this protects against mistakes
 and ordinary write credentials, not against a repo admin. Neither ruleset checks
 SemVer, ordering, ancestry, annotated type, or CHANGELOG — that is CI's job.
 
-**A wrong tag burns the version.** Tags cannot be moved or deleted, so either set
-the root version to the tag's version (if that is what you meant to ship) or bump
-patch from the tag's version and push a new annotated tag. The historical `v0.4.0`
-GitHub Release was a one-time manual backfill; earlier tags have no Release.
+**A wrong tag burns the version.** Tags cannot be moved or deleted: if the root
+version is ahead of the tag, keep it and push a new annotated tag for it;
+otherwise set the root version to the tag's version or bump patch from it and push
+a new annotated tag. The historical `v0.4.0` GitHub Release was a one-time manual
+backfill; earlier tags have no Release.
 
 ## Publish failure classification (D-004)
 
@@ -364,8 +366,10 @@ partially landed set. Classify the case before you act:
   warns installers without rewriting history.
 
 A red tag-time gate is not a publish failure: no package is published and no eval
-look is spent. The failed tag cannot be moved or deleted: set the root version to
-the tag's version or bump patch from it, then push a new annotated tag.
+look is spent. The failed tag cannot be moved or deleted: if the root version is
+ahead of the tag, keep it and push a new annotated tag for it; otherwise set the
+root version to the tag's version or bump patch from it, then push a new annotated
+tag.
 
 **Unpublish boundary** — `npm unpublish` is only for catastrophic accidents
 (credential leak, wrong-package publish, license violation). It is never the
