@@ -43,7 +43,7 @@ function writeDomain(dir: string, name: string, enabled: string[]): void {
 
 test("durable: creates the DB directory owner-only before SQLite opens the file", () => {
   const root = tempRoot();
-  const dbPath = join(root, "nested", "anysearch.db");
+  const dbPath = join(root, "nested", "ans.db");
   try {
     const engine = createHostEngine({
       host: hostIn(root, { ANS_DB_PATH: dbPath }),
@@ -66,7 +66,7 @@ test("durable: creates the DB directory owner-only before SQLite opens the file"
 
 test("memory: opens nothing on disk even when ANS_DB_PATH points at a file", () => {
   const root = tempRoot();
-  const dbPath = join(root, "not-created", "anysearch.db");
+  const dbPath = join(root, "not-created", "ans.db");
   try {
     createHostEngine({
       host: hostIn(root, { ANS_DB_PATH: dbPath }),
@@ -125,7 +125,7 @@ test("both DB modes register their native handles for the exit path", () => {
     try {
       const before = pendingTeardowns();
       const engine = createHostEngine({
-        host: hostIn(root, { ANS_DB_PATH: join(root, "anysearch.db") }),
+        host: hostIn(root, { ANS_DB_PATH: join(root, "ans.db") }),
         db,
       });
       assert.ok(pendingTeardowns() > before, db + ": the engine registered a teardown");
@@ -146,7 +146,7 @@ test("both DB modes register their native handles for the exit path", () => {
 test("undeclared domain: the active name is `default` and its TOML is loaded", () => {
   const root = tempRoot();
   const domainsDir = join(root, "domains");
-  const dbPath = join(root, "anysearch.db");
+  const dbPath = join(root, "ans.db");
   writeDomain(domainsDir, "default", ["anysearch"]);
   try {
     const engine = createEngineForActiveDomain({
@@ -173,7 +173,7 @@ test("declared domain: the name and declaration travel from active.* unchanged",
   try {
     const engine = createEngineForActiveDomain({
       host: hostIn(root, {
-        ANS_DB_PATH: join(root, "anysearch.db"),
+        ANS_DB_PATH: join(root, "ans.db"),
         ANS_DOMAINS_DIR: domainsDir,
         ANS_DOMAIN: "docs",
       }),

@@ -689,7 +689,7 @@ function makeMockStreamFn(decision: string): any {
 // mock call, so a missing wiring would leave spent_tokens/spent_usd at 0.
 {
   const dir = mkdtempSync(join(tmpdir(), "ans-178-runtime-"));
-  const store = new SqliteSessionStore(join(dir, "anysearch.db"));
+  const store = new SqliteSessionStore(join(dir, "ans.db"));
   try {
     const session = await store.createSession("chat");
     // #188: the reserve is input occupancy + 12288 by default, so the cap must
@@ -740,7 +740,7 @@ function makeMockStreamFn(decision: string): any {
 // (runtime hard-stop belongs to #188).
 {
   const dir = mkdtempSync(join(tmpdir(), "ans-178-rejected-"));
-  const store = new SqliteSessionStore(join(dir, "anysearch.db"));
+  const store = new SqliteSessionStore(join(dir, "ans.db"));
   try {
     const session = await store.createSession("chat");
     // #188: same reason as above — a token reserve that cannot fit the default
@@ -1004,7 +1004,7 @@ function makeMockStreamFn(decision: string): any {
 // one run stopped.
 {
   const dir = mkdtempSync(join(tmpdir(), "ans-188-stop-"));
-  const store = new SqliteSessionStore(join(dir, "anysearch.db"));
+  const store = new SqliteSessionStore(join(dir, "ans.db"));
   try {
     const session = await store.createSession("chat");
     store.initBudget(session.id, { tokenCap: 100, usdCap: 5, timeLimitMs: 60_000, callCap: 10 });
@@ -1070,7 +1070,7 @@ function makeMockStreamFn(decision: string): any {
 // recorded as spent.
 {
   const dir = mkdtempSync(join(tmpdir(), "ans-188-overshoot-"));
-  const store = new SqliteSessionStore(join(dir, "anysearch.db"));
+  const store = new SqliteSessionStore(join(dir, "ans.db"));
   try {
     const session = await store.createSession("chat");
     store.initBudget(session.id, { tokenCap: 100_000, usdCap: 5, timeLimitMs: 60_000, callCap: 10 });
@@ -1111,7 +1111,7 @@ function makeMockStreamFn(decision: string): any {
 // as "exhausted" even though nothing was spent.
 {
   const dir = mkdtempSync(join(tmpdir(), "ans-188-zero-"));
-  const store = new SqliteSessionStore(join(dir, "anysearch.db"));
+  const store = new SqliteSessionStore(join(dir, "ans.db"));
   try {
     const session = await store.createSession("chat");
     store.initBudget(session.id, { tokenCap: 3_000, usdCap: 5, timeLimitMs: 60_000, callCap: 10 });
@@ -1193,7 +1193,7 @@ function makeMockStreamFn(decision: string): any {
 // partial figure. The stream reports 15 tokens after the close request.
 {
   const dir = mkdtempSync(join(tmpdir(), "ans-188-early-close-"));
-  const store = new SqliteSessionStore(join(dir, "anysearch.db"));
+  const store = new SqliteSessionStore(join(dir, "ans.db"));
   try {
     const session = await store.createSession("chat");
     store.initBudget(session.id, { tokenCap: 6_000, usdCap: 5, timeLimitMs: 60_000, callCap: 10 });
@@ -1266,7 +1266,7 @@ function makeMockStreamFn(decision: string): any {
 // instead of being recorded as zero.
 {
   const dir = mkdtempSync(join(tmpdir(), "ans-188-stalled-close-"));
-  const store = new SqliteSessionStore(join(dir, "anysearch.db"));
+  const store = new SqliteSessionStore(join(dir, "ans.db"));
   try {
     const session = await store.createSession("chat");
     store.initBudget(session.id, { tokenCap: 6_000, usdCap: 5, timeLimitMs: 60_000, callCap: 10 });
@@ -1507,7 +1507,7 @@ function makeMockStreamFn(decision: string): any {
 // (b) a later edit while the same runtime is alive (mtime diff).
 {
   const dir = mkdtempSync(join(tmpdir(), "ans-188-live-cap-"));
-  const store = new SqliteSessionStore(join(dir, "anysearch.db"));
+  const store = new SqliteSessionStore(join(dir, "ans.db"));
   try {
     const tomlPath = join(dir, "rt.toml");
     const toml = (cap: number) => [
@@ -1596,7 +1596,7 @@ function makeMockStreamFn(decision: string): any {
 // sees no change, so only the pending flag can carry the refresh.
 {
   const dir = mkdtempSync(join(tmpdir(), "ans-188-pending-cap-"));
-  const store = new SqliteSessionStore(join(dir, "anysearch.db"));
+  const store = new SqliteSessionStore(join(dir, "ans.db"));
   try {
     const tomlPath = join(dir, "rt.toml");
     const toml = (cap: number) => [
@@ -1674,7 +1674,7 @@ function makeMockStreamFn(decision: string): any {
 // carried on, which is the "declared constraint silently stops applying" hole.
 {
   const dir = mkdtempSync(join(tmpdir(), "ans-306-broken-toml-"));
-  const store = new SqliteSessionStore(join(dir, "anysearch.db"));
+  const store = new SqliteSessionStore(join(dir, "ans.db"));
   try {
     const tomlPath = join(dir, "rt.toml");
     const good = [
@@ -1869,7 +1869,7 @@ function makeMockStreamFn(decision: string): any {
 {
   const dir = mkdtempSync(join(tmpdir(), "ans-188-extra-dirs-"));
   const extraDir = join(dir, "extra");
-  const store = new SqliteSessionStore(join(dir, "anysearch.db"));
+  const store = new SqliteSessionStore(join(dir, "ans.db"));
   try {
     writeFileSync(join(dir, "rt.toml"), [
       'name = "rt"',
@@ -1947,7 +1947,7 @@ function makeMockStreamFn(decision: string): any {
 // prompt estimate to 200 tokens; cap 12488 fits 200 + 12288, cap 12487 does not.
 {
   const dir = mkdtempSync(join(tmpdir(), "ans-188-default-boundary-"));
-  const store = new SqliteSessionStore(join(dir, "anysearch.db"));
+  const store = new SqliteSessionStore(join(dir, "ans.db"));
   try {
     const domain = { ...mockDomain, prompts: [{ name: "system", content: "s".repeat(400) }] };
     const prompt = "x".repeat(400);
@@ -2360,7 +2360,7 @@ console.log("---");
   // (the "durable ANS_DB_PATH" acceptance criterion).
   {
     const tmpDir = mkdtempSync(join(tmpdir(), "ans-129-"));
-    const dbPath = join(tmpDir, "anysearch.db");
+    const dbPath = join(tmpDir, "ans.db");
     const sessionId = "stable-session-129";
     try {
       // Writer run: a REAL SqliteSessionStore, external id registered first
@@ -2704,7 +2704,7 @@ console.log("---");
 // statement would leave the leftover eating the cap.
 {
   const dir = mkdtempSync(join(tmpdir(), "ans-275-runtime-"));
-  const store = new SqliteSessionStore(join(dir, "anysearch.db"));
+  const store = new SqliteSessionStore(join(dir, "ans.db"));
   try {
     const session = await store.createSession("chat");
     // A killed run's leftover, recorded by a dead owner exactly as #275 measured
@@ -2770,7 +2770,7 @@ console.log("---");
 // direction-1 rule (clearing it cannot prove the old writer is gone).
 {
   const dir = mkdtempSync(join(tmpdir(), "ans-279-hint-"));
-  const store = new SqliteSessionStore(join(dir, "anysearch.db"));
+  const store = new SqliteSessionStore(join(dir, "ans.db"));
   try {
     // The pre-#275 write: the counter moved with no owner recorded.
     const legacy = await store.createSession("chat");
