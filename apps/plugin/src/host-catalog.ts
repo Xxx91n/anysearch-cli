@@ -153,6 +153,13 @@ export function antigravityHookMap(): Record<string, unknown[]> {
 export const WIRED_HOSTS = ["claude", "codex", "codebuddy", "antigravity"] as const;
 export type WiredHost = (typeof WIRED_HOSTS)[number];
 
+/**
+ * Antigravity's hook-side context staging file under the artifact directory.
+ * Shared by the hook adapter and the CLI host-verify payload so the two sides
+ * cannot drift apart.
+ */
+export const ANTIGRAVITY_PENDING_FILE = "ans-pending.jsonl";
+
 /** The exact object each `configs/<host>/hooks.json` template holds. */
 export const HOST_HOOK_CONFIGS: Record<WiredHost, Record<string, unknown>> = {
   claude: settingsHooks(CLAUDE_HOOK_UNITS),

@@ -31,7 +31,7 @@ export const MDC_CONTENT = [
 export function ensureMdc(cwd: string, rulesRoot: string): void {
   if (mdcOptOut(cwd)) return;
   const rulesDir = join(cwd, rulesRoot, "rules");
-  const mdcPath = join(rulesDir, "anysearch.mdc");
+  const mdcPath = join(rulesDir, "ans.mdc");
   try {
     if (existsSync(mdcPath)) {
       const existing = readFileSync(mdcPath, "utf8");

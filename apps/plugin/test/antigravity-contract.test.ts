@@ -19,7 +19,7 @@
 // ("command hook must specify 'command'").
 
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
@@ -42,7 +42,7 @@ const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const AGY_ADAPTER = join(PLUGIN_ROOT, "dist", "hooks", "adapters", "antigravity.cjs");
 
 // the hook's cwd fallback (workspacePaths[0] -> stdin.cwd ->
-// process.cwd()) writes .antigravity/rules/anysearch.mdc. Spawning without an
+// process.cwd()) writes .antigravity/rules/ans.mdc. Spawning without an
 // explicit cwd made payloads lacking workspacePaths (e.g. "{}") drop the .mdc
 // into apps/plugin and poison the clean-tree gate. Every spawn now runs in a
 // tmp dir unless the caller passes one; caller-owned dirs are left alone.
@@ -190,18 +190,19 @@ testAsync("PreInvocation with invocationNum>0 emits {} (no card spam)", async ()
 testAsync("staged preheat context flushes through the next invocation as injectSteps", async () => {
   const dir = mkdtempSync(join(tmpdir(), "agy-"));
   try {
-    // ans-tool PreToolUse may stage pending context; a later invocation must flush it.
-    await runHook(preToolUseStdin("call_mcp_tool", { toolName: "mcp__anysearch__search_web", arguments: { query: "q" } }, dir), ["PreToolUse"]);
-    const pending = join(dir, "anysearch-pending.jsonl");
-    if (existsSync(pending)) {
-      const { stdout } = await runHook(JSON.stringify({
-        ...COMMON, artifactDirectoryPath: dir, workspacePaths: [dir], invocationNum: 3, initialNumSteps: 4,
-      }), ["PostInvocation"]);
-      const out = JSON.parse(stdout);
-      assert.ok(Array.isArray(out.injectSteps) && out.injectSteps.length > 0, "pending must flush as injectSteps");
-      assert.ok(!existsSync(pending), "pending file must be consumed");
-    }
-    // No pending staged is also compliant (offline preheat may be empty).
+    // No project identity in the temp dir: the ans-tool PreToolUse stages the
+    // "project index unavailable" context, and a later invocation flushes it.
+    await runHook(preToolUseStdin("search_web", { query: "q" }, dir), ["PreToolUse"]);
+    const pending = join(dir, "ans-pending.jsonl");
+    assert.ok(existsSync(pending), "ans-tool PreToolUse must stage ans-pending.jsonl");
+    assert.ok(!existsSync(join(dir, "anysearch-pending.jsonl")), "legacy pending file must not be written");
+    const { stdout } = await runHook(JSON.stringify({
+      ...COMMON, artifactDirectoryPath: dir, workspacePaths: [dir], invocationNum: 3, initialNumSteps: 4,
+    }), ["PostInvocation"]);
+    const out = JSON.parse(stdout);
+    assert.ok(Array.isArray(out.injectSteps) && out.injectSteps.length > 0, "pending must flush as injectSteps");
+    assert.ok(typeof out.injectSteps[0].ephemeralMessage === "string" && out.injectSteps[0].ephemeralMessage.includes("project index unavailable"), "staged context must reach injectSteps");
+    assert.ok(!existsSync(pending), "pending file must be consumed");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -210,13 +211,41 @@ testAsync("fail-open: malformed stdin exits 0", async () => {
   assert.equal(code, 0);
 });
 
-testAsync(".mdc fallback: any invocation writes .antigravity/rules/anysearch.mdc in cwd workspace", async () => {
+testAsync(".mdc fallback: any invocation writes .antigravity/rules/ans.mdc in cwd workspace and leaves legacy anysearch.mdc untouched", async () => {
   const dir = mkdtempSync(join(tmpdir(), "agy-"));
   try {
+    const legacyMdc = join(dir, ".antigravity", "rules", "anysearch.mdc");
+    mkdirSync(join(dir, ".antigravity", "rules"), { recursive: true });
+    writeFileSync(legacyMdc, "legacy mdc content");
     await runHook(JSON.stringify({
       ...COMMON, artifactDirectoryPath: dir, workspacePaths: [dir], invocationNum: 0, initialNumSteps: 1,
     }), ["PreInvocation"]);
-    assert.ok(existsSync(join(dir, ".antigravity", "rules", "anysearch.mdc")), ".mdc must be written into workspace");
+    assert.ok(existsSync(join(dir, ".antigravity", "rules", "ans.mdc")), ".mdc must be written into workspace");
+    assert.equal(readFileSync(legacyMdc, "utf8"), "legacy mdc content", "legacy anysearch.mdc must not be overwritten or deleted");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+testAsync("legacy anysearch-pending.jsonl is not read, written, or deleted", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "agy-legacy-pending-"));
+  try {
+    const legacyPending = join(dir, "anysearch-pending.jsonl");
+    const legacyText = JSON.stringify({ text: "legacy pending must not flush" }) + "\n";
+    writeFileSync(legacyPending, legacyText);
+    const notFlushed = await runHook(JSON.stringify({
+      ...COMMON, artifactDirectoryPath: dir, workspacePaths: [dir], invocationNum: 1, initialNumSteps: 2,
+    }), ["PostInvocation"]);
+    assert.deepEqual(JSON.parse(notFlushed.stdout), {}, "legacy pending must not be flushed");
+    assert.equal(readFileSync(legacyPending, "utf8"), legacyText, "legacy pending must be left untouched");
+    await runHook(preToolUseStdin("search_web", { query: "q" }, dir), ["PreToolUse"]);
+    assert.ok(existsSync(join(dir, "ans-pending.jsonl")), "new pending must be written");
+    assert.equal(readFileSync(legacyPending, "utf8"), legacyText, "staging must not write the legacy pending file");
+    const flushed = await runHook(JSON.stringify({
+      ...COMMON, artifactDirectoryPath: dir, workspacePaths: [dir], invocationNum: 2, initialNumSteps: 2,
+    }), ["PostInvocation"]);
+    const out = JSON.parse(flushed.stdout);
+    assert.ok(Array.isArray(out.injectSteps) && out.injectSteps.length > 0, "new pending must flush");
+    assert.ok(!existsSync(join(dir, "ans-pending.jsonl")), "new pending must be consumed");
+    assert.equal(readFileSync(legacyPending, "utf8"), legacyText, "flushing must not delete the legacy pending file");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -235,18 +264,18 @@ testAsync("PostToolUse {} stdout + distilled output staged to pending (R68 verif
   try {
     // live verdict (agy 1.2.5): PostToolUse stdout MUST be exactly {} —
     // additionalContext/context are not proto fields; distill output stages to
-    // <artifactDirectoryPath>/anysearch-pending.jsonl for invocation-side flush.
+    // <artifactDirectoryPath>/ans-pending.jsonl for invocation-side flush.
     const { stdout } = await runHook(JSON.stringify({
       conversationId: "cb-1", workspacePaths: [dir], artifactDirectoryPath: dir,
       toolCall: { name: "call_mcp_tool", args: { toolName: "mcp__anysearch__search_web", query: "cb" } },
-      stepIdx: 1, error: "",
+      stepIdx: 1, error: "", tool_output: TOOL_RESP,
     }), ["PostToolUse"]);
     assert.equal(stdout.trim(), "{}", "agy PostToolUse must emit {} only");
-    const pending = join(dir, "anysearch-pending.jsonl");
-    if (existsSync(pending)) {
-      const first = JSON.parse(readFileSync(pending, "utf8").split("\n")[0]);
-      assert.ok(typeof first.text === "string" && first.text.length > 0, "pending stages distilled text");
-    }
+    const pending = join(dir, "ans-pending.jsonl");
+    assert.ok(existsSync(pending), "distilled output must stage to ans-pending.jsonl");
+    const first = JSON.parse(readFileSync(pending, "utf8").split("\n")[0]);
+    assert.ok(typeof first.text === "string" && first.text.length > 0, "pending stages distilled text");
+    assert.ok(!existsSync(join(dir, "anysearch-pending.jsonl")), "legacy pending file must not be written");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -262,8 +291,9 @@ testAsync("PostToolUse: array-of-blocks tool_output distills into pending ({} st
       artifactDirectoryPath: dir,
     }), ["PostToolUse"]);
     assert.equal(stdout.trim(), "{}");
-    const pending = join(dir, "anysearch-pending.jsonl");
+    const pending = join(dir, "ans-pending.jsonl");
     assert.ok(existsSync(pending), "distilled output must stage to pending file");
+    assert.ok(!existsSync(join(dir, "anysearch-pending.jsonl")), "legacy pending file must not be written");
     const d = JSON.parse(JSON.parse(readFileSync(pending, "utf8").split("\n")[0]).text);
     assert.equal(d.resultCount, 2);
   } finally { rmSync(dir, { recursive: true, force: true }); }

@@ -24,7 +24,7 @@
 // - Stop: {decision:"continue", reason} re-enters the loop; {} stops.
 // * Pending-context staging: Pre/PostToolUse cannot inject context, so
 // preheat/distill text is staged to
-// <artifactDirectoryPath>/anysearch-pending.jsonl and flushed as
+// <artifactDirectoryPath>/ans-pending.jsonl and flushed as
 // ephemeralMessage injectSteps by the next invocation event.
 //
 // The pipeline (stdin, parse, project, gate, decisions, index, output, error)
@@ -41,6 +41,7 @@ import {
 } from "../adapter-runner.js";
 // routing card + MDC content imported from shared routing-card.ts module.
 import { DEFAULT_ROUTING_CARD as ROUTING_CARD, ensureMdc } from "../routing-card.js";
+import { ANTIGRAVITY_PENDING_FILE } from "../../host-catalog.js";
 
 // The agy stdin fields this adapter reads (verified 1.2.5 camelCase) plus the
 // snake_case fallbacks other harnesses inject. Typed so a misspelled field is a
@@ -66,7 +67,7 @@ interface AntigravityStdin {
 // as ephemeralMessage injectSteps.
 function pendingPath(stdin: AntigravityStdin, cwd: string): string {
   const dir = asText(stdin.artifactDirectoryPath) || join(cwd, ".antigravity");
-  return join(dir, "anysearch-pending.jsonl");
+  return join(dir, ANTIGRAVITY_PENDING_FILE);
 }
 
 function stagePending(stdin: AntigravityStdin, cwd: string, text: string): void {

@@ -206,7 +206,7 @@ export const HOSTS: Record<string, HostDef> = {
     tier: "wired",
     todoAfterConnect: [
       "重启 Antigravity CLI 后 hooks 才生效。",
-      "规则兜底文件 .antigravity/rules/anysearch.mdc 由钩子运行时自动写，不用接线工具管。",
+      "规则兜底文件 .antigravity/rules/ans.mdc 由钩子运行时自动写，不用接线工具管。",
     ],
     files: [
       {
