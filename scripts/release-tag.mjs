@@ -186,13 +186,12 @@ export function tagTypeRule({ refs, currentTag }) {
 
 /**
  * null when the tag names the root version, otherwise one line naming the tag, the tag's
- * version and the root version, plus the two real ways out once a tag exists (tags are
- * immutable): set the root version to the tag's version, or bump patch and push a new tag.
+ * version and the root version, plus the two fixes that do not need moving the tag.
  *
  * Plain string equality against "v" + rootVersion: no semver parsing, so the numbers get
  * one rule and the version value keeps one copy.
  */
-// Design: tags are immutable once created (the v* tag immutability ruleset blocks update, deletion, and force-push) — never suggest moving a tag; offer only the two real fixes: set the root version to the tag's version, or bump patch and push a new tag.
+// Design: tags are immutable once created (the v* tag immutability ruleset blocks update, deletion, and force-push) — never suggest moving a tag; offer only the two real fixes: set the root version to the tag's version, or bump patch from the tag's version and push a new tag.
 export function tagVersionProblem({ refName, rootVersion }) {
   const tag = typeof refName === "string" ? refName : "";
   const expected = "v" + rootVersion;
@@ -212,6 +211,7 @@ export function tagVersionProblem({ refName, rootVersion }) {
     "tag " + tag + " (tag version " + tagVersion + ") != root package.json version " + rootVersion +
     " — refusing to publish a divergent release; the tag is already created and immutable, so it cannot be moved: " +
     "set the root version to " + tagVersion +
-    " (check-version-lockstep keeps the workspace copies on it), or bump patch and push a new tag"
+    " (check-version-lockstep keeps the workspace copies on it), or bump patch from " + tagVersion +
+    " and push a new tag"
   );
 }

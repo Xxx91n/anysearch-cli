@@ -156,17 +156,17 @@ test("a tag behind the root version names the tag, its version and the root vers
   assert.match(problem, /refusing to publish a divergent release/);
 });
 
-test("a divergent tag cannot be moved: set the root version to the tag's version, or bump patch and push a new tag", () => {
+test("a divergent tag cannot be moved: set the root version to the tag's version, or bump patch from it and push a new tag", () => {
   const tagAhead = tagVersionProblem({ refName: "v1.2.3", rootVersion: "1.2.2" });
   assert.match(tagAhead, /already created and immutable, so it cannot be moved/);
   assert.match(tagAhead, /set the root version to 1\.2\.3/);
-  assert.match(tagAhead, /bump patch and push a new tag/);
+  assert.match(tagAhead, /bump patch from 1\.2\.3 and push a new tag/);
   assert.doesNotMatch(tagAhead, /move the tag/);
 
   const tagBehind = tagVersionProblem({ refName: "v1.2.3", rootVersion: "1.2.4" });
   assert.match(tagBehind, /already created and immutable, so it cannot be moved/);
   assert.match(tagBehind, /set the root version to 1\.2\.3/);
-  assert.match(tagBehind, /bump patch and push a new tag/);
+  assert.match(tagBehind, /bump patch from 1\.2\.3 and push a new tag/);
   assert.doesNotMatch(tagBehind, /move the tag/);
 });
 
