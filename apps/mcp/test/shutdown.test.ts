@@ -42,7 +42,7 @@ interface Probe {
 
 function startChild(dir: string): Probe {
   const reportPath = join(dir, "report.json");
-  const dbPath = join(dir, "anysearch.db");
+  const dbPath = join(dir, "ans.db");
   const child = spawn(process.execPath, ["--import", "tsx", CHILD], {
     cwd: MCP_DIR,
     stdio: ["pipe", "pipe", "pipe"],

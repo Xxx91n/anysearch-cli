@@ -130,7 +130,7 @@ test("a half-written config stops with one task row and one observation, nothing
   const root = mkdtempSync(join(tmpdir(), "ans-581-mcp-"));
   const home = join(root, "home");
   const cwd = join(root, "project");
-  const dbPath = join(root, "anysearch.db");
+  const dbPath = join(root, "ans.db");
   mkdirSync(join(home, ".ans"), { recursive: true });
   mkdirSync(join(cwd, ".ans"), { recursive: true });
   // Half config: the answer must name the user layer and the missing model.

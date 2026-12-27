@@ -146,7 +146,7 @@ async function main() {
     let failedRounds = 0;
     for (let round = 1; round <= ROUNDS; round++) {
       const home = join(base, "home-" + round);
-      const dbPath = join(home, "anysearch.db");
+      const dbPath = join(home, "ans.db");
       // Cold HOME: nothing exists yet, not the directory, not the database. The
       // MCP entry's own ensureOwnerOnlyDb() has to create both — that is the
       // path the ticket describes as "not pre-created, not pre-initialized".

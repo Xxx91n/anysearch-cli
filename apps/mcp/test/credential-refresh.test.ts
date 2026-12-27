@@ -136,7 +136,7 @@ test("one MCP engine: a key edited between calls is used by the next stdio/HTTP 
   const stderr = captureStderr();
 
   try {
-    process.env.ANS_DB_PATH = join(dir, "anysearch.db");
+    process.env.ANS_DB_PATH = join(dir, "ans.db");
     process.env.ANS_DOMAINS_DIR = domainsDir;
     process.env.ANS_DOMAIN = "heatreload";
     process.env.ANS_ALLOW_ENV_OVERRIDE = "0";

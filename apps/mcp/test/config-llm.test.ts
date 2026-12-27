@@ -49,7 +49,7 @@ function fixture(userToml?: string, projectToml?: string) {
   createdRoots.push(home, cwd);
   // #322: chat runs write PI records + a DB; keep both off the operator's home.
   process.env.ANS_PI_SESSION_DIR = join(cwd, "pi-sessions");
-  process.env.ANS_DB_PATH = join(cwd, "anysearch.db");
+  process.env.ANS_DB_PATH = join(cwd, "ans.db");
   if (userToml !== undefined) {
     mkdirSync(join(home, ".ans"), { recursive: true });
     writeFileSync(join(home, ".ans", "config.toml"), userToml);
