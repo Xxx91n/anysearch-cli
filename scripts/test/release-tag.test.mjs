@@ -148,14 +148,6 @@ test("a tag naming the root version has no problem to report", () => {
   assert.equal(tagVersionProblem({ refName: "v1.2.3", rootVersion: "1.2.3" }), null);
 });
 
-test("a tag behind the root version names the tag, its version and the root version", () => {
-  const problem = tagVersionProblem({ refName: "v1.2.3", rootVersion: "1.2.4" });
-  assert.match(problem, /tag v1\.2\.3/);
-  assert.match(problem, /tag version 1\.2\.3/);
-  assert.match(problem, /root package\.json version 1\.2\.4/);
-  assert.match(problem, /refusing to publish a divergent release/);
-});
-
 test("a tag ahead of the root version: align the root to the tag, or bump patch from the tag and push a new tag", () => {
   const problem = tagVersionProblem({ refName: "v1.2.3", rootVersion: "1.2.2" });
   assert.match(problem, /already created and immutable, so it cannot be moved/);
@@ -167,12 +159,31 @@ test("a tag ahead of the root version: align the root to the tag, or bump patch 
 
 test("a root version ahead of the tag: keep the root and push its new tag, or bump patch from it", () => {
   const problem = tagVersionProblem({ refName: "v1.2.3", rootVersion: "1.2.4" });
+  assert.match(problem, /tag v1\.2\.3/);
+  assert.match(problem, /tag version 1\.2\.3/);
+  assert.match(problem, /root package\.json version 1\.2\.4/);
+  assert.match(problem, /refusing to publish a divergent release/);
   assert.match(problem, /already created and immutable, so it cannot be moved/);
   assert.match(problem, /keep the root version and push a new tag v1\.2\.4/);
   assert.match(problem, /bump patch from 1\.2\.4 and push that new tag/);
   assert.doesNotMatch(problem, /set the root version to 1\.2\.3/);
   assert.doesNotMatch(problem, /bump patch from 1\.2\.3/);
   assert.doesNotMatch(problem, /move the tag/);
+});
+
+test("equal SemVer precedence or non-strict values get neutral wording instead of a direction", () => {
+  const tied = tagVersionProblem({ refName: "v1.2.3+a", rootVersion: "1.2.3+b" });
+  assert.match(tied, /equal by SemVer precedence or not strict SemVer, so no direction applies/);
+  assert.match(tied, /make the root version exactly 1\.2\.3\+a/);
+  assert.match(tied, /bump patch and push a new tag/);
+  assert.doesNotMatch(tied, /keep the root version/);
+  assert.doesNotMatch(tied, /set the root version to/);
+
+  const unparsed = tagVersionProblem({ refName: "v1.2.3+build_1", rootVersion: "01.2.3" });
+  assert.match(unparsed, /equal by SemVer precedence or not strict SemVer, so no direction applies/);
+  assert.match(unparsed, /make the root version exactly 1\.2\.3\+build_1/);
+  assert.doesNotMatch(unparsed, /keep the root version/);
+  assert.doesNotMatch(unparsed, /set the root version to/);
 });
 
 test("a tag naming no version is a problem in every shape it can take", () => {
