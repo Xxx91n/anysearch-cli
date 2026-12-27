@@ -109,7 +109,7 @@ async function main() {
   try {
     let roundsWithFailure = 0;
     for (let round = 1; round <= ROUNDS; round++) {
-      const dbPath = join(base, "round-" + round, "anysearch.db");
+      const dbPath = join(base, "round-" + round, "ans.db");
       const [a, b] = await Promise.all([runChild(dbPath), runChild(dbPath)]);
       const okA = a.code === 0;
       const okB = b.code === 0;

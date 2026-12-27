@@ -93,10 +93,10 @@ async function main(): Promise<void> {
   const prevDb = process.env.ANS_DB_PATH;
   process.env.HOME = home;
   process.env.USERPROFILE = home;
-  process.env.ANS_DB_PATH = join(home, "anysearch.db");
+  process.env.ANS_DB_PATH = join(home, "ans.db");
   try {
     const calls = { count: 0 };
-    const eng = makeEngine(join(home, "anysearch.db"), calls);
+    const eng = makeEngine(join(home, "ans.db"), calls);
     const store = eng.store!;
 
     const handlers: Record<string, Handler> = {};

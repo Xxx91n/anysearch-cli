@@ -338,7 +338,7 @@ function lockEntries(piDir: string) {
 }
 function makeEnv(root: string, extra: Record<string, string> = {}): Record<string, string> {
   return {
-    ANS_DB_PATH: join(root, "anysearch.db"),
+    ANS_DB_PATH: join(root, "ans.db"),
     ANS_PI_SESSION_DIR: join(root, "pi"),
     USERPROFILE: root,
     HOME: root,
@@ -550,8 +550,8 @@ async function main() {
       // the session's budget_ledger to their own task row; the conversation's
       // history account is read too, so "the handle is context only" is a
       // checked statement rather than a comment.
-      const budgetsBefore = taskBudgetRows(join(root, "anysearch.db"));
-      const ledgerBefore = sessionLedgerRows(join(root, "anysearch.db"), shared);
+      const budgetsBefore = taskBudgetRows(join(root, "ans.db"));
+      const ledgerBefore = sessionLedgerRows(join(root, "ans.db"), shared);
       const hangingTask = budgetsBefore.find((b) => b.endedAt === null);
       assert(hangingTask !== undefined,
         "C2/#303: the hanging run has its own task budget row before the kill (got "
@@ -570,7 +570,7 @@ async function main() {
       // Between the kill and the takeover nothing may be settled for the
       // killed run: no fake success, no "settled as 0" illusion.
       await sleep(400);
-      const budgetsMid = taskBudgetRows(join(root, "anysearch.db"));
+      const budgetsMid = taskBudgetRows(join(root, "ans.db"));
       const killedTask = budgetsMid.find((b) => b.taskId === hangingTask?.taskId);
       // A killed run may leave its reservation or clear it, but it must never
       // book spend: spent_tokens is the count of what the provider actually
@@ -616,11 +616,11 @@ async function main() {
       // NEW budget row, so the dead task's counter cannot eat its cap. What the
       // test still checks is the fact the old bug denied — the recovering run
       // really books its spend, and it is booked on its own row.
-      const budgetsAfter = taskBudgetRows(join(root, "anysearch.db"));
+      const budgetsAfter = taskBudgetRows(join(root, "ans.db"));
       const finished = budgetsAfter.filter((b) => b.endedAt !== null);
       const spent = finished.filter((b) => Number(b.spent) > 0);
       const leftover = budgetsAfter.find((b) => b.taskId === hangingTask?.taskId);
-      const ledgerAfter = sessionLedgerRows(join(root, "anysearch.db"), shared);
+      const ledgerAfter = sessionLedgerRows(join(root, "ans.db"), shared);
       assert(spent.length === 1,
         "C2: exactly one finished task booked spend — the recovering run's own (got "
         + JSON.stringify(budgetsAfter) + ")");

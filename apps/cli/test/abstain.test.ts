@@ -260,7 +260,7 @@ async function main() {
         ...process.env,
         ANS_DOMAIN: "cold",
         ANS_DOMAINS_DIR: d,
-        ANS_DB_PATH: join(d, "anysearch.db"),
+        ANS_DB_PATH: join(d, "ans.db"),
         ANYSEARCH_ENDPOINT: stub.endpoint,
         ANS_ALLOW_ENV_OVERRIDE: "0",
         // "" means no filter; an ambient ANS_PROVIDERS=exa would cut the only arm.

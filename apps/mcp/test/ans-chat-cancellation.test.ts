@@ -182,7 +182,7 @@ async function main() {
 
   process.env.HOME = tempRoot;
   process.env.USERPROFILE = tempRoot;
-  process.env.ANS_DB_PATH = join(tempRoot, "anysearch.db");
+  process.env.ANS_DB_PATH = join(tempRoot, "ans.db");
   process.env.ANS_PI_SESSION_DIR = join(tempRoot, "pi-sessions");
   process.env.ANS_LLM_PROVIDER = "cancel-provider";
   process.env.ANS_LLM_MODEL = "cancel-model";

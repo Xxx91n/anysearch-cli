@@ -79,7 +79,7 @@ function fixture(opts: { userToml?: string; credentials?: string } = {}): Fixtur
     writeFileSync(join(home, ".ans", "credentials.json"), opts.credentials, "utf8");
   }
   process.env.ANS_PI_SESSION_DIR = join(cwd, "pi-sessions");
-  process.env.ANS_DB_PATH = join(cwd, "anysearch.db");
+  process.env.ANS_DB_PATH = join(cwd, "ans.db");
   return { home, cwd, warnings: [] };
 }
 

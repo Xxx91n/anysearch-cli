@@ -27,7 +27,7 @@ function check(label: string, cond: boolean, detail?: string): void {
 function main(): void {
   const dir = mkdtempSync(join(tmpdir(), "ans-311-mcp-process-"));
   try {
-    const dbPath = join(dir, "anysearch.db");
+    const dbPath = join(dir, "ans.db");
 
     // ---- 1. 登记一行 entry='mcp'，不是任务 ----
     {

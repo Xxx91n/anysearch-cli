@@ -121,7 +121,7 @@ async function main() {
     // ---- Part 1: many HTTP calls, ONE engine, zero per-request construction ----
     {
       const coldHome = mkdtempSync(join(tmpdir(), "ans-mcp-reuse-"));
-      const coldDb = join(coldHome, "per-request", "anysearch.db"); // parents absent
+      const coldDb = join(coldHome, "per-request", "ans.db"); // parents absent
       const prevDb = process.env.ANS_DB_PATH;
       process.env.ANS_DB_PATH = coldDb;
 

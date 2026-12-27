@@ -75,7 +75,7 @@ async function exitedPid(): Promise<number> {
 
 async function main() {
   const dir = mkdtempSync(join(tmpdir(), "ans-769-register-"));
-  const dbPath = join(dir, "anysearch.db");
+  const dbPath = join(dir, "ans.db");
 
   // ---------- C1: the CLI registration connects a real store ----------
   {
@@ -178,7 +178,7 @@ async function main() {
   // ---------- C5: #187 no [budget] means no row, not a zero-cap row ----------
   {
     const plainDir = mkdtempSync(join(tmpdir(), "ans-769-plain-"));
-    const plainStore = new SqliteSessionStore(join(plainDir, "anysearch.db"));
+    const plainStore = new SqliteSessionStore(join(plainDir, "ans.db"));
     try {
       const plain = await cli(plainStore);
       check(plain.sessionId !== undefined, "C5: a no-budget registration still registers");
@@ -193,7 +193,7 @@ async function main() {
   // ---------- C6: #187 full TOML -> toBudgetCaps -> DB chain ----------
   {
     const chainDir = mkdtempSync(join(tmpdir(), "ans-769-chain-"));
-    const chainStore = new SqliteSessionStore(join(chainDir, "anysearch.db"));
+    const chainStore = new SqliteSessionStore(join(chainDir, "ans.db"));
     const chainLedger = new BudgetLedger((chainStore as any).db);
     try {
       const zero = loadDomainFromString('name = "zero"\n[rag]\nadapter = "x"\n[budget]\ntokenCap = 0\ncallCap = 0\n');
@@ -219,7 +219,7 @@ async function main() {
   // ---------- C7: #275 registration releases a killed run's reservation ----------
   {
     const killDir = mkdtempSync(join(tmpdir(), "ans-769-kill-"));
-    const killStore = new SqliteSessionStore(join(killDir, "anysearch.db"));
+    const killStore = new SqliteSessionStore(join(killDir, "ans.db"));
     try {
       const handle = "cli-sigkill-275";
       // budget_ledger and budget_reservations both have an FK to sessions, so
@@ -372,7 +372,7 @@ async function main() {
   // ---------- M6: real store — the pair this returns opens MemoryPipeline ----------
   {
     const m6Dir = mkdtempSync(join(tmpdir(), "ans-769-mcp-"));
-    const store = new SqliteSessionStore(join(m6Dir, "anysearch.db"));
+    const store = new SqliteSessionStore(join(m6Dir, "ans.db"));
     try {
       const first = await mcp(store);
       check(!!first.sessionId, "M6: first call mints a handle");
@@ -425,7 +425,7 @@ async function main() {
   // ---------- M7: #187 [budget] on both MCP registration paths ----------
   {
     const m7Dir = mkdtempSync(join(tmpdir(), "ans-769-mcp-budget-"));
-    const store = new SqliteSessionStore(join(m7Dir, "anysearch.db"));
+    const store = new SqliteSessionStore(join(m7Dir, "ans.db"));
     const budget = { tokenCap: 4321, usdCap: 1.5, callCap: 3, outputReserveTokens: 4096 };
     const ledger = new BudgetLedger((store as any).db);
     try {

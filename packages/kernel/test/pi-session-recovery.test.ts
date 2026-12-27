@@ -260,7 +260,7 @@ async function keepsPolicyStoppedTurnsComplete() {
 
 async function keepsOldCompletedToolTurnsComplete() {
   const dir = mkdtempSync(join(tmpdir(), "ans-318-legacy-tool-stop-"));
-  const store = new SqliteSessionStore(join(dir, "anysearch.db"));
+  const store = new SqliteSessionStore(join(dir, "ans.db"));
   try {
     const denied = { text: "URL rejected by trust boundary: https://blocked.example.invalid/", isError: true };
     const oldTurns = [

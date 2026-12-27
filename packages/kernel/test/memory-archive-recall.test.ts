@@ -135,7 +135,7 @@ async function drain(run: AsyncIterable<any>) {
 
 async function main() {
   const workDir = mkdtempSync(join(tmpdir(), "ans-259-archive-"));
-  const dbPath = join(workDir, "anysearch.db");
+  const dbPath = join(workDir, "ans.db");
   const store = new SqliteSessionStore(dbPath);
 
   try {

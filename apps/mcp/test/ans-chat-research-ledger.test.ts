@@ -63,7 +63,7 @@ function fixture(): Fixture {
   mkdirSync(join(home, ".ans"), { recursive: true });
   writeFileSync(join(home, ".ans", "config.toml"), USER_TOML, "utf8");
   process.env.ANS_PI_SESSION_DIR = join(cwd, "pi-sessions");
-  process.env.ANS_DB_PATH = join(cwd, "anysearch.db");
+  process.env.ANS_DB_PATH = join(cwd, "ans.db");
   const domainsDir = join(cwd, "domains");
   mkdirSync(domainsDir, { recursive: true });
   const base = [

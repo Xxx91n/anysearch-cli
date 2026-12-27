@@ -25,7 +25,7 @@ function check(cond: boolean, msg: string): void {
 
 async function main() {
   const dir = mkdtempSync(join(tmpdir(), "ans-302-cli-"));
-  const dbPath = join(dir, "anysearch.db");
+  const dbPath = join(dir, "ans.db");
   const prevDb = process.env.ANS_DB_PATH;
   try {
     const registry = openTaskRegistry(dbPath);
@@ -175,7 +175,7 @@ async function main() {
       const blocker = join(dir, "not-a-dir");
       writeFileSync(blocker, "x", "utf8");
       const prev = process.env.ANS_DB_PATH;
-      process.env.ANS_DB_PATH = join(blocker, "anysearch.db");
+      process.env.ANS_DB_PATH = join(blocker, "ans.db");
       try {
         let tracking: ReturnType<typeof trackCliCommand> | undefined;
         try {

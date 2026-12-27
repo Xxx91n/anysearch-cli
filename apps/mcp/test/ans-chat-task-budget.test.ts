@@ -239,7 +239,7 @@ async function main() {
   const tempRoot = mkdtempSync(join(tmpdir(), "ans-303-mcp-task-"));
   process.env.HOME = tempRoot;
   process.env.USERPROFILE = tempRoot;
-  process.env.ANS_DB_PATH = join(tempRoot, "anysearch.db");
+  process.env.ANS_DB_PATH = join(tempRoot, "ans.db");
   process.env.ANS_PI_SESSION_DIR = join(tempRoot, "pi-sessions");
   process.env.ANS_LLM_PROVIDER = "task-provider";
   process.env.ANS_LLM_MODEL = "task-model";

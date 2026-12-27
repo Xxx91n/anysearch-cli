@@ -50,7 +50,7 @@ async function withSandbox(run: (doctor: Doctor) => Promise<void>): Promise<void
     mkdirSync(join(home, ".ans"), { recursive: true });
     process.env.HOME = home;
     process.env.USERPROFILE = home;
-    process.env.ANS_DB_PATH = join(home, "anysearch.db");
+    process.env.ANS_DB_PATH = join(home, "ans.db");
     for (const [key, value] of Object.entries({
       TAVILY_API_KEY: "tvly-doctor-live",
       EXA_API_KEY: "exa-doctor-live",

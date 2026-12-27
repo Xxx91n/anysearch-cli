@@ -46,7 +46,7 @@ test("claude: 仓库 .claude/settings.json 的 doc-guard 与 ans host connect/do
     cwd: f.projectRoot,
     configHome: f.home,
     env: {},
-    db: { path: join(f.home, "anysearch.db") },
+    db: { path: join(f.home, "ans.db") },
   });
   const claudeConfig = entries.find((e) => e.name === "宿主 claude 配置");
   assert.equal(claudeConfig?.state, "ready", claudeConfig?.detail);
@@ -95,7 +95,7 @@ test("antigravity: repo-doc-guard 与 ans host connect/doctor/remove 共存且�
     cwd: f.projectRoot,
     configHome: f.home,
     env: {},
-    db: { path: join(f.home, "anysearch.db") },
+    db: { path: join(f.home, "ans.db") },
   });
   const agyConfig = entries.find((e) => e.name === "宿主 antigravity 配置");
   assert.equal(agyConfig?.state, "ready", agyConfig?.detail);
