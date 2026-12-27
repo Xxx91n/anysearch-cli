@@ -49,8 +49,13 @@ test("phase 1 same-process entry counts mcpEntry and no paired legacy child", { 
   assert.equal(j.anysearch.processCount, 4);
   assert.equal(j.anysearch.perJam.privateMB, 69.5);
   assert.deepEqual(j.entries.map((e) => e.kind), ["mcpEntry", "mcpEntry"]);
+});
+
+test("single-sample output has no multi-sample metadata", { skip }, () => {
+  const j = runMock("phase1-cmd");
   assert.equal(Object.hasOwn(j, "sampleCount"), false);
   assert.equal(Object.hasOwn(j, "samplesRequested"), false);
+  assert.equal(Object.hasOwn(j, "sampleErrors"), false);
 });
 
 test("phase 0 without cmd wrappers counts direct pairs", { skip }, () => {
@@ -198,10 +203,13 @@ test("help goes to stdout and -Json -Help keeps stdout empty", { skip }, () => {
   assert.match(jsonHelp.stderr, /Usage:/);
 });
 
-test("script and mock stay ASCII-only", () => {
+test("script and mock stay ASCII-only", (t) => {
   const script = readFileSync(SCRIPT, "utf8");
   const mock = readFileSync(MOCK, "utf8");
   for (const [name, text] of [["script", script], ["mock", mock]]) {
     assert.equal(/[^\x00-\x7F]/.test(text), false, `${name} must stay ASCII-only for Windows PowerShell 5.1`);
+  }
+  if (process.platform !== "win32") {
+    t.diagnostic("Windows-only mock scenarios are skipped on this platform");
   }
 });

@@ -108,7 +108,7 @@ function Test-KnownOption([string]$Value) {
 function Test-MissingValue([string]$Value) {
   if ([string]::IsNullOrWhiteSpace($Value)) { return $true }
   if (Test-KnownOption $Value) { return $true }
-  if ($Value.StartsWith('-') -and $Value -notmatch '^-\d+$') { return $true }
+  if ($Value.StartsWith('-') -and $Value -notmatch '^-\d') { return $true }
   return $false
 }
 
@@ -236,6 +236,7 @@ function ConvertTo-MB([object]$Bytes) {
 }
 
 function ConvertTo-WinArg([string]$Value) {
+  # Only quote when whitespace or a quote is present; trailing backslashes are doubled before the closing quote.
   $v = [string]$Value
   if ($v -notmatch '[\s"]') { return $v }
   $escaped = $v -replace '(\\*)"', '$1$1\"'
@@ -792,8 +793,8 @@ const D=require(process.argv[2]);const db=new D(process.argv[3],{readonly:true,f
     $outTask = $proc.StandardOutput.ReadToEndAsync()
     $errTask = $proc.StandardError.ReadToEndAsync()
     $proc.WaitForExit()
-    $outText = $outTask.Result.Trim()
-    $errText = $errTask.Result.Trim()
+    $outText = $outTask.GetAwaiter().GetResult().Trim()
+    $errText = $errTask.GetAwaiter().GetResult().Trim()
     $nodeExit = $proc.ExitCode
     if ($nodeExit -ne 0) {
       $result.error = 'node query failed (exit ' + $nodeExit + '): ' + $errText
@@ -913,6 +914,7 @@ function Add-PortFromUrl($List, [string]$Url) {
   $hadScheme = $candidate -match '^[A-Za-z][A-Za-z0-9+.-]*://'
   if (-not $hadScheme) { $candidate = 'http://' + $candidate }
   try { $uri = [System.Uri]$candidate } catch { return }
+  # Skip only an explicit scheme with an omitted/default port (http://host); scheme-less host:80 is kept.
   if ($hadScheme -and $uri.IsDefaultPort) { return }
   $port = $uri.Port
   if ($port -ge 1 -and $port -le 65535 -and -not $List.Contains($port)) { $List.Add($port) }
@@ -1399,6 +1401,8 @@ function Get-Snapshot($AnsDir, $NOverride, $CachedProcessRecords) {
     'processRecords is read from a temp copy of ANS_DB_PATH or ~/.ans/ans.db (read-only); stale rows and PID reuse mean it is NOT a process count.',
     'processRecords is queried once per run after the first successful query and reused for later samples; failed queries are retried on the next sample.',
     'top-level n is from the first sample; median/min/max aggregate anysearch and counts, and their perJam values divide by the first sample n (see perJamN; null when n is 0).',
+    'when n is 0, perJamN and aggregate perJam values are null.',
+    'top-level warnings is the unique union of per-sample warnings.',
     'perJam.processCount uses 2 decimals; other perJam values use 1 decimal.',
     'when sampleCount is less than samplesRequested, median/min/max use the successful samples only and sampleErrors lists the failures.',
     'httpStandalone processes are listed in httpStandalone, not in entries.',
@@ -1497,7 +1501,7 @@ function Get-KeyStats($Samples, [string]$Mode, [int]$N) {
   }
   $perJam = {
     param([string]$Key, [int]$Digits = 1)
-    if ($N -le 0) { return 0 }
+    if ($N -le 0) { return $null }
     return [math]::Round($agg[$Key] / $N, $Digits)
   }
   return [pscustomobject]@{
@@ -1624,7 +1628,7 @@ try {
       nSource = $first.nSource
       nBreakdown = $first.nBreakdown
       nWarning = $first.nWarning
-      warnings = @($first.warnings)
+      warnings = @($sampleArray | ForEach-Object { @($_.warnings) } | ForEach-Object { $_ } | Select-Object -Unique)
       serverJsonError = $first.serverJsonError
       commit = $first.commit
       buildInfo = $first.buildInfo

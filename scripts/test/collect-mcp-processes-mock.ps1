@@ -52,7 +52,7 @@ function Get-Process {
   param([int]$Id, [string]$Name, $ErrorAction)
   if ($Name -eq 'node') { return $null }
   if ($Id -gt 0) { return $null }
-  throw ('[' + $global:Scenario + '] unexpected Get-Process call')
+  throw ('[' + $global:Scenario + '] unexpected Get-Process call: Id=' + $Id + ' Name=' + $Name)
 }
 
 function Get-Command {
@@ -232,9 +232,9 @@ try {
   $code = 1
 } finally {
   if ($tempHome) {
-    $env:USERPROFILE = $oldUserProfile
-    $env:HOME = $oldHome
-    $env:APPDATA = $oldAppData
+    if ($null -ne $oldUserProfile) { $env:USERPROFILE = $oldUserProfile } else { Remove-Item Env:\USERPROFILE -ErrorAction SilentlyContinue }
+    if ($null -ne $oldHome) { $env:HOME = $oldHome } else { Remove-Item Env:\HOME -ErrorAction SilentlyContinue }
+    if ($null -ne $oldAppData) { $env:APPDATA = $oldAppData } else { Remove-Item Env:\APPDATA -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $tempHome -Recurse -Force -ErrorAction SilentlyContinue
   }
 }
