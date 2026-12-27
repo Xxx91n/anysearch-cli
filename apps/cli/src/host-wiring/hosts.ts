@@ -6,6 +6,7 @@
 
 import { renderCliSkillCommands, renderCliSkillTriggers } from "@anysearch-cli/plugin/capabilities";
 import {
+  ANTIGRAVITY_MDC_FILE,
   CLAUDE_HOOK_UNITS,
   CODEBUDDY_HOOK_UNITS,
   CODEX_HOOK_UNITS,
@@ -206,7 +207,7 @@ export const HOSTS: Record<string, HostDef> = {
     tier: "wired",
     todoAfterConnect: [
       "重启 Antigravity CLI 后 hooks 才生效。",
-      "规则兜底文件 .antigravity/rules/ans.mdc 由钩子运行时自动写，不用接线工具管。",
+      `规则兜底文件 .antigravity/rules/${ANTIGRAVITY_MDC_FILE} 由钩子运行时自动写，不用接线工具管。`,
     ],
     files: [
       {

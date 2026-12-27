@@ -160,6 +160,9 @@ export type WiredHost = (typeof WIRED_HOSTS)[number];
  */
 export const ANTIGRAVITY_PENDING_FILE = "ans-pending.jsonl";
 
+/** Antigravity's fallback rules file under `.antigravity/rules/`. Shared by the writer and the help text. */
+export const ANTIGRAVITY_MDC_FILE = "ans.mdc";
+
 /** The exact object each `configs/<host>/hooks.json` template holds. */
 export const HOST_HOOK_CONFIGS: Record<WiredHost, Record<string, unknown>> = {
   claude: settingsHooks(CLAUDE_HOOK_UNITS),
