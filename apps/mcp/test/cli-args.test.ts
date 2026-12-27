@@ -21,8 +21,6 @@ test("defaults to stdio on port 3001", () => {
   assert.deepEqual(ok([]), {
     transport: "stdio",
     port: 3001,
-    bridge: false,
-    daemon: false,
     help: false,
   });
 });
@@ -73,10 +71,11 @@ test("rejects unknown flags and subcommands", () => {
   fails(["status"], /unknown argument: status/);
 });
 
-test("accepts mode flags and rejects conflicting combinations", () => {
-  assert.equal(ok(["--bridge"]).bridge, true);
-  assert.equal(ok(["--daemon"]).daemon, true);
-  assert.equal(ok(["--daemon", "--transport", "http"]).daemon, true);
+test("rejects reserved mode flags and conflicting combinations", () => {
+  fails(["--bridge"], /--bridge is not available yet/);
+  fails(["--daemon"], /--daemon is not available yet/);
+  fails(["--daemon", "--transport", "http"], /--daemon is not available yet/);
+  fails(["--bridge", "--port", "3001"], /--bridge cannot be combined/);
 
   fails(["--bridge", "--transport", "http"], /--bridge cannot be combined/);
   fails(["--transport", "stdio", "--bridge"], /--bridge cannot be combined/);

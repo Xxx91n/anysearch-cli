@@ -50,7 +50,7 @@ const help = [
   "            两种模式的进度写到标准错误，失败时退出非零",
   "  recommend Suggest a domain for a free-text task (top-3 + confidence, never auto-switches)",
   " domain Switch Active Domain (cc-persona TOML)",
-  "  mcp       Start the anysearch MCP server (stdio or HTTP transport)",
+  "  mcp       Start the anysearch MCP server via the ans launcher (stdio or HTTP transport)",
   HOST_HELP_LINE,
   " pref Manage T0 durable preferences (remember, pref review - /0025)",
   " memory Memory embeddings maintenance (" + BACKFILL_VECTORS_SUBCOMMAND + ")",
@@ -97,7 +97,11 @@ if (cmd === "--help" || cmd === "-h") {
 
 const known = new Set(["switch-state", "doctor", "auth", "llm", "skill", "search", "chat", "recommend", "domain", "pref", "memory", "entity", "relation", "consolidate", "access-chain", "hitl", "host", "upgrade"]);
 if (!known.has(cmd)) {
-  process.stderr.write("ans: unknown command" + String.fromCharCode(39) + cmd + String.fromCharCode(39) + "\n" + "See" + String.fromCharCode(39) + "ans --help" + String.fromCharCode(39) + ".\n");
+  if (cmd === "mcp") {
+    process.stderr.write("ans: mcp is routed by the ans launcher; run ans mcp or ans-mcp.\n");
+  } else {
+    process.stderr.write("ans: unknown command" + String.fromCharCode(39) + cmd + String.fromCharCode(39) + "\n" + "See" + String.fromCharCode(39) + "ans --help" + String.fromCharCode(39) + ".\n");
+  }
   process.exit(2);
 }
 

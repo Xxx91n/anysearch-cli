@@ -44,14 +44,32 @@ async function main(transport: McpTransport, port: number) {
     const app = createHttpApp(engine, toolState);
 
     // SECURITY: localhost-only binding — no remote access (CWE-306).
-    app.listen(port, "127.0.0.1", () => {
+    const server = app.listen(port, "127.0.0.1", () => {
       process.stderr.write("anysearch MCP server: HTTP transport on port " + port + "\n");
+    });
+    server.on("error", (error: Error) => {
+      drainExit(() => processRecord);
+      process.stderr.write("anysearch MCP server error: " + error.message + "\n");
+      process.exit(1);
     });
   }
 }
 
 async function entry(): Promise<void> {
   try {
+    const parsed = parseMcpArgs(process.argv.slice(2));
+    if (!parsed.ok) {
+      process.stderr.write("ans-mcp: " + parsed.error + "\n" + MCP_USAGE);
+      process.exitCode = 2;
+      return;
+    }
+    const options = parsed.options;
+    if (options.help) {
+      process.stderr.write(MCP_USAGE);
+      process.exitCode = 0;
+      return;
+    }
+
     // Every way out ends the process record, then drains the store's native
     // handles: `end()` writes through the registry connection, which the drain
     // closes (the registry connection is itself tracked). `end()` is a synchronous
@@ -70,26 +88,6 @@ async function entry(): Promise<void> {
         }
       },
     });
-
-    const parsed = parseMcpArgs(process.argv.slice(2));
-    if (!parsed.ok) {
-      process.stderr.write("ans-mcp: " + parsed.error + "\n" + MCP_USAGE);
-      process.exitCode = 2;
-      return;
-    }
-    const options = parsed.options;
-    if (options.help) {
-      process.stderr.write(MCP_USAGE);
-      process.exitCode = 0;
-      return;
-    }
-    if (options.bridge || options.daemon) {
-      // The bridge and daemon modes are not implemented yet.
-      const flag = options.bridge ? "--bridge" : "--daemon";
-      process.stderr.write("ans-mcp: " + flag + " is not available yet\n" + MCP_USAGE);
-      process.exitCode = 2;
-      return;
-    }
 
     await main(options.transport, options.port);
   } catch (e) {
