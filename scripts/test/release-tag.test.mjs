@@ -148,22 +148,50 @@ test("a tag naming the root version has no problem to report", () => {
   assert.equal(tagVersionProblem({ refName: "v1.2.3", rootVersion: "1.2.3" }), null);
 });
 
-test("a tag behind the root version names the tag, its version and the root version", () => {
+test("a tag ahead of the root version: align the root to the tag, or bump patch from the tag and push a new tag", () => {
+  const problem = tagVersionProblem({ refName: "v1.2.3", rootVersion: "1.2.2" });
+  assert.match(problem, /already created and immutable, so it cannot be moved/);
+  assert.match(problem, /set the root version to 1\.2\.3/);
+  assert.match(problem, /bump patch from 1\.2\.3 and push a new tag/);
+  assert.doesNotMatch(problem, /keep the root version/);
+  assert.doesNotMatch(problem, /move the tag/);
+});
+
+test("a root version ahead of the tag: keep the root and push its new tag, or bump patch from it", () => {
   const problem = tagVersionProblem({ refName: "v1.2.3", rootVersion: "1.2.4" });
   assert.match(problem, /tag v1\.2\.3/);
   assert.match(problem, /tag version 1\.2\.3/);
   assert.match(problem, /root package\.json version 1\.2\.4/);
   assert.match(problem, /refusing to publish a divergent release/);
+  assert.match(problem, /already created and immutable, so it cannot be moved/);
+  assert.match(problem, /keep the root version and push a new tag v1\.2\.4/);
+  assert.match(problem, /bump patch from 1\.2\.4 and push that new tag/);
+  assert.doesNotMatch(problem, /set the root version to 1\.2\.3/);
+  assert.doesNotMatch(problem, /bump patch from 1\.2\.3/);
+  assert.doesNotMatch(problem, /move the tag/);
 });
 
-test("the fixes follow the direction: ship the tag's version, or move the tag to the root's", () => {
-  const tagAhead = tagVersionProblem({ refName: "v1.2.3", rootVersion: "1.2.2" });
-  assert.match(tagAhead, /set the root version to 1\.2\.3/);
-  assert.match(tagAhead, /move the tag onto that commit as v1\.2\.2/);
+test("build metadata ties and non-strict values get neutral wording instead of a direction", () => {
+  const tied = tagVersionProblem({ refName: "v1.2.3+a", rootVersion: "1.2.3+b" });
+  assert.match(tied, /equal by SemVer precedence, so no direction applies/);
+  assert.match(tied, /make the root version exactly 1\.2\.3\+a/);
+  assert.match(tied, /bump patch from 1\.2\.3\+a and push a new tag/);
+  assert.doesNotMatch(tied, /keep the root version/);
+  assert.doesNotMatch(tied, /set the root version to/);
 
-  const tagBehind = tagVersionProblem({ refName: "v1.2.3", rootVersion: "1.2.4" });
-  assert.match(tagBehind, /set the root version to 1\.2\.3/);
-  assert.match(tagBehind, /move the tag onto that commit as v1\.2\.4/);
+  for (const [refName, rootVersion] of [
+    ["v1.2.3+build_1", "1.2.3"],
+    ["v1.2.3", "01.2.3"],
+    ["v1.2.3+build_1", "01.2.3"],
+  ]) {
+    const unparsed = tagVersionProblem({ refName, rootVersion });
+    const label = refName + " / " + rootVersion;
+    assert.match(unparsed, /not both strict SemVer, so no direction applies/, label);
+    assert.match(unparsed, /fix the root version and tag to the same strict SemVer version/, label);
+    assert.doesNotMatch(unparsed, /make the root version exactly/, label);
+    assert.doesNotMatch(unparsed, /keep the root version/, label);
+    assert.doesNotMatch(unparsed, /set the root version to/, label);
+  }
 });
 
 test("a tag naming no version is a problem in every shape it can take", () => {
@@ -325,7 +353,9 @@ test("post-tag fails before publishing when the tag and the root version disagre
   const run = postTag(fixture(t, { version: "1.2.2" }), "tag", "v1.2.3");
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stderr, /release-gate: FAIL: tag v1\.2\.3 \(tag version 1\.2\.3\) != root package\.json version 1\.2\.2/);
+  assert.match(run.stderr, /already created and immutable, so it cannot be moved/);
   assert.match(run.stderr, /set the root version to 1\.2\.3/);
+  assert.doesNotMatch(run.stderr, /move the tag/);
 });
 
 test("the version check runs before the verdict check, so a bad tag fails without a ledger", (t) => {

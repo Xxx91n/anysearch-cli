@@ -14,6 +14,10 @@
 
 ## Unreleased
 
+### Changed
+
+- **发布治理：** `docs/publishing.md` 补上 bump 时刻与 tag 时刻两套机器检查、`git tag -a` 要求和错 tag 的处理；`docs/agents/gate-rules.md` 记下两条 `v*` tag ruleset 决策（`v* tag creation` 只限制创建、bypass 仅维护者 `Xxx91n`；`v* tag immutability` 禁止 update / deletion / force push、无 bypass），ruleset 管身份与不可变性、CI 管语义；`tagVersionProblem` 不再建议移动 tag，改为提示 tag 已创建不可移动，并按版本方向给出出路：根版本领先时保留根版本并打它的新 tag；tag 版本领先时把根版本改到 tag 的版本，或从 tag 版本 bump patch 后打新 tag。
+
 ## Unreleased — #1024: Tavily 参数文档与代码参数对齐 2026-12-25 官方文档（调研归档 + registry + CHANGELOG）
 
 一句话说清：**把 2026-12-25 的 Tavily 参数差异调研记录原样归档到 `docs/research/`，更新 `docs/research/upstream-unblock-registry.md` 里 #33 的解除信号与引用文本、#32 的版本说明与 limitations 引用、#25 的错误形状记录，新增「Tavily 未接参数（#1024 登记）」一节和汇总表行；代码和行为不变。**

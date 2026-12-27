@@ -48,11 +48,12 @@ The local pre-push hook (`scripts/hooks/pre-push-user`, installed via `pnpm hook
 
 ## Branch protection and recorded decisions
 
-Branch protection on `main` blocks merging only while a review conversation is unresolved (`gh pr merge` refuses with `base branch policy prohibits the merge`); `enforce_admins` is off, so `--admin` can bypass that. `required_status_checks` is intentionally empty, and locally `--no-verify` (or a ref delete) can bypass the pre-push hook. Three decisions are on record:
+Branch protection on `main` blocks merging only while a review conversation is unresolved (`gh pr merge` refuses with `base branch policy prohibits the merge`); `enforce_admins` is off, so `--admin` can bypass that. `required_status_checks` is intentionally empty, and locally `--no-verify` (or a ref delete) can bypass the pre-push hook. Four decisions are on record:
 
 1. **No `required_status_checks` on `main` (#671, #674):** we considered making `check-build` (ubuntu and windows) required status checks and decided against it. `check-build` already lists all eight packages in `LANES` (`scripts/ci-changes.mjs`), so every non-docs change runs the full suite in CI — making it required would not close a coverage gap. For a solo repo where the maintainer reads CI before merging, required checks only block accidental early clicks at the cost of tying every merge to CI flakes.
 2. **Private-repo history (#58, #59):** earlier, when the repo was private, we also rejected making it public or paying for a higher GitHub plan solely for branch protection. The repo is now public and required checks would be free, yet we keep them off for reason (1).
 3. **Hook verification (#67):** we verified by pushing an intentionally failing commit that the `pre-push` hook actually blocks a push unless `--no-verify` is passed ([closeout comment on #67](https://github.com/Xxx91n/anysearch-cli/issues/67#issuecomment-6431860529)).
+4. **Tag rulesets for identity and immutability (#1099, #1107):** two `v*` tag rulesets on `refs/tags/v*` protect tag refs, while semantic checks stay in CI (`check-version-rules` at bump time and `check-version-rules --tag` first in the release workflow). `v* tag creation` allows creation only for maintainer `Xxx91n` (bypass `always`, actor id `238613278`); `v* tag immutability` blocks update, deletion, and force-push with no bypass. A wrong tag cannot be moved or deleted: if the root version is ahead of the tag, keep it and push a new annotated tag for it; otherwise set the root version to the tag's version or bump patch from the tag's version and push a new annotated tag. Historical `v0.4.0` Release backfill was a one-time manual action.
 
 ## Advisory lane (`spaced-path`)
 

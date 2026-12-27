@@ -186,12 +186,18 @@ export function tagTypeRule({ refs, currentTag }) {
 
 /**
  * null when the tag names the root version, otherwise one line naming the tag, the tag's
- * version and the root version, plus the two ways out that actually fit the direction of
- * the mismatch.
+ * version and the root version, plus the two fixes for its direction that do not need
+ * moving the tag.
  *
- * Plain string equality against "v" + rootVersion: no semver parsing, so the numbers get
- * one rule and the version value keeps one copy.
+ * String equality decides the match against "v" + rootVersion so the numbers get one rule
+ * and the version value keeps one copy; the direction of the wording uses the shared
+ * SemVer precedence when both sides are strict SemVer.
  */
+// Design: tags are immutable once created (the v* tag immutability ruleset blocks
+// update, deletion, and force-push) — never suggest moving a tag. When the tag is
+// ahead of the root version, set the root version to the tag's version or bump
+// patch from the tag's version; when the root version is ahead, keep it and push
+// the root version's new tag.
 export function tagVersionProblem({ refName, rootVersion }) {
   const tag = typeof refName === "string" ? refName : "";
   const expected = "v" + rootVersion;
@@ -207,11 +213,37 @@ export function tagVersionProblem({ refName, rootVersion }) {
     );
   }
 
-  return (
+  const prefix =
     "tag " + tag + " (tag version " + tagVersion + ") != root package.json version " + rootVersion +
-    " — refusing to publish a divergent release; if " + tagVersion +
-    " is the version you meant to ship, set the root version to " + tagVersion +
-    " (check-version-lockstep keeps the workspace copies on it) and re-tag; if " + rootVersion +
-    " is right, move the tag onto that commit as " + expected
+    " — refusing to publish a divergent release; the tag is already created and immutable, so it cannot be moved: ";
+  const lockstepNote = " (check-version-lockstep keeps the workspace copies on it)";
+
+  // Design: compare with strict SemVer — only a strict order picks the
+  // directional wording (an ahead root keeps its number; an ahead tag aligns or
+  // bumps); ties and non-strict values stay neutral.
+  const direction = compareSemVer(tagVersion, rootVersion);
+  if (direction < 0) {
+    return (
+      prefix + "keep the root version and push a new tag " + expected +
+      " (or bump patch from " + rootVersion + " and push that new tag)"
+    );
+  }
+  if (direction > 0) {
+    return (
+      prefix + "set the root version to " + tagVersion + lockstepNote +
+      ", or bump patch from " + tagVersion + " and push a new tag"
+    );
+  }
+  if (!isStrictSemVer(tagVersion) || !isStrictSemVer(rootVersion)) {
+    return (
+      prefix + "the two versions are not both strict SemVer, so no direction applies: " +
+      "fix the root version and tag to the same strict SemVer version, then bump patch and push a new tag if needed"
+    );
+  }
+
+  return (
+    prefix + "the two versions are equal by SemVer precedence, so no direction applies: " +
+    "make the root version exactly " + tagVersion + lockstepNote +
+    ", or bump patch from " + tagVersion + " and push a new tag"
   );
 }
