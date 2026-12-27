@@ -1,0 +1,175 @@
+param([string]$Scenario, [string]$Extra = '')
+
+$global:FakeProcs = @()
+$global:FakeNetstat = @()
+
+function New-FakeProc([string]$Name, [int]$ProcId, [int]$ParentId, [string]$Cmd, [double]$WsMB, [double]$PrivMB) {
+  return [pscustomobject]@{
+    Name = $Name
+    ProcessId = $ProcId
+    ParentProcessId = $ParentId
+    CommandLine = $Cmd
+    CreationDate = (Get-Date).AddMinutes(-10)
+    WorkingSetSize = [int64]($WsMB * 1MB)
+    PrivatePageCount = [int64]($PrivMB * 1MB)
+  }
+}
+
+function Get-CimInstance {
+  param([string]$ClassName, [string]$Filter, $Property, $ErrorAction)
+  if ($ClassName -eq 'Win32_OperatingSystem') {
+    return [pscustomobject]@{ Caption = 'Mock Windows'; Version = '10.0.0'; BuildNumber = '1'; OSArchitecture = '64-bit' }
+  }
+  if ($ClassName -eq 'Win32_Process') {
+    if ($Filter -match "Name='node.exe' OR Name='cmd.exe' OR Name='Capy.exe'") {
+      return @($global:FakeProcs | Where-Object { $_.Name -in @('node.exe', 'cmd.exe', 'Capy.exe') })
+    }
+    if ($Filter -match '1mcp') {
+      return @($global:FakeProcs | Where-Object { $_.Name -like '1mcp*' -or ($_.CommandLine -and $_.CommandLine -match '1mcp') })
+    }
+    if ($Filter -match 'ProcessId=(\d+)') {
+      $target = [int]$Matches[1]
+      return @($global:FakeProcs | Where-Object { $_.ProcessId -eq $target })
+    }
+  }
+  return @()
+}
+
+function netstat {
+  param([Parameter(ValueFromRemainingArguments = $true)]$Rest)
+  return @($global:FakeNetstat)
+}
+
+$capy = New-FakeProc 'Capy.exe' 1 0 '"C:\Capy\Capy.exe"' 200 250
+$ansCjs = 'node "C:\npm\node_modules\@anysearch-cli\cli\bin\ans.cjs" mcp'
+$ansMcp = 'node "C:\npm\node_modules\@anysearch-cli\cli\bin\ans-mcp.cjs"'
+$cmdLine = 'cmd.exe /d /s /c "C:\npm\ans.cmd mcp"'
+
+switch ($Scenario) {
+  'phase0-cmd' {
+    $global:FakeProcs = @(
+      $capy,
+      (New-FakeProc 'cmd.exe' 100 1 $cmdLine 1 2.5),
+      (New-FakeProc 'node.exe' 101 100 $ansCjs 10 50),
+      (New-FakeProc 'node.exe' 102 101 $ansMcp 20 65),
+      (New-FakeProc 'cmd.exe' 200 1 $cmdLine 1 2.5),
+      (New-FakeProc 'node.exe' 201 200 $ansCjs 10 50),
+      (New-FakeProc 'node.exe' 202 201 $ansMcp 20 65)
+    )
+  }
+  'phase0-nocmd' {
+    $global:FakeProcs = @(
+      $capy,
+      (New-FakeProc 'node.exe' 101 1 $ansCjs 10 50),
+      (New-FakeProc 'node.exe' 102 101 $ansMcp 20 65),
+      (New-FakeProc 'node.exe' 201 1 $ansCjs 10 50),
+      (New-FakeProc 'node.exe' 202 201 $ansMcp 20 65)
+    )
+  }
+  'phase1-cmd' {
+    $global:FakeProcs = @(
+      $capy,
+      (New-FakeProc 'cmd.exe' 100 1 $cmdLine 1 2.5),
+      (New-FakeProc 'node.exe' 101 100 $ansCjs 10 67),
+      (New-FakeProc 'cmd.exe' 200 1 $cmdLine 1 2.5),
+      (New-FakeProc 'node.exe' 201 200 $ansCjs 10 67)
+    )
+  }
+  'phase2b-cmd' {
+    $global:FakeProcs = @(
+      $capy,
+      (New-FakeProc 'cmd.exe' 100 1 $cmdLine 1 2.5),
+      (New-FakeProc 'node.exe' 101 100 ($ansMcp + ' --bridge') 10 30),
+      (New-FakeProc 'cmd.exe' 200 1 $cmdLine 1 2.5),
+      (New-FakeProc 'node.exe' 201 200 ($ansMcp + ' --bridge') 10 30),
+      (New-FakeProc 'node.exe' 301 1 ($ansMcp + ' --transport http --daemon') 20 70)
+    )
+  }
+  'phase2b-direct' {
+    $global:FakeProcs = @(
+      $capy,
+      (New-FakeProc 'node.exe' 101 1 ($ansMcp + ' --bridge') 10 30),
+      (New-FakeProc 'node.exe' 201 1 ($ansMcp + ' --bridge') 10 30),
+      (New-FakeProc 'node.exe' 301 1 ($ansMcp + ' --transport http --daemon') 20 70)
+    )
+  }
+  'direct-stdio' {
+    $global:FakeProcs = @(
+      $capy,
+      (New-FakeProc 'node.exe' 101 1 $ansMcp 10 60),
+      (New-FakeProc 'cmd.exe' 2 1 'cmd.exe /d /s /c "C:\npm\ans-mcp.cmd"' 1 2.5),
+      (New-FakeProc 'node.exe' 201 2 $ansMcp 10 60)
+    )
+  }
+  'standalone' {
+    $global:FakeProcs = @(
+      $capy,
+      (New-FakeProc 'powershell.exe' 5 1 'powershell.exe -File probe.ps1' 10 20),
+      (New-FakeProc 'node.exe' 101 5 $ansMcp 10 60)
+    )
+  }
+  'excluded' {
+    $global:FakeProcs = @(
+      $capy,
+      (New-FakeProc 'cmd.exe' 100 1 $cmdLine 1 2.5),
+      (New-FakeProc 'node.exe' 101 100 $ansCjs 10 50),
+      (New-FakeProc 'node.exe' 401 1 'node C:\tools\context-mode\index.js' 10 40),
+      (New-FakeProc '1mcp-win32-x64.exe' 501 1 'C:\tools\1mcp\1mcp-win32-x64.exe' 5 20),
+      (New-FakeProc 'node.exe' 601 1 'node C:\npm\node_modules\@anysearch-cli\cli\bin\ans-plugin-server.cjs' 10 30),
+      (New-FakeProc 'node.exe' 701 1 'node C:\npm\node_modules\@anysearch-cli\cli\bin\ans-hook-claude.cjs' 5 10)
+    )
+  }
+  'http-standalone' {
+    $global:FakeProcs = @(
+      $capy,
+      (New-FakeProc 'node.exe' 101 1 ($ansCjs + ' --transport http') 10 50),
+      (New-FakeProc 'node.exe' 201 1 ($ansMcp + ' --transport http') 10 60)
+    )
+  }
+  'daemon-cjs' {
+    $global:FakeProcs = @(
+      $capy,
+      (New-FakeProc 'node.exe' 101 1 ($ansCjs + ' --daemon') 10 50),
+      (New-FakeProc 'node.exe' 201 1 ($ansMcp + ' --transport http --daemon') 20 70)
+    )
+  }
+  'daemon-cmd' {
+    $global:FakeProcs = @(
+      $capy,
+      (New-FakeProc 'cmd.exe' 100 1 'cmd.exe /d /s /c "C:\npm\ans-mcp.cmd --transport http --daemon"' 1 2.5),
+      (New-FakeProc 'node.exe' 101 100 ($ansMcp + ' --transport http --daemon') 20 70)
+    )
+  }
+  'bridge-http-cmd' {
+    $global:FakeProcs = @(
+      $capy,
+      (New-FakeProc 'cmd.exe' 100 1 'cmd.exe /d /s /c "C:\npm\ans-mcp.cmd --transport http --bridge"' 1 2.5),
+      (New-FakeProc 'node.exe' 101 100 ($ansMcp + ' --transport http --bridge') 10 30)
+    )
+  }
+  'oneMcp-false-positive' {
+    $global:FakeProcs = @(
+      $capy,
+      (New-FakeProc 'cmd.exe' 100 1 'cmd.exe /d /s /c "C:\tmp\11mcp-test\ans.cmd mcp"' 1 2.5),
+      (New-FakeProc 'node.exe' 101 100 'node "C:\tmp\11mcp-test\ans.cjs" mcp' 10 50),
+      (New-FakeProc 'node.exe' 201 1 'node "C:\Users\u1mcp\ans-mcp.cjs"' 10 60),
+      (New-FakeProc 'node.exe' 301 1 'node "C:\tmp\1mcp-test\ans.cjs" mcp' 10 50),
+      (New-FakeProc 'node.exe' 401 1 'node "C:\Users\1mcp.user\ans-mcp.cjs"' 10 60)
+    )
+  }
+  'ports' {
+    $global:FakeProcs = @($capy)
+    $global:FakeNetstat = @(
+      'TCP    127.0.0.1:3001         0.0.0.0:0              LISTENING       1234',
+      'TCP    127.0.0.1:4000         127.0.0.1:3001         ESTABLISHED     1234',
+      'TCP    127.0.0.1:33333        0.0.0.0:0              LISTENING       5678',
+      'UDP    0.0.0.0:3001           *:*                                    1234'
+    )
+  }
+  default { throw "unknown scenario: $Scenario" }
+}
+
+$target = Join-Path (Split-Path -Parent $PSScriptRoot) 'collect-mcp-processes.ps1'
+$argList = @('-Json')
+if ($Extra) { $argList += ($Extra -split ' ' | Where-Object { $_ -ne '' }) }
+& $target @argList

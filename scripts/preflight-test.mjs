@@ -107,6 +107,7 @@ function gateGroups() {
     { name: "packed manifest protocols", files: ["scripts/test/packed-manifest.test.mjs"], shared: true },
     { name: "gate script outcomes", files: ["scripts/test/gate-script.test.mjs"], shared: true },
     { name: "docs hygiene check", files: ["scripts/test/check-docs-hygiene.test.mjs"], shared: true },
+    { name: "MCP process measurement mock", files: ["scripts/test/collect-mcp-processes.test.mjs"], shared: true },
   ];
 }
 

@@ -98,6 +98,12 @@ function Fail-Usage([string]$Message) {
   exit 2
 }
 
+function Test-KnownOption([string]$Value) {
+  $v = ([string]$Value).ToLowerInvariant()
+  return ($v -eq '-outjson' -or $v -eq '-json' -or $v -eq '-samples' -or $v -eq '-intervalms' -or
+    $v -eq '-n' -or $v -eq '-help' -or $v -eq '--help' -or $v -eq '-h' -or $v -eq '-?' -or $v -eq '/?')
+}
+
 $OutJson = $null
 $JsonOnly = $false
 $Samples = 1
@@ -125,7 +131,7 @@ while ($i -lt $args.Count) {
     '-outjson' {
       if ($i + 1 -ge $args.Count) { Fail-Usage 'missing value for -OutJson' }
       $next = [string]$args[$i + 1]
-      if ([string]::IsNullOrWhiteSpace($next) -or $next.StartsWith('-')) { Fail-Usage 'missing value for -OutJson' }
+      if ([string]::IsNullOrWhiteSpace($next) -or (Test-KnownOption $next)) { Fail-Usage 'missing value for -OutJson' }
       $OutJson = $next
       $i += 2
     }
@@ -497,6 +503,7 @@ function Get-CliRootFromCommandLine([string]$CommandLine, [string]$Leaf) {
     $clean = $tok.Trim('"')
     if ($clean -match $leafPattern -and $clean -match '^(?:[A-Za-z]:[\\/]|\\\\)') {
       $candidate = $clean
+      break
     }
   }
   if (-not $candidate) { return $null }
@@ -551,6 +558,12 @@ function Get-RepoCommit {
 function Get-NodeInfo {
   $nodeCmd = Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
   $nodePath = if ($nodeCmd) { $nodeCmd.Source } else { $null }
+  if (-not $nodePath) {
+    try {
+      $nodeProc = Get-Process -Name node -ErrorAction SilentlyContinue | Select-Object -First 1
+      if ($nodeProc -and $nodeProc.Path) { $nodePath = $nodeProc.Path }
+    } catch { }
+  }
   $nodeVersion = $null
   if ($nodePath) {
     try {
@@ -651,7 +664,8 @@ function New-ProcessRecordsResult {
     openCliPids = @()
     cliOpenMatchesAnysearch = $null
     betterSqlitePath = $null
-    note = 'process_records is a historical registry with stale rows and PID reuse; it is NOT a process count. Read from a temp copy; nothing is written under ~/.ans.'
+    note = 'process_records is a historical registry with stale rows and PID reuse; it is NOT a process count. Read from a temp copy; nothing is written under ~/.ans. The temp copy is a point-in-time copy; the source DB may change during the query.'
+    cleanupWarning = $null
     error = $null
   }
 }
@@ -748,10 +762,13 @@ const D=require(process.argv[1]);const db=new D(process.argv[2],{readonly:true,f
     if (-not $copied) {
       $result.note = $result.note + ' Source DB changed during copy; the snapshot may be inconsistent.'
     }
-    $out = & $NodePath -e $js $betterSqlitePath $copyDb 2>&1 | Out-String
+    $out = (& $NodePath -e $js $betterSqlitePath $copyDb 2>$null | Out-String)
+    $nodeExit = $LASTEXITCODE
     $outText = if ($null -ne $out) { ([string]$out).Trim() } else { '' }
-    if ($LASTEXITCODE -ne 0) {
-      $result.error = 'node query failed (exit ' + $LASTEXITCODE + '): ' + $outText
+    if ($nodeExit -ne 0) {
+      $errOut = (& $NodePath -e $js $betterSqlitePath $copyDb 2>&1 | Out-String)
+      $errText = if ($null -ne $errOut) { ([string]$errOut).Trim() } else { '' }
+      $result.error = 'node query failed (exit ' + $nodeExit + '): ' + $errText
       return $result
     }
     $lines = @($outText -split '\r?\n' | Where-Object { $_.Trim() -ne '' })
@@ -786,8 +803,7 @@ const D=require(process.argv[1]);const db=new D(process.argv[2],{readonly:true,f
   } finally {
     try { Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue } catch { }
     if (Test-Path -LiteralPath $tempDir) {
-      $leftover = 'temp DB copy left at ' + $tempDir
-      if ($result.error) { $result.error = $result.error + '; ' + $leftover } else { $result.error = $leftover }
+      $result.cleanupWarning = 'temp DB copy left at ' + $tempDir
     }
   }
   return $result
@@ -858,7 +874,6 @@ function Get-ServerJson($AnsDir) {
       }
     }
   } catch {
-    $result = New-ServerResult
     $result.error = $_.Exception.Message
   }
   return $result
@@ -866,13 +881,10 @@ function Get-ServerJson($AnsDir) {
 
 function Add-PortFromUrl($List, [string]$Url) {
   if ([string]::IsNullOrEmpty($Url)) { return }
-  $m = [regex]::Match($Url, ':(\d{1,5})(?:/|$)')
-  if ($m.Success) {
-    $port = 0
-    if ([int]::TryParse($m.Groups[1].Value, [ref]$port) -and $port -ge 1 -and $port -le 65535) {
-      if (-not $List.Contains($port)) { $List.Add($port) }
-    }
-  }
+  try { $uri = [System.Uri]$Url } catch { return }
+  if ($uri.IsDefaultPort) { return }
+  $port = $uri.Port
+  if ($port -ge 1 -and $port -le 65535 -and -not $List.Contains($port)) { $List.Add($port) }
 }
 
 function Get-Ports($Discovery, $ServerJson) {
@@ -1102,6 +1114,9 @@ function Get-Snapshot($AnsDir, $NOverride, $CachedProcessRecords) {
   } else {
     $n = $cmdWrapperCount + $ansCjsNotUnderCmd.Count + $directEntryNotUnderCmd.Count + $directBridgeNotUnderCmd.Count
     $nSource = 'derived'
+  }
+  if ($n -le 0) {
+    $script:Warnings += 'n is 0; pass -N <jams> if jams are running'
   }
   $nBreakdown = [pscustomobject]@{
     cmdWrappers = $cmdWrapperCount
@@ -1353,8 +1368,10 @@ function Get-Snapshot($AnsDir, $NOverride, $CachedProcessRecords) {
     'perJam.ansCjsPrivateMB uses ansCjsMcpWithChild (legacy wrapper) so it does not double count ansCjsMcpInProcess, which is counted in mcpEntry.',
     'entries.totalWsMB/totalPrivMB include cmd + node + legacy ans-mcp child (when present).',
     'processRecords is read from a temp copy of ANS_DB_PATH or ~/.ans/ans.db (read-only); stale rows and PID reuse mean it is NOT a process count.',
-    'processRecords is queried once per run (on the first sample) and reused for later samples.',
-    'top-level n is from the first sample; median/min/max aggregate anysearch and counts only.',
+    'processRecords is queried once per run after the first successful query and reused for later samples; failed queries are retried on the next sample.',
+    'top-level n is from the first sample; median/min/max aggregate anysearch and counts, and their perJam values divide by the first sample n.',
+    'httpStandalone processes are listed in httpStandalone, not in entries.',
+    'pidAlive is a coarse liveness check; Windows PID reuse means it may not be the same process.',
     'warnings lists non-fatal lookup failures (for example parent process CIM lookups).',
     'Private memory (PrivatePageCount) is the primary metric; working set (WorkingSetSize) is auxiliary and can be trimmed by Windows.'
   )
@@ -1395,30 +1412,38 @@ function Get-Snapshot($AnsDir, $NOverride, $CachedProcessRecords) {
   return $snapshot
 }
 
-function Get-KeyStats($Samples, [string]$Mode) {
+function Get-KeyStats($Samples, [string]$Mode, [int]$N) {
   $values = @{
     'anysearch.processCount' = @()
     'anysearch.privateMB' = @()
     'anysearch.workingSetMB' = @()
-    'anysearch.perJam.privateMB' = @()
-    'anysearch.perJam.workingSetMB' = @()
     'counts.mcpEntry' = @()
     'counts.mcpBridge' = @()
     'counts.mcpDaemon' = @()
     'counts.cmdWrappers' = @()
     'counts.ansMcpPaired' = @()
+    'sums.cmdWrappersPrivMB' = @()
+    'sums.mcpEntryPrivMB' = @()
+    'sums.mcpBridgePrivMB' = @()
+    'sums.mcpDaemonPrivMB' = @()
+    'sums.ansMcpPairedPrivMB' = @()
+    'sums.ansCjsMcpWithChildPrivMB' = @()
   }
   foreach ($s in $Samples) {
     $values['anysearch.processCount'] += [double]$s.anysearch.processCount
     $values['anysearch.privateMB'] += [double]$s.anysearch.privateMB
     $values['anysearch.workingSetMB'] += [double]$s.anysearch.workingSetMB
-    $values['anysearch.perJam.privateMB'] += [double]$s.anysearch.perJam.privateMB
-    $values['anysearch.perJam.workingSetMB'] += [double]$s.anysearch.perJam.workingSetMB
     $values['counts.mcpEntry'] += [double]$s.counts.mcpEntry
     $values['counts.mcpBridge'] += [double]$s.counts.mcpBridge
     $values['counts.mcpDaemon'] += [double]$s.counts.mcpDaemon
     $values['counts.cmdWrappers'] += [double]$s.counts.cmdWrappers
     $values['counts.ansMcpPaired'] += [double]$s.counts.ansMcpPaired
+    $values['sums.cmdWrappersPrivMB'] += [double]$s.sums.cmdWrappersPrivMB
+    $values['sums.mcpEntryPrivMB'] += [double]$s.sums.mcpEntryPrivMB
+    $values['sums.mcpBridgePrivMB'] += [double]$s.sums.mcpBridgePrivMB
+    $values['sums.mcpDaemonPrivMB'] += [double]$s.sums.mcpDaemonPrivMB
+    $values['sums.ansMcpPairedPrivMB'] += [double]$s.sums.ansMcpPairedPrivMB
+    $values['sums.ansCjsMcpWithChildPrivMB'] += [double]$s.sums.ansCjsMcpWithChildPrivMB
   }
   $agg = @{}
   foreach ($key in $values.Keys) {
@@ -1435,14 +1460,26 @@ function Get-KeyStats($Samples, [string]$Mode) {
     }
     $agg[$key] = $v
   }
+  $perJam = {
+    param([string]$Key)
+    if ($N -le 0) { return 0 }
+    return [math]::Round($agg[$Key] / $N, 1)
+  }
   return [pscustomobject]@{
     anysearch = [pscustomobject]@{
       processCount = ConvertTo-CountOrDecimal ($agg['anysearch.processCount'])
       privateMB = [math]::Round($agg['anysearch.privateMB'], 1)
       workingSetMB = [math]::Round($agg['anysearch.workingSetMB'], 1)
       perJam = [pscustomobject]@{
-        privateMB = [math]::Round($agg['anysearch.perJam.privateMB'], 1)
-        workingSetMB = [math]::Round($agg['anysearch.perJam.workingSetMB'], 1)
+        privateMB = & $perJam 'anysearch.privateMB'
+        workingSetMB = & $perJam 'anysearch.workingSetMB'
+        processCount = if ($N -gt 0) { [math]::Round($agg['anysearch.processCount'] / $N, 2) } else { 0 }
+        cmdPrivateMB = & $perJam 'sums.cmdWrappersPrivMB'
+        mcpEntryPrivateMB = & $perJam 'sums.mcpEntryPrivMB'
+        mcpBridgePrivateMB = & $perJam 'sums.mcpBridgePrivMB'
+        mcpDaemonPrivateMB = & $perJam 'sums.mcpDaemonPrivMB'
+        ansMcpPairedPrivateMB = & $perJam 'sums.ansMcpPairedPrivMB'
+        ansCjsPrivateMB = & $perJam 'sums.ansCjsMcpWithChildPrivMB'
       }
     }
     counts = [pscustomobject]@{
@@ -1457,13 +1494,18 @@ function Get-KeyStats($Samples, [string]$Mode) {
 
 function Write-HumanSummary($Result, [string]$OutPath, [int]$SampleCount, [int]$Interval) {
   $lines = @()
-  if ($SampleCount -gt 1) {
+  if ($Result.PSObject.Properties['median']) {
     $lines += 'capturedAt=' + $Result.capturedAt
-    $lines += 'samples=' + $SampleCount + ' intervalMs=' + $Interval
+    $lines += 'samples=' + $Result.sampleCount + ' requested=' + $Result.samplesRequested + ' intervalMs=' + $Interval
     $lines += 'n=' + $Result.n + ' (' + $Result.nSource + ') breakdown=' + ($Result.nBreakdown | ConvertTo-Json -Compress -Depth 4)
     $lines += 'median: ' + ($Result.median | ConvertTo-Json -Compress -Depth 6)
     $lines += 'min: ' + ($Result.min | ConvertTo-Json -Compress -Depth 6)
     $lines += 'max: ' + ($Result.max | ConvertTo-Json -Compress -Depth 6)
+    $lines += 'median.anysearch: ' + ($Result.median.anysearch | ConvertTo-Json -Compress -Depth 6)
+    $lines += 'median.counts: ' + ($Result.median.counts | ConvertTo-Json -Compress -Depth 4)
+    if ($Result.sampleErrors -and @($Result.sampleErrors).Count -gt 0) {
+      $lines += 'sampleErrors: ' + @($Result.sampleErrors).Count
+    }
   } else {
     $lines += 'capturedAt=' + $Result.capturedAt
     $lines += 'n=' + $Result.n + ' (' + $Result.nSource + ') breakdown=' + ($Result.nBreakdown | ConvertTo-Json -Compress -Depth 4)
@@ -1487,8 +1529,9 @@ function Write-HumanSummary($Result, [string]$OutPath, [int]$SampleCount, [int]$
     $prMcpEnded = if ($null -ne $pr.mcpEnded) { $pr.mcpEnded } else { 'null' }
     $prTotal = if ($null -ne $pr.totalRows) { $pr.totalRows } else { 'null' }
     $prError = if ($pr.error) { ' error=' + $pr.error } else { '' }
+    $prCleanup = if ($pr.cleanupWarning) { ' cleanupWarning=' + $pr.cleanupWarning } else { '' }
     $prCliMatch = if ($null -ne $pr.cliOpenMatchesAnysearch) { $pr.cliOpenMatchesAnysearch } else { 'null' }
-    $lines += 'processRecords: available=' + $pr.available + ' dbPath=' + $(if ($pr.dbPath) { $pr.dbPath } else { 'null' }) + ' openByEntry=' + $prOpen + ' mcpOpen=' + $prMcpOpen + ' mcpEnded=' + $prMcpEnded + ' totalRows=' + $prTotal + ' cliOpenMatchesAnysearch=' + $prCliMatch + $prError
+    $lines += 'processRecords: available=' + $pr.available + ' dbPath=' + $(if ($pr.dbPath) { $pr.dbPath } else { 'null' }) + ' openByEntry=' + $prOpen + ' mcpOpen=' + $prMcpOpen + ' mcpEnded=' + $prMcpEnded + ' totalRows=' + $prTotal + ' cliOpenMatchesAnysearch=' + $prCliMatch + $prError + $prCleanup
     $lines += 'discovery: dir=' + $Result.discovery.dir + ' exists=' + $Result.discovery.exists + ' files=' + @($Result.discovery.files).Count
     $sj = if ($Result.serverJson) { $Result.serverJson | ConvertTo-Json -Compress -Depth 4 } else { 'null' }
     $sjAlive = if ($null -ne $Result.serverJsonPidAlive) { $Result.serverJsonPidAlive } else { 'null' }
@@ -1504,22 +1547,30 @@ function Write-HumanSummary($Result, [string]$OutPath, [int]$SampleCount, [int]$
 $exitCode = 0
 try {
   $sampleList = New-Object System.Collections.Generic.List[object]
+  $sampleErrors = @()
   $cachedProcessRecords = $null
   for ($s = 0; $s -lt $Samples; $s++) {
     if ($s -gt 0 -and $IntervalMs -gt 0) { Start-Sleep -Milliseconds $IntervalMs }
-    $snap = Get-Snapshot $ansDir $NOverride $cachedProcessRecords
-    if ($null -eq $cachedProcessRecords) { $cachedProcessRecords = $snap.processRecords }
-    $sampleList.Add($snap)
+    try {
+      $passCache = if ($cachedProcessRecords -and $cachedProcessRecords.available) { $cachedProcessRecords } else { $null }
+      $snap = Get-Snapshot $ansDir $NOverride $passCache
+      if ($null -eq $cachedProcessRecords -or -not $cachedProcessRecords.available) { $cachedProcessRecords = $snap.processRecords }
+      $sampleList.Add($snap)
+    } catch {
+      $sampleErrors += ('sample ' + ($s + 1) + ' failed: ' + $_.Exception.Message)
+      if ($sampleList.Count -eq 0) { throw }
+    }
   }
+  if ($sampleList.Count -eq 0) { throw 'no samples captured' }
 
   if ($Samples -eq 1) {
     $result = $sampleList[0]
   } else {
     $first = $sampleList[0]
     $sampleArray = @($sampleList.ToArray())
-    $medianStats = Get-KeyStats $sampleArray 'median'
-    $minStats = Get-KeyStats $sampleArray 'min'
-    $maxStats = Get-KeyStats $sampleArray 'max'
+    $medianStats = Get-KeyStats $sampleArray 'median' $first.n
+    $minStats = Get-KeyStats $sampleArray 'min' $first.n
+    $maxStats = Get-KeyStats $sampleArray 'max' $first.n
     $result = [pscustomobject]@{
       capturedAt = $first.capturedAt
       n = $first.n
@@ -1531,9 +1582,11 @@ try {
       repoCommit = $first.repoCommit
       node = $first.node
       os = $first.os
-      sampleCount = $Samples
+      sampleCount = $sampleList.Count
+      samplesRequested = $Samples
       intervalMs = $IntervalMs
       samples = $sampleArray
+      sampleErrors = @($sampleErrors)
       median = $medianStats
       min = $minStats
       max = $maxStats
@@ -1559,7 +1612,11 @@ try {
   if ($JsonOnly) {
     Write-StdoutUtf8 $json
   } else {
-    Write-HumanSummary $result $OutJson $Samples $IntervalMs
+    Write-HumanSummary $result $OutJson $sampleList.Count $IntervalMs
+  }
+  if ($sampleErrors.Count -gt 0) {
+    [Console]::Error.WriteLine('collect-mcp-processes: ' + $sampleErrors.Count + ' sample(s) failed')
+    $exitCode = 1
   }
 } catch {
   [Console]::Error.WriteLine('collect-mcp-processes: ' + $_.Exception.Message)
