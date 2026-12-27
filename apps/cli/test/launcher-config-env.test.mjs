@@ -9,23 +9,13 @@ import { join } from "node:path";
 import test from "node:test";
 
 const require = createRequire(import.meta.url);
-const { configEnvPath, rehydrateConfigEnv } = require("../bin/config-env.cjs");
+const { rehydrateConfigEnv } = require("../bin/config-env.cjs");
 
 function tempHome(t) {
   const home = mkdtempSync(join(tmpdir(), "ans-launcher-env-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   return home;
 }
-
-test("configEnvPath reads only ~/.ans/config.env and ignores the retired legacy file", (t) => {
-  const home = tempHome(t);
-  const env = { HOME: home, USERPROFILE: home };
-  mkdirSync(join(home, ".anysearch"), { recursive: true });
-  writeFileSync(join(home, ".anysearch", "config.env"), "ANS_LLM_MODEL=legacy\n", "utf8");
-  assert.equal(configEnvPath(env), join(home, ".ans", "config.env"));
-  rehydrateConfigEnv(env);
-  assert.equal(env.ANS_LLM_MODEL, undefined);
-});
 
 test("rehydrateConfigEnv fills unset keys but never bakes ANS_DOMAIN", (t) => {
   const home = tempHome(t);

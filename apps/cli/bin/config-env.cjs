@@ -8,7 +8,8 @@
 // explicit ANS_DOMAIN (even empty) still wins and the file stays the single
 // source of truth. The server snapshots the domain at startup; a future bridge
 // can re-resolve the file per connection. Other persisted keys remain a startup
-// snapshot, like any other env var.
+// snapshot, like any other env var. Keep path rules in sync with
+// packages/store/src/ans-paths.ts (resolveConfigHome / ansConfigEnvPath).
 const { readFileSync } = require("node:fs");
 const { homedir } = require("node:os");
 const { join } = require("node:path");

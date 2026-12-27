@@ -100,4 +100,4 @@ async function entry(): Promise<void> {
   }
 }
 
-void entry().catch((error) => failStartup(error));
+void entry();
