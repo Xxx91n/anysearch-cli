@@ -1667,7 +1667,8 @@ async function stepOverrideGovernance() {
 }
 
 // ---------------------------------------------------------------------------
-// Step 8 — stdio MCP initialize smoke (fail-open: log fault and continue)
+// Step 8 — stdio MCP initialize smoke: resolves and kills on initialize result;
+// any exit before that rejects the gate (child.on("exit") -> reject).
 // ---------------------------------------------------------------------------
 async function stepMcpInitialize() {
   report("info", "step 8: spawn plugin MCP over stdio, assert initialize result");
@@ -1692,7 +1693,6 @@ async function stepMcpInitialize() {
     const child = spawn(process.execPath, [mcpEntry, "--transport", "stdio"], {
       cwd: ROOT,
       stdio: ["pipe", "pipe", "inherit"],
-      env: { ...process.env, ANYSEARCH_FAIL_OPEN: "1" },
     });
     let buf = "";
     const timer = setTimeout(() => {

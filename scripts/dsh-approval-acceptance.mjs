@@ -49,6 +49,7 @@ import { fileURLToPath } from "node:url";
 import net from "node:net";
 import zlib from "node:zlib";
 import { printAcceptanceHeader } from "./acceptance-header.mjs";
+import { DB_FILENAME } from "./ans-home.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const KEEP = process.argv.includes("--keep");
@@ -454,7 +455,7 @@ async function main() {
     ANS_SERVER_TOKEN: token,
     ANS_MCP_URL: "",
     ANS_DOMAINS_DIR: domains,
-    ANS_DB_PATH: join(ansHome, "anysearch.db"),
+    ANS_DB_PATH: join(ansHome, DB_FILENAME),
   };
 
   for (const [profile, template] of [
@@ -508,7 +509,7 @@ async function main() {
       ANS_SERVER_TOKEN: token,
       ANS_SERVER_PORT: String(policyPort),
       ANS_PROJECT_DB: join(ansHome, "project-index.db"),
-      ANS_DB_PATH: join(ansHome, "anysearch.db"),
+      ANS_DB_PATH: join(ansHome, DB_FILENAME),
       ANS_DOMAINS_DIR: domains,
     },
   });
@@ -522,7 +523,7 @@ async function main() {
 
   start("node", [mcpDist, "--transport", "http", "--port", String(mcpPort)], {
     cwd: temp,
-    env: { ANS_DB_PATH: join(ansHome, "anysearch.db"), ANS_DOMAINS_DIR: domains },
+    env: { ANS_DB_PATH: join(ansHome, DB_FILENAME), ANS_DOMAINS_DIR: domains },
   });
   await waitFor("the ans-mcp server", async () => (await sessionIsListening(mcpPort)) === true);
   recordPass("ans-mcp server", `127.0.0.1:${mcpPort}, tool calls have a real destination`);
