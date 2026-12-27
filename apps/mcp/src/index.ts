@@ -7,7 +7,7 @@ import { buildServer, createDefaultEngine } from "./server.js";
 import { createHttpApp } from "./http.js";
 import { createMcpToolState } from "./tool-state.js";
 import { markHttpTransport } from "./transport-mode.js";
-import { ansDurableDbPath, ensureAnsLayoutOrExit, resolveConfigHome } from "@anysearch-cli/store";
+import { ansDurableDbPath } from "@anysearch-cli/store";
 import { registerMcpProcess, type McpProcessRecord } from "./mcp-process.js";
 import { drainExit, registerExitDrain } from "./exit-drain.js";
 
@@ -37,11 +37,6 @@ for (let i = 0; i < argv.length; i++) {
 let processRecord: McpProcessRecord | undefined;
 
 async function main() {
-  // Move the old directories into ~/.ans before the first read. An HTTP server
-  // serves several workspaces and its startup directory is nobody's project
-  // (see transport-mode.ts), so it passes the user root and the project pass
-  // skips itself.
-  ensureAnsLayoutOrExit("ans-mcp", process.env, transport === "http" ? resolveConfigHome() : process.cwd());
   // #311: this entry's lifetime is a process record, so an upgrade can see that a
   // resident server is still executing the build it started on. Registration
   // failures only warn — a broken registry must not cost the host its MCP server.

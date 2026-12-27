@@ -35,9 +35,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Record<string,
 // is never opened for truncation.
 export function writeConfig(key: string, value: string, env: NodeJS.ProcessEnv = process.env): void {
   // The target's own directory, not a second guess at the home dir: configPath()
-  // already resolved it — ~/.ans/config.env wins when it exists, and the legacy
-  // ~/.anysearch/config.env is used only when it does not. Recomputing the home
-  // here would go through homedir()'s passwd entry and could land somewhere else.
+  // already resolved it — ~/.ans/config.env. Recomputing the home here would go
+  // through homedir()'s passwd entry and could land somewhere else.
   const target = configPath(env);
   const dir = dirname(target);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });

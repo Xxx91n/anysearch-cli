@@ -305,7 +305,7 @@ export interface CompositionResult {
 }
 
 // persistent DB path for maintenance commands (consolidate / forget / backfill).
-// ANS_DB_PATH overrides; default ~/.ans/anysearch.db.
+// ANS_DB_PATH overrides; default ~/.ans/ans.db.
 // Kernel does not read env elsewhere, but path resolution is composition-root I/O (pits: keep it here).
 export function resolveDbPath(env: NodeJS.ProcessEnv = process.env): string {
   return ansDurableDbPath(env);

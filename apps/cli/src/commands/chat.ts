@@ -3,9 +3,7 @@
 // uses createLlmSession deep module from kernel.
 // LLM config resolves through the layered loader (cli > env > project > user >
 // default): --llm.provider/--llm.model/--llm.base-url/--llm.api flags,
-// ANS_LLM_* env, .ans/config.toml (whitelisted keys), ~/.ans/config.toml. Both
-// config files fall back to the pre-#323 location while an upgrade has not
-// finished, so the paths named here are the defaults, not the only answer.
+// ANS_LLM_* env, .ans/config.toml (whitelisted keys), ~/.ans/config.toml.
 // baseUrl shape: chat/responses include the version path (..../v1); messages excludes it (anthropic SDK appends /v1/messages).
 
 import { errorText } from "../error-text.js";
