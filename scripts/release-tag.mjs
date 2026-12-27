@@ -189,14 +189,15 @@ export function tagTypeRule({ refs, currentTag }) {
  * version and the root version, plus the two fixes for its direction that do not need
  * moving the tag.
  *
- * Plain string equality against "v" + rootVersion: no semver parsing, so the numbers get
- * one rule and the version value keeps one copy.
+ * String equality decides the match against "v" + rootVersion so the numbers get one rule
+ * and the version value keeps one copy; the direction of the wording uses the shared
+ * SemVer precedence when both sides are strict SemVer.
  */
 // Design: tags are immutable once created (the v* tag immutability ruleset blocks
 // update, deletion, and force-push) — never suggest moving a tag. When the tag is
 // ahead of the root version, set the root version to the tag's version or bump
 // patch from the tag's version; when the root version is ahead, keep it and push
-// the root version's new tag (or align the root to the tag).
+// the root version's new tag.
 export function tagVersionProblem({ refName, rootVersion }) {
   const tag = typeof refName === "string" ? refName : "";
   const expected = "v" + rootVersion;
@@ -212,22 +213,22 @@ export function tagVersionProblem({ refName, rootVersion }) {
     );
   }
 
-  // Design: compare with strict SemVer when possible so a root version already ahead of the tag keeps its number and pushes v<rootVersion>; non-strict values fall back to the neutral wording.
+  const prefix =
+    "tag " + tag + " (tag version " + tagVersion + ") != root package.json version " + rootVersion +
+    " — refusing to publish a divergent release; the tag is already created and immutable, so it cannot be moved: ";
+
+  // Design: compare with strict SemVer — when the root version is already ahead
+  // of the tag, keep the root version and push its new tag; non-strict values
+  // fall back to the tag-ahead wording.
   if (compareSemVer(tagVersion, rootVersion) < 0) {
     return (
-      "tag " + tag + " (tag version " + tagVersion + ") != root package.json version " + rootVersion +
-      " — refusing to publish a divergent release; the tag is already created and immutable, so it cannot be moved: " +
-      "keep the root version and push a new tag " + expected +
-      " (bump patch from " + rootVersion + " if you need a later version); if " + tagVersion +
-      " is the version you meant to ship, set the root version to " + tagVersion +
-      " (check-version-lockstep keeps the workspace copies on it)"
+      prefix + "keep the root version and push a new tag " + expected +
+      " (or bump patch from " + rootVersion + " and push that new tag)"
     );
   }
 
   return (
-    "tag " + tag + " (tag version " + tagVersion + ") != root package.json version " + rootVersion +
-    " — refusing to publish a divergent release; the tag is already created and immutable, so it cannot be moved: " +
-    "set the root version to " + tagVersion +
+    prefix + "set the root version to " + tagVersion +
     " (check-version-lockstep keeps the workspace copies on it), or bump patch from " + tagVersion +
     " and push a new tag"
   );

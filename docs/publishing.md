@@ -334,9 +334,9 @@ SemVer, ordering, ancestry, annotated type, or CHANGELOG — that is CI's job.
 
 **A wrong tag burns the version.** Tags cannot be moved or deleted: if the root
 version is ahead of the tag, keep it and push a new annotated tag for it;
-otherwise set the root version to the tag's version or bump patch from it and push
-a new annotated tag. The historical `v0.4.0` GitHub Release was a one-time manual
-backfill; earlier tags have no Release.
+otherwise set the root version to the tag's version or bump patch from the tag's
+version and push a new annotated tag. The historical `v0.4.0` GitHub Release was a
+one-time manual backfill; earlier tags have no Release.
 
 ## Publish failure classification (D-004)
 
@@ -368,8 +368,8 @@ partially landed set. Classify the case before you act:
 A red tag-time gate is not a publish failure: no package is published and no eval
 look is spent. The failed tag cannot be moved or deleted: if the root version is
 ahead of the tag, keep it and push a new annotated tag for it; otherwise set the
-root version to the tag's version or bump patch from it, then push a new annotated
-tag.
+root version to the tag's version or bump patch from the tag's version, then push
+a new annotated tag.
 
 **Unpublish boundary** — `npm unpublish` is only for catastrophic accidents
 (credential leak, wrong-package publish, license violation). It is never the

@@ -165,12 +165,12 @@ test("a tag ahead of the root version: align the root to the tag, or bump patch 
   assert.doesNotMatch(problem, /move the tag/);
 });
 
-test("a root version ahead of the tag: keep the root and push its new tag, or align the root to the tag", () => {
+test("a root version ahead of the tag: keep the root and push its new tag, or bump patch from it", () => {
   const problem = tagVersionProblem({ refName: "v1.2.3", rootVersion: "1.2.4" });
   assert.match(problem, /already created and immutable, so it cannot be moved/);
   assert.match(problem, /keep the root version and push a new tag v1\.2\.4/);
-  assert.match(problem, /bump patch from 1\.2\.4 if you need a later version/);
-  assert.match(problem, /set the root version to 1\.2\.3/);
+  assert.match(problem, /bump patch from 1\.2\.4 and push that new tag/);
+  assert.doesNotMatch(problem, /set the root version to 1\.2\.3/);
   assert.doesNotMatch(problem, /bump patch from 1\.2\.3/);
   assert.doesNotMatch(problem, /move the tag/);
 });
