@@ -126,7 +126,7 @@ async function main() {
       // the retry, not SQLite's own wait, is what makes this pass. Without the
       // extra hold, a child that reached the lock after it was released would
       // also pass with no retry at all.
-      const dbPath = join(base, "short-lock", "anysearch.db");
+      const dbPath = join(base, "short-lock", "ans.db");
       const readyFile = join(base, "short-lock", "ready.flag");
       const holder = await startHolder(dbPath, SHORT_LOCK_HOLD_MS);
       let r: ChildResult | undefined;
@@ -162,7 +162,7 @@ async function main() {
 
     // --- a lock held past the window fails honestly ---
     {
-      const dbPath = join(base, "long-lock", "anysearch.db");
+      const dbPath = join(base, "long-lock", "ans.db");
       // 30s: far past the 6s window, so the bounded retry must give up.
       const holder = await startHolder(dbPath, 30000);
       try {

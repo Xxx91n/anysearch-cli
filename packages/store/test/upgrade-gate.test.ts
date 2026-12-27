@@ -35,7 +35,7 @@ function check(label: string, cond: boolean, detail?: string): void {
 
 function main(): void {
   const dir = mkdtempSync(join(tmpdir(), "ans-upgrade-gate-"));
-  const dbPath = join(dir, "anysearch.db");
+  const dbPath = join(dir, "ans.db");
 
   try {
     // ---- A. admission open: work is accepted, and there is no gate ---------

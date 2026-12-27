@@ -36,7 +36,7 @@ try {
   // stale ledger state must be rebuilt from chain, not quarantined forever.
   {
     const dir = mkdtempSync(join(tmpdir(), "ans-r116-f1-"));
-    const dbPath = join(dir, "anysearch.db");
+    const dbPath = join(dir, "ans.db");
     freshDb(dbPath);
     writeFileSync(join(dir, "skip-ledger.json"), JSON.stringify({
       schema: "anysearch/gain-ledger@3",
@@ -58,7 +58,7 @@ try {
   // legacy stage-transition row must fail loud at replay.
   {
     const dir = mkdtempSync(join(tmpdir(), "ans-r116-f2-"));
-    const dbPath = join(dir, "anysearch.db");
+    const dbPath = join(dir, "ans.db");
     freshDb(dbPath);
     const db = new Database(dbPath);
     bootstrapAccessChain(db);
@@ -77,7 +77,7 @@ try {
   // lock in the moment between create and write.
   {
     const dir = mkdtempSync(join(tmpdir(), "ans-r116-f4-"));
-    const dbPath = join(dir, "anysearch.db");
+    const dbPath = join(dir, "ans.db");
     freshDb(dbPath);
     const lock = join(dir, ".skip-ledger.lock");
     writeFileSync(lock, "{ not-json", "utf8");
@@ -98,7 +98,7 @@ try {
   // (observation-layer created the shared durable DB) must return null, not throw.
   {
     const dir = mkdtempSync(join(tmpdir(), "ans-r63-obs-"));
-    const dbPath = join(dir, "anysearch.db");
+    const dbPath = join(dir, "ans.db");
     const db = new Database(dbPath);
     db.exec("CREATE TABLE observability_traces(id INTEGER PRIMARY KEY)");
     db.close();
@@ -113,7 +113,7 @@ try {
   // must still fail closed.
   {
     const dir = mkdtempSync(join(tmpdir(), "ans-r63-corrupt-"));
-    const dbPath = join(dir, "anysearch.db");
+    const dbPath = join(dir, "ans.db");
     const db = new Database(dbPath);
     db.exec("CREATE TABLE access_chain_anchor(id INTEGER PRIMARY KEY, genesis_hash TEXT); CREATE TABLE switch_events(id INTEGER PRIMARY KEY)");
     db.close();

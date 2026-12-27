@@ -23,7 +23,7 @@ test(
   { skip: process.platform === "win32" ? "POSIX mode bits are the boundary only off Windows" : false },
   () => {
     const box = sandbox();
-    const db = join(box.home, ".ans", "anysearch.db");
+    const db = join(box.home, ".ans", "ans.db");
     try {
       ensureOwnerOnlyDb(db, box.env);
       assert.equal(statSync(join(box.home, ".ans")).mode & 0o777, 0o700);
@@ -37,7 +37,7 @@ test(
   { skip: process.platform === "win32" ? "POSIX mode bits are the boundary only off Windows" : false },
   () => {
     const box = sandbox();
-    const db = join(box.home, ".ans", "anysearch.db");
+    const db = join(box.home, ".ans", "ans.db");
     try {
       mkdirSync(join(box.home, ".ans"), { recursive: true });
       writeFileSync(db, "");
@@ -81,7 +81,7 @@ test(
   () => {
     const box = sandbox();
     const root = join(box.home, ".ans");
-    const db = join(root, "anysearch.db");
+    const db = join(root, "ans.db");
     try {
       resetUserRootProtectionForTest();
       resetFileProtectionForTest();
@@ -151,7 +151,7 @@ test(
 
 test("a healthy permission record is a hot path: no whoami/icacls on the next call", () => {
   const box = sandbox();
-  const db = join(box.home, ".ans", "anysearch.db");
+  const db = join(box.home, ".ans", "ans.db");
   try {
     resetUserRootProtectionForTest();
     resetFileProtectionForTest();

@@ -158,7 +158,7 @@ try {
   assert(drillResult.state.phase === "S0" && drillLedger.actions.at(-1)?.provenance === "drill", "drill action carries drill provenance");
   assert(readSkipLedger(outDir).revision === before.revision, "drill plane does not mutate real ledger");
   try {
-    advanceSwitch({ mode: "drill", outDir: drillOut, dbPath: join(process.cwd(), "anysearch.db") });
+    advanceSwitch({ mode: "drill", outDir: drillOut, dbPath: join(process.cwd(), "ans.db") });
     assert(false, "drill mode must reject non-scratch dbPath");
   } catch { passed++; }
   rmSync(drillDir, { recursive: true, force: true });
