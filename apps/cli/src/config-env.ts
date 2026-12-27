@@ -1,6 +1,7 @@
 // ~/.ans/config.env — the CLI's persisted key=value config (G016).
-// B1: shared module + entry-point rehydrate so `ans domain <name>`
-// actually takes effect for search/chat/etc. across sessions (was write-only).
+// B1: shared module + entry-point rehydrate so persisted provider/model keys
+// reach search/chat/etc. across sessions (was write-only). ANS_DOMAIN is left
+// to resolveActiveDomain, which reads the same file itself.
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { configEnvPath } from "@anysearch-cli/store/local-service";
@@ -65,11 +66,14 @@ export function writeConfig(key: string, value: string, env: NodeJS.ProcessEnv =
 // Rehydrate persisted keys into env where the key is not already defined.
 // Never overwrites explicit env — including an explicitly empty value
 // (verify-observation.mjs scrubs ANS_DOMAIN="" to test env-less boot).
+// ANS_DOMAIN is never copied into env: resolveActiveDomain reads config.env
+// itself, and a value baked in here would look like an explicit override.
 export function rehydrateConfigEnv(): void {
   // Writes into the live process env; a frozen HostEnv would throw on write.
   const env = process.env;
   const persisted = readConfig(env);
   for (const [k, v] of Object.entries(persisted)) {
+    if (k === "ANS_DOMAIN") continue;
     if (env[k] === undefined) env[k] = v;
   }
 }

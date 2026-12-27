@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // anysearch MCP server entry.
 // dual transport — stdio + Streamable HTTP, factory pattern.
-// independent package, CLI forwards via ans mcp subcommand.
+// The product CLI routes `ans mcp` into this entry in the same process.
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { buildServer, createDefaultEngine } from "./server.js";
 import { createHttpApp } from "./http.js";
@@ -10,28 +10,36 @@ import { markHttpTransport } from "./transport-mode.js";
 import { ansDurableDbPath } from "@anysearch-cli/store";
 import { registerMcpProcess, type McpProcessRecord } from "./mcp-process.js";
 import { drainExit, registerExitDrain } from "./exit-drain.js";
+import { MCP_USAGE, parseMcpArgs } from "./cli-args.js";
 
-// The /health version banner moved with the HTTP wiring into http.ts (#112),
-// so this entry no longer needs the __PACKAGE_VERSION__ substitution.
+declare const __PACKAGE_VERSION__: string | undefined;
+const PKG_VERSION = typeof __PACKAGE_VERSION__ === "string" && __PACKAGE_VERSION__
+  ? __PACKAGE_VERSION__
+  : "0.0.0";
 
 const argv = process.argv.slice(2);
-
-// Parse --transport stdio|http and --port <n>
-let transport: "stdio" | "http" = "stdio";
-let port = 3001;
-
-for (let i = 0; i < argv.length; i++) {
-  if (argv[i] === "--transport" && argv[i + 1]) {
-    transport = argv[i + 1] === "http" ? "http" : "stdio";
-    i++;
-  } else if (argv[i] === "--port" && argv[i + 1]) {
-    port = parseInt(argv[i + 1], 10) || 3001;
-    i++;
-  } else if (argv[i] === "--help" || argv[i] === "-h") {
-    process.stderr.write("Usage: ans-mcp [options]\n\nOptions:\n  --transport stdio|http  Transport mode (default: stdio)\n  --port <n>             HTTP port (default: 3001)\n");
-    process.exit(0);
-  }
+const parsed = parseMcpArgs(argv);
+if (!parsed.ok) {
+  process.stderr.write("ans-mcp: " + parsed.error + "\n" + MCP_USAGE);
+  process.exit(2);
 }
+const options = parsed.options;
+if (options.help) {
+  process.stderr.write(MCP_USAGE);
+  process.exit(0);
+}
+if (options.version) {
+  process.stdout.write(PKG_VERSION + "\n");
+  process.exit(0);
+}
+if (options.bridge || options.daemon) {
+  // Reserved by the Phase 1 argument contract; the modes land in Phase 2.
+  const flag = options.bridge ? "--bridge" : "--daemon";
+  process.stderr.write("ans-mcp: " + flag + " is not available yet\n" + MCP_USAGE);
+  process.exit(2);
+}
+const transport = options.transport;
+const port = options.port;
 
 /** This process's record in the task registry; registered in main(), closed on exit. */
 let processRecord: McpProcessRecord | undefined;

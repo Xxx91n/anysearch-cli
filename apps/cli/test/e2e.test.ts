@@ -262,13 +262,8 @@ async function t(name: string, fn: () => Promise<void>) {
     }
   });
 
-  await t("mcp --help exits 0 (mcp subcommand dependency smoke)", async () => {
-    const r = await run(["mcp", "--help"]);
-    assert.equal(r.code, 0);
-  });
-
-  await t("source CLI mcp --help uses the same product launcher", async () => {
-    const r = spawnSync(process.execPath, ["--import", "tsx", path.resolve(here, "../src/index.ts"), "mcp", "--help"], {
+  await t("mcp --help exits 0 and prints MCP usage to stderr", async () => {
+    const r = spawnSync(process.execPath, [path.resolve(here, "..", "bin", "ans.cjs"), "mcp", "--help"], {
       cwd: path.resolve(here, ".."), encoding: "utf8", timeout: 15000,
     });
     assert.equal(r.status, 0, r.stderr || String(r.error));

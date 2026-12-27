@@ -145,7 +145,7 @@ node apps/cli/dist/index.js doctor
 ANS_DOMAIN=docs node apps/cli/dist/index.js search "pnpm workspace"
 
 # 源码模式开发 MCP（改完 MCP 或钩子源码后要先重新构建）
-pnpm -C apps/cli build && pnpm -C apps/cli dev mcp --help
+pnpm -C apps/cli build && node apps/cli/bin/ans.cjs mcp --help
 ```
 
 单包测试跑 `node --import tsx --test`，发布前全量冒烟检查跑 `node scripts/ship-gate.mjs`。

@@ -12,7 +12,6 @@ import { runLlm } from "./commands/llm";
 import { runSkill } from "./commands/skill";
 import { runChat } from "./commands/chat";
 import { runRecommend } from "./commands/recommend";
-import { runMcp } from "./commands/mcp";
 import { runMemoryPreference } from "./commands/memory-preference";
 import { BACKFILL_VECTORS_SUBCOMMAND, runMemory } from "./commands/memory";
 import { runEntity } from "./commands/entity";
@@ -96,7 +95,7 @@ if (cmd === "--help" || cmd === "-h") {
   process.exit(0);
 }
 
-const known = new Set(["switch-state", "doctor", "auth", "llm", "skill", "search", "chat", "recommend", "domain", "mcp", "pref", "memory", "entity", "relation", "consolidate", "access-chain", "hitl", "host", "upgrade"]);
+const known = new Set(["switch-state", "doctor", "auth", "llm", "skill", "search", "chat", "recommend", "domain", "pref", "memory", "entity", "relation", "consolidate", "access-chain", "hitl", "host", "upgrade"]);
 if (!known.has(cmd)) {
   process.stderr.write("ans: unknown command" + String.fromCharCode(39) + cmd + String.fromCharCode(39) + "\n" + "See" + String.fromCharCode(39) + "ans --help" + String.fromCharCode(39) + ".\n");
   process.exit(2);
@@ -106,8 +105,9 @@ const cmdArgs = argv.slice(1);
 
 // CLI wiring: dispatch to command implementation.
 // Each command receives remaining args and returns exit code.
-// B1: `ans domain <name>` persists to ~/.ans/config.env — rehydrate
-// it into env (only where unset) so the active domain actually reaches search/chat/etc.
+// B1: `ans domain <name>` persists to ~/.ans/config.env — rehydrate other
+// persisted keys into env (only where unset). ANS_DOMAIN stays out of env;
+// resolveActiveDomain reads the saved selection from the file.
 rehydrateConfigEnv();
 const handlers: Record<string, (args: string[]) => Promise<number>> = {
   doctor: runDoctor,
@@ -118,7 +118,6 @@ const handlers: Record<string, (args: string[]) => Promise<number>> = {
   skill: runSkill,
   chat: runChat,
   recommend: runRecommend,
-  mcp: runMcp,
   pref: runMemoryPreference,
   memory: runMemory,
   entity: runEntity,
@@ -134,9 +133,8 @@ const handlers: Record<string, (args: string[]) => Promise<number>> = {
 const handler = handlers[cmd];
 
 // #302: the main program registers this invocation — a process record for the
-// CLI process, and (unless the command is itself a host process, e.g. `mcp`)
-// a task record with a role, so a command added to the dispatch table tomorrow
-// is automatically visible to upgrade admission (#309). A broken registry
+// CLI process and a task record with a role, so a command added to the dispatch
+// table tomorrow is automatically visible to upgrade admission (#309). A broken registry
 // warns on stderr and the command still runs; the one place that then stops is
 // a chat whose domain declares [budget] (a declared budget that cannot be
 // established must not turn into uncontrolled calls — see the kernel's

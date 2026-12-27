@@ -11,23 +11,34 @@ history live in [limitations.md](limitations.md).
 ```bash
 ans-mcp                                            # stdio transport (default)
 ans-mcp --transport http --port 3001               # Streamable HTTP
+ans mcp                                            # same process, routed by the product launcher
+ans mcp --transport http --port 3001
 ```
 
+The complete product ships the MCP entry (`mcp/dist/index.js`). `ans mcp`
+routes to that entry in the same process: it does not load the CLI bundle,
+spawn a second Node process, or write an `entry=cli` process row. A directly
+launched `ans-mcp` and `ans mcp` both register one `entry=mcp` row when the
+server starts. `ans mcp --version` / `-v` prints the product version,
+`ans mcp --installation` reports `entryRole: "ans-mcp"` and the MCP executable,
+and `ans mcp --help` / `-h` prints the usage to stderr and exits 0 without
+starting the server or registering a process row. Unknown arguments, invalid
+`--transport` / `--port` values and conflicting mode flags exit 2 with usage.
+
 From a source checkout, the same entry is
-`node apps/mcp/dist/index.js [--transport http] [--port <n>]`. `ans mcp`
-forwards to that sibling build. The CLI does not bundle the server, so the
-installed `ans-mcp` bin stays the normal entry. `--help` prints the two
-flags.
+`node apps/mcp/dist/index.js [--transport http] [--port <n>]`.
 
 The Active Domain is resolved the same way every other entry resolves it
 (`resolveActiveDomain`, `packages/store/src/local-service.ts`): `ANS_DOMAIN`
 from the process environment when it is set, otherwise the persisted selection
 in `~/.ans/config.env` (where `ans domain <name>` saves the current
-domain). So `ans mcp` and a directly launched `ans-mcp` both see the saved
-choice, including one made after the server started. An explicitly empty
-`ANS_DOMAIN` means "no domain here" and does not fall back to the file. A
-declared domain that cannot be established stops the server at startup instead
-of fanning out with the allowlist gone.
+domain). `ans mcp` backfills other persisted keys from `config.env` into unset
+environment variables, but never copies `ANS_DOMAIN` into the environment; the
+server resolves the persisted domain itself. An explicitly empty `ANS_DOMAIN`
+means "no domain here" and does not fall back to the file. A declared domain
+that cannot be established stops the server at startup instead of fanning out
+with the allowlist gone. The server snapshots the domain when it starts; a
+different selection needs a new process (see below).
 
 - **stdio** — one server and one engine for the whole process. JSON-RPC
   frames are newline-delimited on stdin/stdout. Diagnostics go to stderr
@@ -751,9 +762,11 @@ tells servers to use explicit, server-minted handles (SEP-2567).
 - The handle is **not** a security boundary. The store is the isolation unit.
   A client that can reach the server can already
   read the store-level research archive.
-- Memory writes are not synchronous with the response. Consolidation state
-  is awaited, while the L1 rolling summary and L2 recall are background
-  writes, so an immediate re-call can race them.
+- Memory writes start in the background during the turn. Consolidation state
+  is awaited; the L1 rolling summary and L2 recall start fire-and-forget (each
+  summary call is bounded by the 90 s summary budget), but the response waits
+  for `flush()` to drain them before it returns. A drain failure is ignored so
+  the answer still returns.
 
 Within `ans_chat` runtime state, only the LLM client is shared across the
 process. It lives in a process-level cache keyed by provider, model, base-URL
@@ -1030,7 +1043,7 @@ provider or LLM keys.
 | `node scripts/ship-gate.mjs` | The release gate: workspace check/test/build, pack + install verification, a real stdio `initialize`, the packaged CLI/MCP observation round-trip, stdout purity, and boot with a scrubbed environment and no provider backend (the boot still succeeds when providers fail). |
 | `pnpm check` / `pnpm test` (root scripts; `pnpm -r check` / `pnpm -r test` also work) | Whole-workspace typecheck / test. Before any non-docs merge, rebase onto current `origin/main`, pass `pnpm gate` locally, and verify CI `check-build` is green (see [agents/gate-rules.md](agents/gate-rules.md)). |
 | conformance heartbeat (`.github/workflows/conformance.yml`) | Scheduled `@modelcontextprotocol/conformance` run against the HTTP transport. It targets stable `2025-11-25`, expects no known failures, and is **non-blocking by design** (spec drift is surfaced, not gated). |
-| `ans-mcp --help`; `curl 127.0.0.1:3001/health`; `curl -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -X POST 127.0.0.1:3001/mcp -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'` | Manual liveness. The POST needs both content types in `Accept`, or the locked SDK returns 406. With `ANS_MCP_KEY` set, every request (including `/health`) needs the bearer header; a request without it returns 401. |
+| `ans-mcp --help` (or `ans mcp --help`); `curl 127.0.0.1:3001/health`; `curl -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -X POST 127.0.0.1:3001/mcp -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'` | Manual liveness. The POST needs both content types in `Accept`, or the locked SDK returns 406. With `ANS_MCP_KEY` set, every request (including `/health`) needs the bearer header; a request without it returns 401. |
 
 `node scripts/ship-gate.mjs` is the release verdict. A green `apps/mcp`
 suite alone does not prove the packaged artifact boots or that the protocol

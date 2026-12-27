@@ -41,9 +41,9 @@ function printResolved(constraint: Extract<DomainConstraint, { state: "establish
 }
 
 export async function runDomain(args: string[]): Promise<number> {
-  // The persisted selection is already in the env (index.ts rehydrates it), so
-  // `resolveActiveDomain` sees exactly what every other command sees. readConfig
-  // is only here to say WHERE the selection came from.
+  // resolveActiveDomain reads the persisted selection from config.env when
+  // ANS_DOMAIN is unset, so every command sees the same choice. readConfig is
+  // only here to say WHERE the selection came from.
   const host = captureHostEnv();
   const persisted = readConfig(host.env);
   const dirs = domainSearchDirs(host.env, host.cwd);
