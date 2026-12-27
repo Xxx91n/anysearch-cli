@@ -105,9 +105,8 @@ const cmdArgs = argv.slice(1);
 
 // CLI wiring: dispatch to command implementation.
 // Each command receives remaining args and returns exit code.
-// B1: `ans domain <name>` persists to ~/.ans/config.env — rehydrate other
-// persisted keys into env (only where unset). ANS_DOMAIN stays out of env;
-// resolveActiveDomain reads the saved selection from the file.
+// B1: `ans domain <name>` persists to ~/.ans/config.env — rehydrate
+// it into env (only where unset) so the active domain actually reaches search/chat/etc.
 rehydrateConfigEnv();
 const handlers: Record<string, (args: string[]) => Promise<number>> = {
   doctor: runDoctor,

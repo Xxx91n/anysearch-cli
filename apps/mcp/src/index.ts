@@ -8,7 +8,7 @@ import { createHttpApp } from "./http.js";
 import { createMcpToolState } from "./tool-state.js";
 import { markHttpTransport } from "./transport-mode.js";
 import { ansDurableDbPath } from "@anysearch-cli/store";
-import { registerMcpProcess, type McpProcessRecord } from "./mcp-process.js";
+import { mcpVersion, registerMcpProcess, type McpProcessRecord } from "./mcp-process.js";
 import { drainExit, registerExitDrain } from "./exit-drain.js";
 import { MCP_USAGE, parseMcpArgs } from "./cli-args.js";
 
@@ -29,7 +29,9 @@ if (options.help) {
   process.exit(0);
 }
 if (options.version) {
-  process.stdout.write(PKG_VERSION + "\n");
+  // The bundled product ships build-info.json beside this entry; prefer its
+  // version so combined-flag `--version` calls answer with the product version.
+  process.stdout.write((mcpVersion() ?? PKG_VERSION) + "\n");
   process.exit(0);
 }
 if (options.bridge || options.daemon) {

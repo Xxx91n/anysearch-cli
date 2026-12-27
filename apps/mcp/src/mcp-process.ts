@@ -38,6 +38,15 @@ export function mcpBuildId(): string | undefined {
   return info ? buildId(info) : undefined;
 }
 
+/**
+ * 本入口所在构建的产品版本；没打标时返回 undefined，让入口回落到包版本。
+ * 打包后的 MCP 入口把 build-info.json 放在同一目录，产品版 `--version`
+ * 从这里读，和启动器读的是同一份。
+ */
+export function mcpVersion(): string | undefined {
+  return readBuildInfo(join(selfDir(), "build-info.json"))?.version;
+}
+
 export interface McpProcessRecord {
   /** 写下结束；重复调用是空操作。 */
   end(): void;
