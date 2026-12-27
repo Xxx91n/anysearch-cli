@@ -186,8 +186,8 @@ export function tagTypeRule({ refs, currentTag }) {
 
 /**
  * null when the tag names the root version, otherwise one line naming the tag, the tag's
- * version and the root version, plus the two ways out that actually fit the direction of
- * the mismatch.
+ * version and the root version, plus the two real ways out once a tag exists (tags are
+ * immutable): set the root version to the tag's version, or bump patch and push a new tag.
  *
  * Plain string equality against "v" + rootVersion: no semver parsing, so the numbers get
  * one rule and the version value keeps one copy.
