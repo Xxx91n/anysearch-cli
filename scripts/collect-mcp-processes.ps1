@@ -8,8 +8,8 @@
 #
 # Read-only guarantee: this script never kills processes, never changes config,
 # never writes to SQLite, never writes under ~/.ans, and makes no network calls.
-# The only optional write is the -OutJson path supplied by the caller. SQLite is
-# copied to a temp directory and opened read-only there with better-sqlite3
+# The only persistent write is the -OutJson path supplied by the caller. SQLite
+# is copied to a temp directory and opened read-only there with better-sqlite3
 # { readonly: true, fileMustExist: true }; the temp copy is removed afterwards.
 # If SQLite or better-sqlite3 is unavailable, the processRecords section reports
 # available=false and the snapshot still succeeds.
@@ -75,7 +75,7 @@ Exit codes:
 
 Read-only guarantee:
   This script never kills processes, never changes configuration, never writes to SQLite,
-  never writes under ~/.ans, and makes no network calls. The only optional write is the
+  never writes under ~/.ans, and makes no network calls. The only persistent write is the
   -OutJson path supplied by the caller. SQLite is copied to a temp directory and opened
   read-only there (better-sqlite3 { readonly: true, fileMustExist: true }); the temp copy
   is removed afterwards. If SQLite or better-sqlite3 is unavailable, the processRecords
@@ -373,6 +373,35 @@ function New-DirectEntryRow($Proc, [string]$Kind, $ParentName, $Now) {
   }
 }
 
+function New-PidSet($Procs) {
+  $set = @{}
+  foreach ($p in @($Procs)) {
+    if ($null -ne $p) { $set[[int]$p.ProcessId] = $true }
+  }
+  return $set
+}
+
+function New-ParentPidSet($Procs) {
+  $set = @{}
+  foreach ($p in @($Procs)) {
+    if ($null -ne $p) { $set[[int]$p.ParentProcessId] = $true }
+  }
+  return $set
+}
+
+function New-DiscoveryResult($AnsDir) {
+  return [pscustomobject]@{
+    dir = Join-Path $AnsDir 'mcp'
+    exists = $false
+    files = @()
+    error = $null
+  }
+}
+
+function New-ServerResult {
+  return [pscustomobject]@{ serverJson = $null; serverJsonPidAlive = $null }
+}
+
 function Get-ItemList($Procs, $Now, $ProcByPid, $ParentCache) {
   $items = @()
   foreach ($p in @($Procs | Sort-Object ProcessId)) {
@@ -656,9 +685,7 @@ const D=require(process.argv[1]);const db=new D(process.argv[2],{readonly:true,f
       if ($null -ne $pidVal -and [int]::TryParse([string]$pidVal, [ref]$pidInt)) { $openCliPids += $pidInt }
     }
     $result.openCliPids = @($openCliPids)
-    $anysearchPidSet = @{}
-    foreach ($p in @($AnsCjsList)) { $anysearchPidSet[[int]$p.ProcessId] = $true }
-    foreach ($p in @($AnsMcpList)) { $anysearchPidSet[[int]$p.ProcessId] = $true }
+    $anysearchPidSet = New-PidSet (@($AnsCjsList) + @($AnsMcpList))
     $matches = @($openCliPids | Where-Object { $anysearchPidSet.ContainsKey([int]$_) })
     $result.cliOpenMatchesAnysearch = $matches.Count
     $result.available = $true
@@ -672,12 +699,7 @@ const D=require(process.argv[1]);const db=new D(process.argv[2],{readonly:true,f
 
 function Get-Discovery($AnsDir) {
   $mcpDir = Join-Path $AnsDir 'mcp'
-  $result = [ordered]@{
-    dir = $mcpDir
-    exists = $false
-    files = @()
-    error = $null
-  }
+  $result = New-DiscoveryResult $AnsDir
   try {
     if (Test-Path -LiteralPath $mcpDir -PathType Container) {
       $result.exists = $true
@@ -721,28 +743,26 @@ function Get-Discovery($AnsDir) {
   } catch {
     $result.error = $_.Exception.Message
   }
-  return [pscustomobject]$result
+  return $result
 }
 
 function Get-ServerJson($AnsDir) {
   $path = Join-Path $AnsDir 'server.json'
-  $serverJson = $null
-  $alive = $null
+  $result = New-ServerResult
   try {
     if (Test-Path -LiteralPath $path -PathType Leaf) {
       $raw = Get-Content -LiteralPath $path -Raw -ErrorAction Stop
       if (-not [string]::IsNullOrWhiteSpace($raw)) {
-        $serverJson = $raw | ConvertFrom-Json -ErrorAction Stop
-        if ($serverJson.PSObject.Properties['pid']) {
-          $alive = Test-PidAlive $serverJson.pid
+        $result.serverJson = $raw | ConvertFrom-Json -ErrorAction Stop
+        if ($result.serverJson.PSObject.Properties['pid']) {
+          $result.serverJsonPidAlive = Test-PidAlive $result.serverJson.pid
         }
       }
     }
   } catch {
-    $serverJson = $null
-    $alive = $null
+    $result = New-ServerResult
   }
-  return [pscustomobject]@{ serverJson = $serverJson; serverJsonPidAlive = $alive }
+  return $result
 }
 
 function Add-PortFromUrl($List, [string]$Url) {
@@ -832,14 +852,9 @@ function Get-Snapshot($AnsDir, $NOverride) {
     if ($cl -match '(?i)ans-mcp(\.cjs)?(?=["\s]|$)') { $ansMcpAll += $p; continue }
   }
 
-  $ansCjsPidSet = @{}
-  foreach ($p in $ansCjsList) { $ansCjsPidSet[[int]$p.ProcessId] = $true }
-
-  $ansMcpAllPidSet = @{}
-  foreach ($p in $ansMcpAll) { $ansMcpAllPidSet[[int]$p.ProcessId] = $true }
-
-  $ansMcpParentPidSet = @{}
-  foreach ($p in $ansMcpAll) { $ansMcpParentPidSet[[int]$p.ParentProcessId] = $true }
+  $ansCjsPidSet = New-PidSet $ansCjsList
+  $ansMcpAllPidSet = New-PidSet $ansMcpAll
+  $ansMcpParentPidSet = New-ParentPidSet $ansMcpAll
 
   $ansCjsWithChild = @()
   $ansCjsInProcess = @()
@@ -904,7 +919,11 @@ function Get-Snapshot($AnsDir, $NOverride) {
     $cl = [string]$p.CommandLine
     if ([string]::IsNullOrEmpty($cl)) { continue }
     if ($oneMcpByPid.ContainsKey([int]$p.ProcessId)) { continue }
-    if ($cl -match '(?i)ans\.cmd"?\s+mcp(\s|"|$)' -or $cl -match '(?i)ans-mcp(\.cmd|\.cjs)?["\s]+--bridge') {
+    if ($cl -match '(?i)--daemon(\s|$|")') { continue }
+    if ($cl -match '(?i)--transport(\s+|=)http(\s|$|")' -and $cl -notmatch '(?i)--bridge(\s|$|")') { continue }
+    if ($cl -match '(?i)ans\.cmd"?\s+mcp(\s|"|$)' -or
+        $cl -match '(?i)ans\.cjs"?\s+mcp(\s|"|$)' -or
+        $cl -match '(?i)ans-mcp(\.cmd|\.cjs)?(?=["\s]|$)') {
       $cmdWrappers += $p
     }
   }
@@ -948,9 +967,11 @@ function Get-Snapshot($AnsDir, $NOverride) {
   }
 
   $cmdWrapperCount = [int]$stats['cmdWrappers'].count
-  $cmdWrapperPidSet = @{}
-  foreach ($p in $cmdWrappers) { $cmdWrapperPidSet[[int]$p.ProcessId] = $true }
-  $ansCjsNotUnderCmd = @($ansCjsList | Where-Object { -not $cmdWrapperPidSet.ContainsKey([int]$_.ParentProcessId) })
+  $cmdWrapperPidSet = New-PidSet $cmdWrappers
+  $nonJamCjsPidSet = New-PidSet (@($ansCjsDaemon) + @($ansCjsHttp))
+  $ansCjsNotUnderCmd = @($ansCjsList | Where-Object {
+    -not $cmdWrapperPidSet.ContainsKey([int]$_.ParentProcessId) -and -not $nonJamCjsPidSet.ContainsKey([int]$_.ProcessId)
+  })
   $directEntryNotUnderCmd = @($directMcpEntryList | Where-Object { -not $cmdWrapperPidSet.ContainsKey([int]$_.proc.ParentProcessId) })
   $directBridgeNotUnderCmd = @($ansMcpBridgeUnpaired | Where-Object { -not $cmdWrapperPidSet.ContainsKey([int]$_.ParentProcessId) })
 
@@ -1055,14 +1076,10 @@ function Get-Snapshot($AnsDir, $NOverride) {
     $nodeChildrenByParent[$ppid] += $p
   }
 
-  $ansCjsWithChildPidSet = @{}
-  foreach ($p in $ansCjsWithChild) { $ansCjsWithChildPidSet[[int]$p.ProcessId] = $true }
-  $mcpBridgePidSet = @{}
-  foreach ($p in $mcpBridgeList) { $mcpBridgePidSet[[int]$p.ProcessId] = $true }
-  $mcpDaemonPidSet = @{}
-  foreach ($p in $mcpDaemonList) { $mcpDaemonPidSet[[int]$p.ProcessId] = $true }
-  $mcpEntryPidSet = @{}
-  foreach ($p in $mcpEntryList) { $mcpEntryPidSet[[int]$p.ProcessId] = $true }
+  $ansCjsWithChildPidSet = New-PidSet $ansCjsWithChild
+  $mcpBridgePidSet = New-PidSet $mcpBridgeList
+  $mcpDaemonPidSet = New-PidSet $mcpDaemonList
+  $mcpEntryPidSet = New-PidSet $mcpEntryList
   $ansMcpPairedByParentPid = @{}
   foreach ($m in $ansMcpPaired) {
     $pp = [int]$m.ParentProcessId
@@ -1190,17 +1207,13 @@ function Get-Snapshot($AnsDir, $NOverride) {
   try {
     $discovery = Get-Discovery $AnsDir
   } catch {
-    $discovery = [pscustomobject]@{
-      dir = Join-Path $AnsDir 'mcp'
-      exists = $false
-      files = @()
-      error = $_.Exception.Message
-    }
+    $discovery = New-DiscoveryResult $AnsDir
+    $discovery.error = $_.Exception.Message
   }
   try {
     $server = Get-ServerJson $AnsDir
   } catch {
-    $server = [pscustomobject]@{ serverJson = $null; serverJsonPidAlive = $null }
+    $server = New-ServerResult
   }
   try {
     $ports = Get-Ports $discovery ($server.serverJson)

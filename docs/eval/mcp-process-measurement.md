@@ -8,7 +8,7 @@
 
 它用 `Get-CimInstance Win32_Process` 抓当前进程表（命令行、父进程、创建时间、私有内存、工作集），按 #1057 的口径把 anysearch 的进程分成 `cmdWrappers`、`mcpEntry`、`mcpBridge`、`mcpDaemon`、`ansMcpPaired` 等几类；顺带只读查 `ANS_DB_PATH`（没设就是 `~/.ans/ans.db`）里的 `process_records`、读 `~/.ans/mcp/<domain>.json` 发现文件和 `~/.ans/server.json`、看端口有没有在听。`~/.ans` 下的 `ans.db`、`server.json` 在哪，见 [docs/ans-layout.md](../ans-layout.md)；`~/.ans/mcp/<domain>.json` 是 Phase 2a 的发现文件路径（见 spec #1120 §2.2）。
 
-只读保证：除了 `-OutJson` 指定的那个文件，脚本不写任何文件（`process_records` 查询先把库复制到临时目录再只读打开，查完删掉临时副本），不改数据库，不杀进程，不发网络请求。它量的是本机 Capy 上多个 jam 同时跑时的真实进程和内存，依赖本机状态，所以只做人工验收。
+只读保证：除了 `-OutJson` 指定的文件和 `process_records` 查询用的临时副本（查完删掉），脚本不写任何文件，不改数据库，不杀进程，不发网络请求。它量的是本机 Capy 上多个 jam 同时跑时的真实进程和内存，依赖本机状态，所以只做人工验收。
 
 ## 怎么跑
 
@@ -38,7 +38,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\collect-mcp-processe
 退出码：
 
 - `0`：跑完（带 `-OutJson` 时 JSON 已经写好）。
-- `2`：参数不对，比如 `-Samples` 或 `-N` 不是正整数、`-IntervalMs` 是负数、有不认识的参数，或者该给路径的地方没给。
+- `2`：参数不对（比如 `-Samples` 或 `-N` 不是正整数、`-IntervalMs` 是负数、有不认识的参数、该给路径的地方没给），或者不是 Windows，或者 `-OutJson` 指到 `~/.ans` 里 / 父目录不存在。
 - `1`：跑的过程中出错，比如输出文件写不了、查进程表失败。
 
 不带 `-OutJson` 也不带 `-Json` 时，只往 stdout 打一段给人看的摘要。
@@ -68,7 +68,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\collect-mcp-processe
 | `serverJson` / `serverJsonPidAlive` | `~/.ans/server.json` 的内容，以及里面那个 pid 现在是否还活着。 |
 | `ports` | 端口监听情况（3001、33333 等）。 |
 | `capyMain` | Capy 主进程的 pid、启动时间和内存。 |
-| `samples` / `median` / `min` / `max` | 只有 `-Samples` 大于 1 才有：顶层是元数据 + `samples`（每次采样一个完整快照，字段同上）+ `median` / `min` / `max`（关键数字的中位数、最小值和最大值）。 |
+| `nodeAll` | 全机 `node.exe` 的数量、工作集合计和私有内存合计（用来核对构成）。 |
+| `samples` / `median` / `min` / `max` / `sampleCount` / `intervalMs` | 只有 `-Samples` 大于 1 才有：顶层是元数据 + `samples`（每次采样一个完整快照，字段同上）+ `median` / `min` / `max`（关键数字的中位数、最小值和最大值）+ `sampleCount` / `intervalMs`。 |
 | `notes` | 口径备注：`n` 怎么算、`perJam` 怎么算、`process_records` 为什么不能当进程数等。 |
 
 ## 量的时候按什么口径（#1057 定的规矩）
@@ -106,6 +107,7 @@ Evidence for **#<票号>** (parent spec **#1120** §6): <Phase 1 / 2b / 2c> MCP 
 
 - Date: <YYYY-MM-DD>（<时区>）。
 - Script: `scripts/collect-mcp-processes.ps1`（只读；只写了本卡旁边的原始 JSON，没有改代码、数据库或配置）。
+- Endpoint / request body: 不适用（本地只读 PowerShell 脚本，没有网络请求；精确命令见下）。
 - Command:
 
   ```powershell
@@ -126,14 +128,16 @@ Evidence for **#<票号>** (parent spec **#1120** §6): <Phase 1 / 2b / 2c> MCP 
 | 项 | 实测 | 通过线 | 结论 |
 |---|---|---|---|
 | N（jam 数） | <N>（来源：<nSource>） | — | 记录 |
-| anysearch 进程数 | <processCount>（cmd <n> + node <n>） | Phase 1：88 jam = 176；Phase 2b：88 jam = 177 | <通过 / 不通过 / 记录> |
-| 每 jam 私有内存 | <perJam.privateMB> MB | Phase 1：≤ 70 MB；Phase 2b：每桥 ≤ 35 MB（暂定） | <…> |
+| anysearch 进程数 | <processCount>（cmd + node/桥/daemon） | Phase 1：88 jam = 176；Phase 2b：88 jam = 177 | <通过 / 不通过 / 记录> |
+| 每 jam 私有内存（总） | <perJam.privateMB> MB | Phase 1：≤ 70 MB；Phase 2b：88 jam 总 ≤ 3.5 GB | <…> |
+| 每桥私有内存 | <perJam.mcpBridgePrivateMB> MB（或 `averages.mcpBridgePrivMB`） | Phase 2b：≤ 35 MB（暂定） | <…> |
+| daemon 私有内存 | <sums.mcpDaemonPrivMB> MB（或 `daemons[].privMB`） | Phase 2b：空闲 ≤ 80 MB | <…> |
 | 总私有内存 | <privateMB> MB（<N> jam） | Phase 1：88 jam 约 5.9 GB；Phase 2b：88 jam ≤ 3.5 GB | <…> |
 | 每 jam 工作集（辅助） | <perJam.workingSetMB> MB | 不设跨时间门槛，只看同一时刻 | 记录 |
 | `ansMcpPaired` | <n> | Phase 1 起应为 0 | <…> |
 | `mcpEntry` | <n> | Phase 1：= N | <…> |
 | `mcpBridge` | <n> | Phase 2b：= 活跃 jam 数 | <…> |
-| `mcpDaemon` | <n> | Phase 2b：1/domain（空闲退出后 0）；空闲 ≤ 80 MB | <…> |
+| `mcpDaemon` | <n> | Phase 2b：1/domain（空闲退出后 0） | <…> |
 | `process_records` open `entry=mcp` | <n> 行 | Phase 1：每 jam 1 条；Phase 2b：daemon 1 条 | <…> |
 | `process_records` open `entry=cli` 且 pid 是 anysearch MCP 进程 | <cliOpenMatchesAnysearch> 行 | Phase 1 起应为 0 | <…> |
 | 排除项 | context-mode <n>、1mcp <n>、ans-plugin-server <n>、ans-hook-* <n>、ansMcpStandalone <n>、mcpHttpStandalone <n> | 不计入 anysearch | 记录 |
@@ -151,6 +155,7 @@ Evidence for **#<票号>** (parent spec **#1120** §6): <Phase 1 / 2b / 2c> MCP 
 ## 规矩
 
 - 证据卡和原始 JSON 都放 `docs/eval/`，别放临时目录或没入库的草稿目录；语料校验器会拒掉指向 `.scratch/` 的引用。
+- 人工验收记录（不是评测证据卡）按 `docs/acceptance-*.md` / `docs/per-platform-verification.md` 的格式写；没跑写“没跑”。
 - 不要在 `docs/eval/` 里加 README（#665）。
 - 证据卡一旦提交，就别改写里面的证据；改错别字或修坏掉的链接可以。
 - 文档里不写源码行号，写文件路径 + 章节标题或符号名（#420）。

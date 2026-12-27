@@ -1,6 +1,6 @@
 # Configuration and Data Layout (`.ans`)
 
-AnySearch uses two directories: **`~/.ans` for user-level state** and **`<project>/.ans` for project-level state**. Every path is defined once in `packages/store/src/ans-paths.ts` (with two intentional leaf exceptions noted at the end). Older layouts are no longer read; see [Scope Notes and Breaking Change](#scope-notes-and-breaking-change).
+AnySearch uses two directories: **`~/.ans` for user-level state** and **`<project>/.ans` for project-level state**. Every path is defined once in `packages/store/src/ans-paths.ts` (with three intentional leaf exceptions noted at the end). Older layouts are no longer read; see [Scope Notes and Breaking Change](#scope-notes-and-breaking-change).
 
 ## The Two Roots
 
@@ -95,6 +95,6 @@ Security and reliability rules:
 - **Renamed data files**: `~/.ans/ans.db` replaces `~/.ans/anysearch.db`, `ans-pending.jsonl` replaces `anysearch-pending.jsonl`, and `ans.mdc` replaces `anysearch.mdc`. Old files are not read, migrated, or deleted.
 - **Renamed environment variable**: `ANS_MODEL_CACHE` replaces `ANYSEARCH_MODEL_CACHE` (no fallback). `ANYSEARCH_API_KEY` and `ANYSEARCH_ENDPOINT` are external provider variables and are unchanged.
 - **`.layout.json`**: no longer written or read; delete any leftover by hand.
-- **Two intentional exceptions outside `ans-paths.ts`**: `scripts/ans-home.mjs` (a plain-Node release script that mirrors the same two home-dir rules outside TypeScript) and `@anysearch-cli/embedding`'s default cache directory (a zero-dependency leaf package whose default is overridden via `setModelCacheDir` before loading).
+- **Three intentional exceptions outside `ans-paths.ts`**: `scripts/ans-home.mjs` (a plain-Node release script that mirrors the same two home-dir rules outside TypeScript), `scripts/collect-mcp-processes.ps1` (a read-only Windows measurement script that mirrors the same home-dir and `~/.ans` path rules outside TypeScript), and `@anysearch-cli/embedding`'s default cache directory (a zero-dependency leaf package whose default is overridden via `setModelCacheDir` before loading).
 - **Breaking change for external scripts**: any shell alias, CI job, or script that hard-coded `~/.anysearch`, `~/.anysearch-cli`, `.anysearch`, `.anysearch-cli`, `anysearch.db`, `anysearch-pending.jsonl`, `anysearch.mdc`, or `ANYSEARCH_MODEL_CACHE` must switch to the new names. Other `ANS_*` variables are unchanged.
 - **No disk-wide project scanning**: only the current working directory is used when you run `ans` there; AnySearch never scans your disk for projects.
