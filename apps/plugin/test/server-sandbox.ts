@@ -3,7 +3,7 @@
 // Design: one helper builds the service's whole environment for tests, and one
 // helper starts it — a test that redirects only the project index and the
 // published address still records its process row in the operator's own
-// ~/.ans/anysearch.db, and the hard kill at the end leaves that row open
+// ~/.ans/ans.db, and the hard kill at the end leaves that row open
 // forever. Rejected: each spawn site building its own env, which is how the leak
 // survived in one site and could come back in the next one.
 //
@@ -26,14 +26,14 @@ export interface ServerSandbox {
 /**
  * The service's whole environment for one test.
  *
- * `home` is that test's temp dir: the durable database (`home/anysearch.db`),
+ * `home` is that test's temp dir: the durable database (`home/ans.db`),
  * the project index (`home/project-index.db`) and the published address
  * (`home/server.json`) all land inside it. The rest of the runner's environment
  * is kept as it is; only every `ANS_*` is dropped first, so an operator's own
  * override cannot win and point one of those paths back at the real user root.
  */
 export function serverSandbox(home: string, port: number, token: string): ServerSandbox {
-  const durableDb = join(home, "anysearch.db");
+  const durableDb = join(home, "ans.db");
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^ANS_/.test(key)));
   Object.assign(env, {
     HOME: home,
