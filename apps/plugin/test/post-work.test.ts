@@ -45,8 +45,8 @@ function freePort(): Promise<number> {
 function project(tag: string): string {
   const dir = mkdtempSync(join(tmpdir(), "ans-postwork-" + tag + "-"));
   mkdirSync(join(dir, ".git"));
-  mkdirSync(join(dir, "domains"), { recursive: true });
-  writeFileSync(join(dir, "domains", "default.toml"), [
+  mkdirSync(join(dir, ".ans", "domains"), { recursive: true });
+  writeFileSync(join(dir, ".ans", "domains", "default.toml"), [
     'name = "default"',
     "[sources]",
     'enabled = ["tavily"]',
@@ -107,7 +107,7 @@ test("post-work tracker: an unregistered registry still runs the work", async ()
 
 test("post-work tracker: a follow-up links to a real parent and ends after the work", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ans-postwork-unit-"));
-  const dbPath = join(dir, "anysearch.db");
+  const dbPath = join(dir, "ans.db");
   const registry = openTaskRegistry(dbPath);
   const tracker = createPostWorkTracker(registry);
   try {
@@ -137,7 +137,7 @@ test("post-work tracker: a follow-up links to a real parent and ends after the w
 
 test("post-work tracker: an unknown parent is recorded as no link, not a dead pointer", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ans-postwork-unit2-"));
-  const dbPath = join(dir, "anysearch.db");
+  const dbPath = join(dir, "ans.db");
   const registry = openTaskRegistry(dbPath);
   const tracker = createPostWorkTracker(registry);
   try {
@@ -158,7 +158,7 @@ test("post-work tracker: the scheduled→running handoff never lets drain throug
   // under a unit that was about to write. The handoff must be one synchronous
   // step: at no point is the unit in neither bucket.
   const dir = mkdtempSync(join(tmpdir(), "ans-postwork-handoff-"));
-  const dbPath = join(dir, "anysearch.db");
+  const dbPath = join(dir, "ans.db");
   const registry = openTaskRegistry(dbPath);
   const tracker = createPostWorkTracker(registry);
   let settled = false;
@@ -189,7 +189,7 @@ test("post-work tracker: the scheduled→running handoff never lets drain throug
 
 test("post-work tracker: a failing unit ends the row with exit 1 and rethrows", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ans-postwork-unit3-"));
-  const dbPath = join(dir, "anysearch.db");
+  const dbPath = join(dir, "ans.db");
   const registry = openTaskRegistry(dbPath);
   const tracker = createPostWorkTracker(registry);
   try {
@@ -214,7 +214,7 @@ test("post-work tracker: a failing unit ends the row with exit 1 and rethrows", 
 
 test("post-work tracker: work that reports failure by returning ends exit 1 (#307 review)", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ans-postwork-isFailure-"));
-  const dbPath = join(dir, "anysearch.db");
+  const dbPath = join(dir, "ans.db");
   const registry = openTaskRegistry(dbPath);
   const tracker = createPostWorkTracker(registry);
   try {
@@ -232,7 +232,7 @@ test("post-work tracker: a parent id on independent work is a caller bug, not a 
   // #307 review: the earlier shape dropped parentTaskId when origin was left at
   // its default, so a caller that meant "follow-up" got "none" with no signal.
   const dir = mkdtempSync(join(tmpdir(), "ans-postwork-origin-"));
-  const dbPath = join(dir, "anysearch.db");
+  const dbPath = join(dir, "ans.db");
   const registry = openTaskRegistry(dbPath);
   try {
     const root = registry.registerTask({ kind: "cli.chat", role: "business", entry: "cli" });
@@ -253,7 +253,7 @@ test("post-work tracker: runLater counts the unit before it starts, starts it a 
   // version of this check (server's setImmediate vs client's read) is a race and
   // cannot be asserted; this one can.
   const dir = mkdtempSync(join(tmpdir(), "ans-postwork-later-"));
-  const dbPath = join(dir, "anysearch.db");
+  const dbPath = join(dir, "ans.db");
   const registry = openTaskRegistry(dbPath);
   const tracker = createPostWorkTracker(registry);
   try {
@@ -288,7 +288,7 @@ test("post-work tracker: runLater counts the unit before it starts, starts it a 
 
 test("post-work tracker: drain waits for a running unit, and says so when it cannot", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ans-postwork-drain-"));
-  const dbPath = join(dir, "anysearch.db");
+  const dbPath = join(dir, "ans.db");
   const registry = openTaskRegistry(dbPath);
   const tracker = createPostWorkTracker(registry);
   try {
@@ -397,7 +397,7 @@ test("real service: /index settles before the answer, /policy's audit behind it"
       headers: { Authorization: "Bearer " + TOKEN }, signal: AbortSignal.timeout(10000),
     });
     assert.equal(baseline.status, 200);
-    writeFileSync(join(root, "domains", "default.toml"), [
+    writeFileSync(join(root, ".ans", "domains", "default.toml"), [
       'name = "default"',
       "[sources]",
       'enabled = ["tavily"]',

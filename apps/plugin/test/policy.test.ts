@@ -44,8 +44,8 @@ delete process.env.ANS_SERVER_REGISTRY;
 // #306: the project's declaration the cache is materialized from. Its version
 // is what makes the cache provably still applicable, so the fixture has to have
 // one — a cache with no source cannot be confirmed and is rejected.
-const domainToml = join(realpathSync(dir), "domains", "default.toml");
-mkdirSync(join(realpathSync(dir), "domains"), { recursive: true });
+const domainToml = join(realpathSync(dir), ".ans", "domains", "default.toml");
+mkdirSync(join(realpathSync(dir), ".ans", "domains"), { recursive: true });
 writeFileSync(domainToml, [
   'name = "default"',
   '[rag]',

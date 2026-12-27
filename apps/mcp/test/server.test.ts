@@ -137,7 +137,7 @@ assert(server2 !== server3, "buildServer() returns new instance each call (facto
 // resolveDbPath mkdir guard exists. Removing the guard turns this red.
 {
   const coldHome = mkdtempSync(join(tmpdir(), "ans-mcp-cold-"));
-  const coldDb = join(coldHome, "nested", "missing", "anysearch.db"); // parents absent
+  const coldDb = join(coldHome, "nested", "missing", "ans.db"); // parents absent
   const prevDb = process.env.ANS_DB_PATH;
   const prevProfile = process.env.USERPROFILE;
   const prevHome = process.env.HOME;
@@ -162,13 +162,13 @@ assert(server2 !== server3, "buildServer() returns new instance each call (facto
 
 // Test 5 (regression): this pins the cold-boot requirement -
 // proving boot works with a COLD HOME (no ~/.ans) via the DEFAULT path - i.e.
-// with ANS_DB_PATH UNSET, so resolveDbPath derives ~/.ans/anysearch.db from
+// with ANS_DB_PATH UNSET, so resolveDbPath derives ~/.ans/ans.db from
 // USERPROFILE/HOME. Test 4 sets ANS_DB_PATH, which short-circuits that derivation
 // and therefore only proves the mkdir guard for an explicitly given path.
 {
   const coldHome = mkdtempSync(join(tmpdir(), "ans-mcp-defhome-"));
   const expectedParent = join(coldHome, ".ans");
-  const expectedDb = join(expectedParent, "anysearch.db");
+  const expectedDb = join(expectedParent, "ans.db");
   const prevDb = process.env.ANS_DB_PATH;
   const prevProfile = process.env.USERPROFILE;
   const prevHome = process.env.HOME;
@@ -188,7 +188,11 @@ assert(server2 !== server3, "buildServer() returns new instance each call (facto
     );
     assert(
       existsSync(expectedDb),
-      "cold-HOME default boot created the DB file at ~/.ans/anysearch.db"
+      "cold-HOME default boot created the DB file at ~/.ans/ans.db"
+    );
+    assert(
+      !existsSync(join(expectedParent, "anysearch.db")),
+      "cold-HOME default boot did not create the old ~/.ans/anysearch.db"
     );
   } catch (e) {
     assert(false, "buildServer() cold-HOME default-path boot crashed: " + (e as Error).message);
@@ -263,7 +267,7 @@ assert(
   process.env.HOME = home;
   process.env.USERPROFILE = home;
   delete process.env.ANS_DOMAIN;
-  process.env.ANS_DB_PATH = join(home, "anysearch.db");
+  process.env.ANS_DB_PATH = join(home, "ans.db");
   delete process.env.ANS_DOMAINS_DIR;
   try {
     const engine = createDefaultEngine();

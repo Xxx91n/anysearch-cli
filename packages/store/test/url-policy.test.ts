@@ -193,7 +193,7 @@ assert("reloader: repaired TOML -> reloaded again", rel().kind === "reloaded");
   delete process.env.ANS_DOMAINS_DIR;
   const cwdDir = join(tmpDir, "checkout", "apps", "cli");
   const rootDir = join(tmpDir, "checkout", "domains");
-  const copyDir = join(cwdDir, "domains");
+  const copyDir = join(cwdDir, ".ans", "domains");
   mkdirSync(rootDir, { recursive: true });
   mkdirSync(copyDir, { recursive: true });
   writeFileSync(join(rootDir, "default.toml"), 'name = "root"\n', "utf8");

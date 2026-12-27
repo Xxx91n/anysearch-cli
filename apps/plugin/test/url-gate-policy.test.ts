@@ -46,8 +46,8 @@ delete process.env.ANS_SERVER_REGISTRY;
 
 // The declaration the cache is materialized from: its version is what makes the
 // cache provably still applicable, so the fixture needs one.
-const domainToml = join(realpathSync(dir), "domains", "default.toml");
-mkdirSync(join(realpathSync(dir), "domains"), { recursive: true });
+const domainToml = join(realpathSync(dir), ".ans", "domains", "default.toml");
+mkdirSync(join(realpathSync(dir), ".ans", "domains"), { recursive: true });
 writeFileSync(domainToml, 'name = "default"\n[rag]\nadapter = "none"\n', "utf8");
 function tomlVersion(): string {
   const s = statSync(domainToml);

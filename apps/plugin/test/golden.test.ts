@@ -78,7 +78,7 @@ function startMinimalServer(
 async function main() {
   const dir = mkdtempSync(join(tmpdir(), "golden-"));
   const obsDbPath = join(dir, "audit.db");
-  const domainTomlPath = join(dir, "domains", "default.toml");
+  const domainTomlPath = join(dir, ".ans", "domains", "default.toml");
 
   // --- Step 1: hook outbound — build real W3C headers from host stdin values ---
   const sessionId = "abcdef0123456789abcdef0123456789";
