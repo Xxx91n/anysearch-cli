@@ -28,12 +28,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\collect-mcp-processe
 
 | 参数 | 作用 |
 |---|---|
-| `-OutJson <path>` | 把完整 JSON 写到这个文件；这是脚本唯一持久写出的文件（`process_records` 的临时副本查完就删） |
+| `-OutJson <path>` | 把完整 JSON 写到这个文件；先写同目录 `.tmp` 再替换，避免写坏旧文件。这是脚本唯一持久写出的文件（`process_records` 的临时副本查完就删） |
 | `-Samples <n>` | 连续采 n 次，默认 1；大于 1 时输出里多 `samples`、`median`、`min`、`max` |
 | `-IntervalMs <ms>` | 两次采样之间隔多久，默认 1000 毫秒 |
 | `-N <jams>` | 手动指定 jam 数 N；共享 child（Phase 2c）或进程数对不上 jam 数时用 |
 | `-Json` | 只往 stdout 打 JSON，不打给人看的摘要 |
-| `-Help` | 打印用法和参数说明，然后退出 |
+| `-Help` | 打印用法和参数说明，然后退出；和 `-Json` 一起用时用法走 stderr，避免弄脏 JSON |
 
 退出码：
 
@@ -53,7 +53,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\collect-mcp-processe
 | `n` / `nSource` / `nBreakdown` | `n` 是当前 jam 数 N；`nSource` 是 `derived`（按进程算）或 `override`（`-N` 指定）；`nBreakdown` 记各项计数。 |
 | `commit` / `buildInfo` / `buildInfoError` / `repoCommit` | 这次跑的是哪个版本：commit、build-info、读不到 build-info 时的原因、仓库 commit。 |
 | `node` / `os` | 本机 Node 版本和操作系统版本。 |
-| `counts` | 各类进程的数量（`cmdWrappers`、`mcpEntry`、`mcpBridge`、`mcpDaemon`、`ansMcpPaired` 等）。 |
+| `counts` | 各类进程的数量（`cmdWrappers`、`daemonCmdWrappers`、`mcpEntry`、`mcpBridge`、`mcpDaemon`、`ansMcpPaired` 等）。`daemonCmdWrappers` 是 `--daemon` 外面的 cmd 壳，算进 anysearch 总量但不计入 `n`。 |
 | `sums` / `averages` | 各类进程的内存合计和平均（MB），私有内存和工作集分开。 |
 | `anysearch` | 只算 anysearch 自己的汇总：`processCount`（进程数）、`privateMB`（私有内存合计）、`workingSetMB`（工作集合计）、`perJam`（每 jam 平均）。 |
 | `excluded` | 不计入 anysearch 的进程：`contextMode`、`oneMcp`、`pluginServer`、`hooks`、`ansMcpStandalone`、`mcpHttpStandalone`。 |
@@ -63,13 +63,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\collect-mcp-processe
 | `bridges` | 薄桥进程（`ans-mcp --bridge`）的列表，每个的 pid、父进程和内存。 |
 | `standalone` | 单独起的 `ans-mcp`（探针或手工起的），不计入 anysearch。 |
 | `httpStandalone` | 单独起的 HTTP `ans-mcp`（`--transport http` 不带 `--daemon`）明细，不计入 anysearch。 |
-| `processRecords` | 只读查 `ANS_DB_PATH`（没设就查 `~/.ans/ans.db`）的 `process_records`；先把库和 `-wal`/`-shm` 复制到临时目录再用只读连接查，查完删掉临时副本，不在 `~/.ans` 里写东西。`cliOpenMatchesAnysearch` 是 open 的 `entry=cli` 行里 pid 属于当前 anysearch MCP 进程的行数（Phase 1 起应为 0）。只用来交叉核对，不能当进程数。 |
+| `processRecords` | 只读查 `ANS_DB_PATH`（没设就查 `~/.ans/ans.db`）的 `process_records`；先把库和 `-wal`/`-shm` 复制到临时目录再用只读连接查，查完删掉临时副本，不在 `~/.ans` 里写东西。`-Samples` 大于 1 时只在第一次采样查一次，后面复用；复制时如果源库正在写会重试一次，仍不一致会在 `note` 里提示。`cliOpenMatchesAnysearch` 是 open 的 `entry=cli` 行里 pid 属于当前 anysearch MCP 进程的行数（Phase 1 起应为 0）。只用来交叉核对，不能当进程数。 |
 | `discovery` | `~/.ans/mcp/*.json` 发现文件的内容，每个 domain 一个（Phase 2a 之后才有）。 |
-| `serverJson` / `serverJsonPidAlive` | `~/.ans/server.json` 的内容，以及里面那个 pid 现在是否还活着。 |
-| `ports` | 端口监听情况（3001、33333 等）。 |
+| `serverJson` / `serverJsonPidAlive` / `serverJsonError` | `~/.ans/server.json` 的内容、里面那个 pid 现在是否还活着，以及读文件或解析失败时的原因。 |
+| `ports` | 端口监听情况（3001、33333 等）；只算本地地址列里 `LISTENING` 的 TCP 和绑定的 UDP，不把连出去的对端端口算进来。 |
 | `capyMain` | Capy 主进程的 pid、启动时间和内存。 |
 | `nodeAll` | 全机 `node.exe` 的数量、工作集合计和私有内存合计（用来核对构成）。 |
-| `samples` / `median` / `min` / `max` / `sampleCount` / `intervalMs` | 只有 `-Samples` 大于 1 才有：顶层是元数据 + `samples`（每次采样一个完整快照，字段同上）+ `median` / `min` / `max`（关键数字的中位数、最小值和最大值）+ `sampleCount` / `intervalMs`。 |
+| `warnings` | 不影响快照的查询失败记录（比如查父进程 CIM 失败），正常是空数组。 |
+| `samples` / `median` / `min` / `max` / `sampleCount` / `intervalMs` | 只有 `-Samples` 大于 1 才有：顶层是元数据 + `samples`（每次采样一个完整快照，字段同上）+ `median` / `min` / `max`（`anysearch` 和 `counts` 关键数字的中位数、最小值和最大值，不含 `n`）+ `sampleCount` / `intervalMs`。 |
 | `notes` | 口径备注：`n` 怎么算、`perJam` 怎么算、`process_records` 为什么不能当进程数等。 |
 
 ## 量的时候按什么口径（#1057 定的规矩）

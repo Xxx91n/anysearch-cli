@@ -84,6 +84,13 @@ Read-only guarantee:
 This script is a manual Windows acceptance tool for #1120 / #1057. It is not run in CI.
 '@
 
+function Write-StdoutUtf8([string]$Text) {
+  $bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes($Text + "`n")
+  $stdout = [Console]::OpenStandardOutput()
+  $stdout.Write($bytes, 0, $bytes.Length)
+  $stdout.Flush()
+}
+
 function Fail-Usage([string]$Message) {
   [Console]::Error.WriteLine('collect-mcp-processes: ' + $Message)
   [Console]::Error.WriteLine('')
@@ -97,12 +104,17 @@ $Samples = 1
 $IntervalMs = 1000
 $NOverride = $null
 
+$helpRequested = $false
+$jsonRequested = $false
 foreach ($a in $args) {
   $al = ([string]$a).ToLowerInvariant()
-  if ($al -eq '-help' -or $al -eq '--help' -or $al -eq '-h' -or $al -eq '-?' -or $al -eq '/?') {
-    [Console]::Out.WriteLine($script:Usage)
-    exit 0
-  }
+  if ($al -eq '-help' -or $al -eq '--help' -or $al -eq '-h' -or $al -eq '-?' -or $al -eq '/?') { $helpRequested = $true }
+  if ($al -eq '-json') { $jsonRequested = $true }
+}
+if ($helpRequested) {
+  if ($jsonRequested) { [Console]::Error.WriteLine($script:Usage) }
+  else { Write-StdoutUtf8 $script:Usage }
+  exit 0
 }
 
 $i = 0
@@ -183,6 +195,7 @@ if ($null -ne $OutJson) {
 
 $script:CategoryNames = @(
   'cmdWrappers',
+  'daemonCmdWrappers',
   'ansCjsMcp',
   'ansCjsMcpWithChild',
   'ansCjsMcpInProcess',
@@ -201,13 +214,7 @@ $script:CategoryNames = @(
 )
 
 $script:StaticMetadata = $null
-
-function Write-StdoutUtf8([string]$Text) {
-  $bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes($Text + "`n")
-  $stdout = [Console]::OpenStandardOutput()
-  $stdout.Write($bytes, 0, $bytes.Length)
-  $stdout.Flush()
-}
+$script:Warnings = @()
 
 function ConvertTo-MB([object]$Bytes) {
   if ($null -eq $Bytes) { return $null }
@@ -280,6 +287,60 @@ function Test-HttpFlag([string]$CommandLine) {
   return $false
 }
 
+function Test-AnsCjsMcpCommandLine([string]$CommandLine) {
+  if ([string]::IsNullOrEmpty($CommandLine)) { return $false }
+  return ($CommandLine -match '(?i)(?:^|[\s"\\/])ans\.cjs"?\s+mcp(?:\s|"|$)')
+}
+
+function Test-AnsMcpCommandLine([string]$CommandLine) {
+  if ([string]::IsNullOrEmpty($CommandLine)) { return $false }
+  return ($CommandLine -match '(?i)(?:^|[\s"\\/])ans-mcp(?:\.cmd|\.cjs)?(?=["\s]|$)')
+}
+
+function Test-AnsCmdMcpCommandLine([string]$CommandLine) {
+  if ([string]::IsNullOrEmpty($CommandLine)) { return $false }
+  return ($CommandLine -match '(?i)(?:^|[\s"\\/])ans\.cmd"?\s+mcp(?:\s|"|$)')
+}
+
+function Test-OneMcpProcess($Proc) {
+  if ($null -eq $Proc) { return $false }
+  $name = [string]$Proc.Name
+  if ($name -match '(?i)^1mcp(?:[-.].*)?(?:\.exe)?$') { return $true }
+  $cl = [string]$Proc.CommandLine
+  if ([string]::IsNullOrEmpty($cl)) { return $false }
+  return ($cl -match '(?i)(?:^|[\s"\\/])1mcp(?:[-.][^\s"]*)?(?:\.exe)?(?=$|[\s"])')
+}
+
+function Test-CliRoot([string]$Root) {
+  if ([string]::IsNullOrEmpty($Root)) { return $false }
+  $pkg = Join-Path $Root 'package.json'
+  if (-not (Test-Path -LiteralPath $pkg -PathType Leaf)) { return $false }
+  try {
+    $obj = Get-Content -LiteralPath $pkg -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    return ([string]$obj.name -eq '@anysearch-cli/cli')
+  } catch {
+    return $false
+  }
+}
+
+function Test-BetterSqliteDir([string]$Dir) {
+  if ([string]::IsNullOrEmpty($Dir)) { return $false }
+  $pkg = Join-Path $Dir 'package.json'
+  if (-not (Test-Path -LiteralPath $pkg -PathType Leaf)) { return $false }
+  try {
+    $obj = Get-Content -LiteralPath $pkg -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    if ([string]$obj.name -ne 'better-sqlite3') { return $false }
+  } catch {
+    return $false
+  }
+  try {
+    $full = [System.IO.Path]::GetFullPath($Dir)
+  } catch {
+    return $false
+  }
+  return ($full -match '(?i)[\\/]node_modules[\\/]better-sqlite3$')
+}
+
 function Get-McpRole([string]$CommandLine) {
   if (Test-Flag $CommandLine '--bridge') { return 'bridge' }
   if (Test-Flag $CommandLine '--daemon') { return 'daemon' }
@@ -308,12 +369,15 @@ function Get-ParentName([int]$Ppid, $ProcByPid, $ParentCache) {
   if ($ParentCache.ContainsKey($Ppid)) { return $ParentCache[$Ppid] }
   $info = [pscustomobject]@{ name = $null; proc = $null }
   try {
-    $found = @(Get-CimInstance Win32_Process -Filter ('ProcessId=' + $Ppid) -ErrorAction SilentlyContinue)
+    $found = @(Get-CimInstance Win32_Process -Filter ('ProcessId=' + $Ppid) -ErrorAction Stop)
     if ($found.Count -gt 0 -and $null -ne $found[0]) {
       $p = $found[0]
       $info = [pscustomobject]@{ name = $p.Name; proc = $p }
     }
-  } catch { }
+  } catch {
+    $script:Warnings += ('parent lookup failed for pid ' + $Ppid + ': ' + $_.Exception.Message)
+    return $info
+  }
   $ParentCache[$Ppid] = $info
   return $info
 }
@@ -326,7 +390,7 @@ function Test-KnownHostChain([int]$Ppid, $ProcByPid, $ParentCache) {
   if (Test-KnownHost $name $cmd) { return $true }
   if ($name -match '(?i)^cmd(\.exe)?$' -and $info.proc) {
     $cmdLine = [string]$info.proc.CommandLine
-    if ($cmdLine -match '(?i)ans-mcp(\.cmd|\.cjs)?|ans\.cmd') {
+    if ((Test-AnsMcpCommandLine $cmdLine) -or (Test-AnsCmdMcpCommandLine $cmdLine)) {
       $grand = Get-ParentName ([int]$info.proc.ParentProcessId) $ProcByPid $ParentCache
       if ($grand) {
         $grandCmd = if ($grand.proc) { [string]$grand.proc.CommandLine } else { $null }
@@ -398,7 +462,7 @@ function New-DiscoveryResult($AnsDir) {
 }
 
 function New-ServerResult {
-  return [pscustomobject]@{ serverJson = $null; serverJsonPidAlive = $null }
+  return [pscustomobject]@{ serverJson = $null; serverJsonPidAlive = $null; error = $null }
 }
 
 function Get-ProcessSummaryList($Procs, $Now, $ProcByPid, $ParentCache) {
@@ -422,12 +486,22 @@ function Add-UniquePath($List, $Seen, [string]$Path) {
 
 function Get-CliRootFromCommandLine([string]$CommandLine, [string]$Leaf) {
   if ([string]::IsNullOrEmpty($CommandLine)) { return $null }
-  $pattern = '(?i)((?:[A-Za-z]:\\|\\\\)[^"]*?' + [regex]::Escape($Leaf) + ')'
-  $m = [regex]::Match($CommandLine, $pattern)
-  if (-not $m.Success) { return $null }
-  $p = $m.Groups[1].Value
-  try { $p = [System.IO.Path]::GetFullPath($p) } catch { }
-  $binDir = Split-Path -Parent $p
+  $tokens = @()
+  foreach ($m in [regex]::Matches($CommandLine, '"([^"]*)"|(\S+)')) {
+    $tok = if ($m.Groups[1].Success) { $m.Groups[1].Value } else { $m.Groups[2].Value }
+    if (-not [string]::IsNullOrEmpty($tok)) { $tokens += $tok }
+  }
+  $leafPattern = '(?i)[\\/]' + [regex]::Escape($Leaf) + '$'
+  $candidate = $null
+  foreach ($tok in $tokens) {
+    $clean = $tok.Trim('"')
+    if ($clean -match $leafPattern -and $clean -match '^(?:[A-Za-z]:[\\/]|\\\\)') {
+      $candidate = $clean
+    }
+  }
+  if (-not $candidate) { return $null }
+  try { $candidate = [System.IO.Path]::GetFullPath($candidate) } catch { }
+  $binDir = Split-Path -Parent $candidate
   if ([string]::IsNullOrEmpty($binDir)) { return $null }
   $cliRoot = Split-Path -Parent $binDir
   if ([string]::IsNullOrEmpty($cliRoot)) { return $null }
@@ -439,14 +513,15 @@ function Get-CliRoots($AnsCjsList, $AnsMcpList) {
   $seen = @{}
   foreach ($p in @($AnsCjsList)) {
     $root = Get-CliRootFromCommandLine ([string]$p.CommandLine) 'ans.cjs'
-    if ($root) { Add-UniquePath $roots $seen $root }
+    if ($root -and (Test-CliRoot $root)) { Add-UniquePath $roots $seen $root }
   }
   foreach ($p in @($AnsMcpList)) {
     $root = Get-CliRootFromCommandLine ([string]$p.CommandLine) 'ans-mcp.cjs'
-    if ($root) { Add-UniquePath $roots $seen $root }
+    if ($root -and (Test-CliRoot $root)) { Add-UniquePath $roots $seen $root }
   }
   if ($env:APPDATA) {
-    Add-UniquePath $roots $seen (Join-Path $env:APPDATA 'npm\node_modules\@anysearch-cli\cli')
+    $defaultRoot = Join-Path $env:APPDATA 'npm\node_modules\@anysearch-cli\cli'
+    if (Test-CliRoot $defaultRoot) { Add-UniquePath $roots $seen $defaultRoot }
   }
   return @($roots)
 }
@@ -609,7 +684,7 @@ function Get-ProcessRecords($AnsDir, $AnsCjsList, $AnsMcpList, $NodePath) {
 
   $betterSqlitePath = $null
   foreach ($cand in $betterSqliteCandidates) {
-    if (Test-Path -LiteralPath (Join-Path $cand 'package.json') -PathType Leaf) { $betterSqlitePath = $cand; break }
+    if (Test-BetterSqliteDir $cand) { $betterSqlitePath = $cand; break }
   }
   if (-not $betterSqlitePath) {
     try {
@@ -620,7 +695,7 @@ function Get-ProcessRecords($AnsDir, $AnsCjsList, $AnsMcpList, $NodePath) {
           $globalRoot = ([string](@($rootOut)[0])).Trim()
           if ($globalRoot) {
             $cand = Join-Path $globalRoot '@anysearch-cli\cli\node_modules\better-sqlite3'
-            if (Test-Path -LiteralPath (Join-Path $cand 'package.json') -PathType Leaf) { $betterSqlitePath = $cand }
+            if (Test-BetterSqliteDir $cand) { $betterSqlitePath = $cand }
           }
         }
       }
@@ -640,12 +715,34 @@ const D=require(process.argv[1]);const db=new D(process.argv[2],{readonly:true,f
   try {
     New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
     $copyDb = Join-Path $tempDir 'ans.db'
-    Copy-Item -LiteralPath $dbPath -Destination $copyDb -Force
-    foreach ($suffix in @('-wal', '-shm')) {
-      $sidecar = $dbPath + $suffix
-      if (Test-Path -LiteralPath $sidecar -PathType Leaf) {
-        Copy-Item -LiteralPath $sidecar -Destination ($copyDb + $suffix) -Force
+    $copied = $false
+    for ($attempt = 0; $attempt -lt 2 -and -not $copied; $attempt++) {
+      $before = @{}
+      foreach ($suffix in @('', '-wal', '-shm')) {
+        $src = $dbPath + $suffix
+        if (Test-Path -LiteralPath $src -PathType Leaf) {
+          $before[$suffix] = (Get-Item -LiteralPath $src).LastWriteTimeUtc.Ticks
+        }
       }
+      Copy-Item -LiteralPath $dbPath -Destination $copyDb -Force
+      foreach ($suffix in @('-wal', '-shm')) {
+        $sidecar = $dbPath + $suffix
+        if (Test-Path -LiteralPath $sidecar -PathType Leaf) {
+          Copy-Item -LiteralPath $sidecar -Destination ($copyDb + $suffix) -Force
+        }
+      }
+      $changed = $false
+      foreach ($suffix in @('', '-wal', '-shm')) {
+        $src = $dbPath + $suffix
+        $existed = $before.ContainsKey($suffix)
+        $existsNow = Test-Path -LiteralPath $src -PathType Leaf
+        if ($existed -ne $existsNow) { $changed = $true; break }
+        if ($existsNow -and (Get-Item -LiteralPath $src).LastWriteTimeUtc.Ticks -ne $before[$suffix]) { $changed = $true; break }
+      }
+      if (-not $changed) { $copied = $true }
+    }
+    if (-not $copied) {
+      $result.note = $result.note + ' Source DB changed during copy; the snapshot may be inconsistent.'
     }
     $out = & $NodePath -e $js $betterSqlitePath $copyDb 2>&1 | Out-String
     $outText = if ($null -ne $out) { ([string]$out).Trim() } else { '' }
@@ -684,6 +781,10 @@ const D=require(process.argv[1]);const db=new D(process.argv[2],{readonly:true,f
     $result.error = 'node query failed: ' + $_.Exception.Message
   } finally {
     try { Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue } catch { }
+    if (Test-Path -LiteralPath $tempDir) {
+      $leftover = 'temp DB copy left at ' + $tempDir
+      if ($result.error) { $result.error = $result.error + '; ' + $leftover } else { $result.error = $leftover }
+    }
   }
   return $result
 }
@@ -748,10 +849,13 @@ function Get-ServerJson($AnsDir) {
         if ($result.serverJson.PSObject.Properties['pid']) {
           $result.serverJsonPidAlive = Test-PidAlive $result.serverJson.pid
         }
+      } else {
+        $result.error = 'empty server.json'
       }
     }
   } catch {
     $result = New-ServerResult
+    $result.error = $_.Exception.Message
   }
   return $result
 }
@@ -779,29 +883,51 @@ function Get-Ports($Discovery, $ServerJson) {
     Add-PortFromUrl $portsToCheck ([string]$ServerJson.url)
   }
   $portList = @($portsToCheck | Sort-Object -Unique)
-  $pattern = ':(?:' + (($portList | ForEach-Object { [string]$_ }) -join '|') + ')\s'
+  $portSet = @{}
+  foreach ($p in $portList) { $portSet[[int]$p] = $true }
   $lines = @()
   try {
-    $ns = netstat -ano 2>$null | Select-String -Pattern $pattern
-    foreach ($line in @($ns)) {
+    $raw = @(netstat -ano 2>$null)
+    foreach ($line in $raw) {
       if ($null -eq $line) { continue }
-      $t = $line.ToString().Trim()
-      if ($t -and ($lines -notcontains $t)) { $lines += $t }
+      $t = ([string]$line).Trim()
+      if (-not $t) { continue }
+      $parts = @($t -split '\s+')
+      if ($parts.Count -lt 4) { continue }
+      $proto = $parts[0].ToUpperInvariant()
+      if ($proto -ne 'TCP' -and $proto -ne 'UDP') { continue }
+      $local = $parts[1]
+      if ($proto -eq 'TCP') {
+        if ($parts.Count -lt 5) { continue }
+        if ($parts[3].ToUpperInvariant() -ne 'LISTENING') { continue }
+      }
+      $m = [regex]::Match($local, ':(\d{1,5})$')
+      if (-not $m.Success) { continue }
+      $port = 0
+      if (-not [int]::TryParse($m.Groups[1].Value, [ref]$port)) { continue }
+      if (-not $portSet.ContainsKey($port)) { continue }
+      if ($lines -notcontains $t) { $lines += $t }
     }
   } catch { }
   return @($lines | Sort-Object)
 }
 
-function Get-Snapshot($AnsDir, $NOverride) {
+function Get-Snapshot($AnsDir, $NOverride, $CachedProcessRecords) {
   $now = Get-Date
+  $script:Warnings = @()
 
-  $all = @(Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='cmd.exe' OR Name='Capy.exe'")
-  $all = @($all | Where-Object { $null -ne $_ })
+  $all = @()
+  try {
+    $all = @(Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='cmd.exe' OR Name='Capy.exe'")
+    $all = @($all | Where-Object { $null -ne $_ })
+  } catch {
+    throw ('Win32_Process query failed: ' + $_.Exception.Message)
+  }
 
   $oneMcpRaw = @()
   try {
     $oneMcpRaw = @(Get-CimInstance Win32_Process -Filter "Name LIKE '1mcp%' OR CommandLine LIKE '%1mcp%'")
-    $oneMcpRaw = @($oneMcpRaw | Where-Object { $null -ne $_ })
+    $oneMcpRaw = @($oneMcpRaw | Where-Object { $null -ne $_ -and (Test-OneMcpProcess $_) })
   } catch {
     $oneMcpRaw = @()
   }
@@ -816,7 +942,7 @@ function Get-Snapshot($AnsDir, $NOverride) {
   $oneMcpByPid = @{}
   foreach ($p in $oneMcpRaw) { $oneMcpByPid[[int]$p.ProcessId] = $p }
   foreach ($p in $all) {
-    if ($p.CommandLine -and $p.CommandLine -match '(?i)1mcp') {
+    if (Test-OneMcpProcess $p) {
       $oneMcpByPid[[int]$p.ProcessId] = $p
     }
   }
@@ -839,8 +965,8 @@ function Get-Snapshot($AnsDir, $NOverride) {
     if ($cl -match '(?i)ans-plugin-server') { $pluginServerList += $p; continue }
     if ($cl -match '(?i)ans-hook-') { $hooksList += $p; continue }
     if ($cl -match '(?i)context-mode') { $contextModeList += $p; continue }
-    if ($cl -match '(?i)ans\.cjs"?\s+mcp(\s|"|$)') { $ansCjsList += $p; continue }
-    if ($cl -match '(?i)ans-mcp(\.cjs)?(?=["\s]|$)') { $ansMcpAll += $p; continue }
+    if (Test-AnsCjsMcpCommandLine $cl) { $ansCjsList += $p; continue }
+    if (Test-AnsMcpCommandLine $cl) { $ansMcpAll += $p; continue }
   }
 
   $ansCjsPidSet = New-PidSet $ansCjsList
@@ -906,17 +1032,16 @@ function Get-Snapshot($AnsDir, $NOverride) {
   }
 
   $cmdWrappers = @()
+  $daemonCmdWrappers = @()
   foreach ($p in $cmdAll) {
     $cl = [string]$p.CommandLine
     if ([string]::IsNullOrEmpty($cl)) { continue }
     if ($oneMcpByPid.ContainsKey([int]$p.ProcessId)) { continue }
-    if ($cl -match '(?i)--daemon(\s|$|")') { continue }
-    if ($cl -match '(?i)--transport(\s+|=)http(\s|$|")' -and $cl -notmatch '(?i)--bridge(\s|$|")') { continue }
-    if ($cl -match '(?i)ans\.cmd"?\s+mcp(\s|"|$)' -or
-        $cl -match '(?i)ans\.cjs"?\s+mcp(\s|"|$)' -or
-        $cl -match '(?i)ans-mcp(\.cmd|\.cjs)?(?=["\s]|$)') {
-      $cmdWrappers += $p
-    }
+    $isWrapper = (Test-AnsCmdMcpCommandLine $cl) -or (Test-AnsCjsMcpCommandLine $cl) -or (Test-AnsMcpCommandLine $cl)
+    if (-not $isWrapper) { continue }
+    if (Test-Flag $cl '--daemon') { $daemonCmdWrappers += $p; continue }
+    if ((Test-HttpFlag $cl) -and -not (Test-Flag $cl '--bridge')) { continue }
+    $cmdWrappers += $p
   }
 
   $capyMain = $null
@@ -929,6 +1054,7 @@ function Get-Snapshot($AnsDir, $NOverride) {
   foreach ($cat in $script:CategoryNames) { $stats[$cat] = @{ count = 0; ws = 0.0; priv = 0.0 } }
 
   foreach ($p in $cmdWrappers) { Add-ProcStats $stats 'cmdWrappers' $p }
+  foreach ($p in $daemonCmdWrappers) { Add-ProcStats $stats 'daemonCmdWrappers' $p }
   foreach ($p in $ansCjsList) { Add-ProcStats $stats 'ansCjsMcp' $p }
   foreach ($p in $ansCjsWithChild) { Add-ProcStats $stats 'ansCjsMcpWithChild' $p }
   foreach ($p in $ansCjsInProcess) { Add-ProcStats $stats 'ansCjsMcpInProcess' $p }
@@ -981,7 +1107,7 @@ function Get-Snapshot($AnsDir, $NOverride) {
     override = $NOverride
   }
 
-  $anysearchCats = @('cmdWrappers', 'ansCjsMcpWithChild', 'ansMcpPaired', 'mcpEntry', 'mcpDaemon', 'mcpBridge')
+  $anysearchCats = @('cmdWrappers', 'daemonCmdWrappers', 'ansCjsMcpWithChild', 'ansMcpPaired', 'mcpEntry', 'mcpDaemon', 'mcpBridge')
   $anysearchCount = 0
   $anysearchWs = 0.0
   $anysearchPriv = 0.0
@@ -1189,11 +1315,15 @@ function Get-Snapshot($AnsDir, $NOverride) {
   }
 
   $static = Get-StaticMetadata $ansCjsList $ansMcpAll
-  try {
-    $processRecords = Get-ProcessRecords $AnsDir $ansCjsList $ansMcpAll ($static.node.nodePath)
-  } catch {
-    $processRecords = New-ProcessRecordsResult
-    $processRecords.error = $_.Exception.Message
+  if ($null -ne $CachedProcessRecords) {
+    $processRecords = $CachedProcessRecords
+  } else {
+    try {
+      $processRecords = Get-ProcessRecords $AnsDir $ansCjsList $ansMcpAll ($static.node.nodePath)
+    } catch {
+      $processRecords = New-ProcessRecordsResult
+      $processRecords.error = $_.Exception.Message
+    }
   }
   try {
     $discovery = Get-Discovery $AnsDir
@@ -1205,6 +1335,7 @@ function Get-Snapshot($AnsDir, $NOverride) {
     $server = Get-ServerJson $AnsDir
   } catch {
     $server = New-ServerResult
+    $server.error = $_.Exception.Message
   }
   try {
     $ports = Get-Ports $discovery ($server.serverJson)
@@ -1214,9 +1345,13 @@ function Get-Snapshot($AnsDir, $NOverride) {
 
   $notes = @(
     'n is the jam count N: -N override when given; otherwise cmdWrappers + ansCjsMcp not under a cmd wrapper + direct host mcpEntry + direct host mcpBridge (see nBreakdown).',
+    'daemonCmdWrappers counts cmd.exe wrappers around --daemon processes; they are included in anysearch totals but not in n.',
     'perJam.ansCjsPrivateMB uses ansCjsMcpWithChild (legacy wrapper) so it does not double count ansCjsMcpInProcess, which is counted in mcpEntry.',
     'entries.totalWsMB/totalPrivMB include cmd + node + legacy ans-mcp child (when present).',
     'processRecords is read from a temp copy of ANS_DB_PATH or ~/.ans/ans.db (read-only); stale rows and PID reuse mean it is NOT a process count.',
+    'processRecords is queried once per run (on the first sample) and reused for later samples.',
+    'top-level n is from the first sample; median/min/max aggregate anysearch and counts only.',
+    'warnings lists non-fatal lookup failures (for example parent process CIM lookups).',
     'Private memory (PrivatePageCount) is the primary metric; working set (WorkingSetSize) is auxiliary and can be trimmed by Windows.'
   )
 
@@ -1246,9 +1381,11 @@ function Get-Snapshot($AnsDir, $NOverride) {
     discovery = $discovery
     serverJson = $server.serverJson
     serverJsonPidAlive = $server.serverJsonPidAlive
+    serverJsonError = $server.error
     ports = @($ports)
     capyMain = $capyObj
     nodeAll = $nodeAllSummary
+    warnings = @($script:Warnings)
     notes = @($notes)
   }
   return $snapshot
@@ -1256,7 +1393,6 @@ function Get-Snapshot($AnsDir, $NOverride) {
 
 function Get-KeyStats($Samples, [string]$Mode) {
   $values = @{
-    'n' = @()
     'anysearch.processCount' = @()
     'anysearch.privateMB' = @()
     'anysearch.workingSetMB' = @()
@@ -1269,7 +1405,6 @@ function Get-KeyStats($Samples, [string]$Mode) {
     'counts.ansMcpPaired' = @()
   }
   foreach ($s in $Samples) {
-    $values['n'] += [double]$s.n
     $values['anysearch.processCount'] += [double]$s.anysearch.processCount
     $values['anysearch.privateMB'] += [double]$s.anysearch.privateMB
     $values['anysearch.workingSetMB'] += [double]$s.anysearch.workingSetMB
@@ -1297,7 +1432,6 @@ function Get-KeyStats($Samples, [string]$Mode) {
     $agg[$key] = $v
   }
   return [pscustomobject]@{
-    n = ConvertTo-CountOrDecimal ($agg['n'])
     anysearch = [pscustomobject]@{
       processCount = ConvertTo-CountOrDecimal ($agg['anysearch.processCount'])
       privateMB = [math]::Round($agg['anysearch.privateMB'], 1)
@@ -1354,8 +1488,10 @@ function Write-HumanSummary($Result, [string]$OutPath, [int]$SampleCount, [int]$
     $lines += 'discovery: dir=' + $Result.discovery.dir + ' exists=' + $Result.discovery.exists + ' files=' + @($Result.discovery.files).Count
     $sj = if ($Result.serverJson) { $Result.serverJson | ConvertTo-Json -Compress -Depth 4 } else { 'null' }
     $sjAlive = if ($null -ne $Result.serverJsonPidAlive) { $Result.serverJsonPidAlive } else { 'null' }
-    $lines += 'serverJson: ' + $sj + ' pidAlive=' + $sjAlive
+    $sjError = if ($Result.serverJsonError) { ' error=' + $Result.serverJsonError } else { '' }
+    $lines += 'serverJson: ' + $sj + ' pidAlive=' + $sjAlive + $sjError
     $lines += 'ports: ' + @($Result.ports).Count + ' lines'
+    $lines += 'warnings: ' + @($Result.warnings).Count
   }
   if ($OutPath) { $lines += 'wrote: ' + $OutPath }
   Write-StdoutUtf8 ($lines -join "`n")
@@ -1364,9 +1500,11 @@ function Write-HumanSummary($Result, [string]$OutPath, [int]$SampleCount, [int]$
 $exitCode = 0
 try {
   $sampleList = New-Object System.Collections.Generic.List[object]
+  $cachedProcessRecords = $null
   for ($s = 0; $s -lt $Samples; $s++) {
     if ($s -gt 0 -and $IntervalMs -gt 0) { Start-Sleep -Milliseconds $IntervalMs }
-    $snap = Get-Snapshot $ansDir $NOverride
+    $snap = Get-Snapshot $ansDir $NOverride $cachedProcessRecords
+    if ($null -eq $cachedProcessRecords) { $cachedProcessRecords = $snap.processRecords }
     $sampleList.Add($snap)
   }
 
@@ -1400,10 +1538,18 @@ try {
   }
 
   $json = $result | ConvertTo-Json -Depth 12
+  if ([string]::IsNullOrWhiteSpace($json)) { throw 'empty JSON output' }
 
   if ($OutJson) {
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-    [System.IO.File]::WriteAllText($OutJson, $json, $utf8NoBom)
+    $tmpPath = $OutJson + '.tmp'
+    try {
+      [System.IO.File]::WriteAllText($tmpPath, $json, $utf8NoBom)
+      Move-Item -LiteralPath $tmpPath -Destination $OutJson -Force
+    } catch {
+      if (Test-Path -LiteralPath $tmpPath) { Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue }
+      throw
+    }
   }
 
   if ($JsonOnly) {
