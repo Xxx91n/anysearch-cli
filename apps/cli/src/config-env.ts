@@ -65,11 +65,8 @@ export function writeConfig(key: string, value: string, env: NodeJS.ProcessEnv =
 // Rehydrate persisted keys into env where the key is not already defined.
 // Never overwrites explicit env — including an explicitly empty value
 // (verify-observation.mjs scrubs ANS_DOMAIN="" to test env-less boot).
-// The `ans mcp` launcher route uses its own copy (bin/config-env.cjs) and
-// intentionally skips ANS_DOMAIN so a long-lived MCP bridge can follow later
-// `ans domain` switches. Ordinary CLI commands are one-shot: they run in a
-// fresh process and read config.env at startup, so this path keeps filling
-// ANS_DOMAIN for compatibility.
+// The `ans mcp` launcher route uses bin/config-env.cjs and intentionally
+// skips ANS_DOMAIN; ordinary one-shot CLI commands keep filling it.
 export function rehydrateConfigEnv(): void {
   // Writes into the live process env; a frozen HostEnv would throw on write.
   const env = process.env;

@@ -30,18 +30,15 @@ function tempHome(t: TestContext): string {
   return home;
 }
 
-test("launcher config.env path matches ansConfigEnvPath in every layout", (t) => {
+test("launcher config.env path matches ansConfigEnvPath and ignores retired legacy files", (t) => {
   const home = tempHome(t);
   const env = { HOME: home, USERPROFILE: home };
-  assert.equal(launcher.configEnvPath(env), ansConfigEnvPath(env), "fresh");
+  assert.equal(launcher.configEnvPath(env), ansConfigEnvPath(env));
+  assert.equal(launcher.configEnvPath(env), join(home, ".ans", "config.env"));
 
   mkdirSync(join(home, ".anysearch"), { recursive: true });
   writeFileSync(join(home, ".anysearch", "config.env"), "ANS_DOMAIN=legacy\n", "utf8");
-  assert.equal(launcher.configEnvPath(env), ansConfigEnvPath(env), "legacy only");
-
-  mkdirSync(join(home, ".ans"), { recursive: true });
-  writeFileSync(join(home, ".ans", "config.env"), "ANS_DOMAIN=new\n", "utf8");
-  assert.equal(launcher.configEnvPath(env), ansConfigEnvPath(env), "both present");
+  assert.equal(launcher.configEnvPath(env), ansConfigEnvPath(env));
   assert.equal(launcher.configEnvPath(env), join(home, ".ans", "config.env"));
 });
 

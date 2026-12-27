@@ -17,8 +17,10 @@ let processRecord: McpProcessRecord | undefined;
 
 function failStartup(error: unknown): never {
   // Startup died: same sequence as the hooks, before the forced exit.
-  drainExit(() => processRecord);
-  process.stderr.write("anysearch MCP server error: " + (error instanceof Error ? error.message : String(error)) + "\n");
+  try { drainExit(() => processRecord); } catch { /* best-effort drain */ }
+  try {
+    process.stderr.write("anysearch MCP server error: " + (error instanceof Error ? error.message : String(error)) + "\n");
+  } catch { /* dead stderr */ }
   process.exit(1);
 }
 
@@ -98,4 +100,4 @@ async function entry(): Promise<void> {
   }
 }
 
-void entry();
+void entry().catch((error) => failStartup(error));

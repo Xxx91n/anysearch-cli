@@ -9,7 +9,7 @@
 // source of truth. The server snapshots the domain at startup; a future bridge
 // can re-resolve the file per connection. Other persisted keys remain a startup
 // snapshot, like any other env var.
-const { existsSync, readFileSync } = require("node:fs");
+const { readFileSync } = require("node:fs");
 const { homedir } = require("node:os");
 const { join } = require("node:path");
 
@@ -17,18 +17,8 @@ function configHome(env) {
   return env.USERPROFILE || env.HOME || homedir();
 }
 
-function pathInUse(next, legacy) {
-  if (existsSync(next)) return next;
-  if (existsSync(legacy)) return legacy;
-  return next;
-}
-
 function configEnvPath(env = process.env) {
-  const home = configHome(env);
-  return pathInUse(
-    join(home, ".ans", "config.env"),
-    join(home, ".anysearch", "config.env"),
-  );
+  return join(configHome(env), ".ans", "config.env");
 }
 
 function readConfigEnv(env = process.env) {

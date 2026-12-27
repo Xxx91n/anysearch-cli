@@ -17,18 +17,14 @@ function tempHome(t) {
   return home;
 }
 
-test("configEnvPath prefers ~/.ans/config.env and falls back to the legacy file", (t) => {
+test("configEnvPath reads only ~/.ans/config.env and ignores the retired legacy file", (t) => {
   const home = tempHome(t);
   const env = { HOME: home, USERPROFILE: home };
-  assert.equal(configEnvPath(env), join(home, ".ans", "config.env"));
-
   mkdirSync(join(home, ".anysearch"), { recursive: true });
   writeFileSync(join(home, ".anysearch", "config.env"), "ANS_LLM_MODEL=legacy\n", "utf8");
-  assert.equal(configEnvPath(env), join(home, ".anysearch", "config.env"));
-
-  mkdirSync(join(home, ".ans"), { recursive: true });
-  writeFileSync(join(home, ".ans", "config.env"), "ANS_LLM_MODEL=new\n", "utf8");
   assert.equal(configEnvPath(env), join(home, ".ans", "config.env"));
+  rehydrateConfigEnv(env);
+  assert.equal(env.ANS_LLM_MODEL, undefined);
 });
 
 test("rehydrateConfigEnv fills unset keys but never bakes ANS_DOMAIN", (t) => {
