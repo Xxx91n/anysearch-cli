@@ -32,7 +32,7 @@ function makeRoots(): { root: string; project: string; home: string } {
 }
 
 function produce(project: string, home: string, env: NodeJS.ProcessEnv = {}) {
-  return produceHost({ cwd: project, configHome: home, env, db: { path: join(home, "anysearch.db") } });
+  return produceHost({ cwd: project, configHome: home, env, db: { path: join(home, "ans.db") } });
 }
 
 test("produceHost: 行名和顺序固定，空目录里每个宿主都报「还没接入」", () => {
@@ -148,7 +148,7 @@ test("produceHost: 离线时翻上次验证结论，ok 翻 ready、failed 翻 fa
 
 test("produceHost: 观测账本里有 clientId 就翻 ready 并附最近一次时间，不要求当前项目接好", async () => {
   const { root, project, home } = makeRoots();
-  const dbPath = join(home, "anysearch.db");
+  const dbPath = join(home, "ans.db");
   try {
     const store = new SqliteObservationStore(dbPath);
     try {
@@ -328,7 +328,7 @@ test("produceHost: 槽位被别人占了报失败，没有被同名候选盖过�
 
 test("produceHost: 接线冲突时账本旧证据只当附注，不把配置失败盖成 ready", async () => {
   const { root, project, home } = makeRoots();
-  const dbPath = join(home, "anysearch.db");
+  const dbPath = join(home, "ans.db");
   try {
     mkdirSync(join(project, ".claude"), { recursive: true });
     writeFileSync(
@@ -447,7 +447,7 @@ test("ans doctor --live：已接好的宿主现跑验证，探针失败如实报
 
     process.env.HOME = home;
     process.env.USERPROFILE = home;
-    process.env.ANS_DB_PATH = join(home, "anysearch.db");
+    process.env.ANS_DB_PATH = join(home, "ans.db");
     for (const key of keys.slice(3)) delete process.env[key];
     process.chdir(project);
 

@@ -113,7 +113,7 @@ test("ans doctor：key 只在凭据文件里时，provider 不算失败", async 
     );
     process.env.HOME = home;
     process.env.USERPROFILE = home;
-    process.env.ANS_DB_PATH = join(home, "anysearch.db");
+    process.env.ANS_DB_PATH = join(home, "ans.db");
     // 环境变量这一路必须空着，测的才是「只存在凭据文件里」。
     delete process.env.EXA_API_KEY;
 
@@ -233,7 +233,7 @@ test("ans doctor --json：四层都在，状态只四种，离线时实测项绝
   try {
     process.env.HOME = home;
     process.env.USERPROFILE = home;
-    process.env.ANS_DB_PATH = join(home, "anysearch.db");
+    process.env.ANS_DB_PATH = join(home, "ans.db");
     process.env.EXA_API_KEY = secret;
     process.env.ANS_LLM_API_KEY = secret;
 
@@ -288,7 +288,7 @@ test("ans doctor --strict：有未检查、没有失败时退出 5", async () =>
   try {
     process.env.HOME = home;
     process.env.USERPROFILE = home;
-    process.env.ANS_DB_PATH = join(home, "anysearch.db");
+    process.env.ANS_DB_PATH = join(home, "ans.db");
 
     const code = await runDoctor(["--strict", "--json"], { stdout: (line) => lines.push(line) });
     const payload = JSON.parse(lines.join("\n")) as DiagJson;
@@ -364,7 +364,7 @@ async function doctorInHome(
     }
     process.env.HOME = home;
     process.env.USERPROFILE = home;
-    process.env.ANS_DB_PATH = join(home, "anysearch.db");
+    process.env.ANS_DB_PATH = join(home, "ans.db");
     for (const [key, value] of Object.entries(config.env)) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
@@ -1017,7 +1017,7 @@ test("ans doctor：默认域（没配 toolRequires）不报 active 漏装，但�
     );
     process.env.HOME = home;
     process.env.USERPROFILE = home;
-    process.env.ANS_DB_PATH = join(home, "anysearch.db");
+    process.env.ANS_DB_PATH = join(home, "ans.db");
     process.env.ANS_DOMAIN = "default";
 
     const code = await runDoctor(["--json"], { stdout: (line) => lines.push(line) });
@@ -1111,7 +1111,7 @@ test("ans doctor：一边 skill 清单损坏时报出清单读不出，且不吞
 
     process.env.HOME = home;
     process.env.USERPROFILE = home;
-    process.env.ANS_DB_PATH = join(home, "anysearch.db");
+    process.env.ANS_DB_PATH = join(home, "ans.db");
     process.env.ANS_DOMAINS_DIR = domainsDir;
     process.env.ANS_DOMAIN = "strict";
     process.chdir(projectDir);
@@ -1179,7 +1179,7 @@ test("ans doctor：域 TOML 配了 [skills.toolRequires] 时，解释「域里�
     );
     process.env.HOME = home;
     process.env.USERPROFILE = home;
-    process.env.ANS_DB_PATH = join(home, "anysearch.db");
+    process.env.ANS_DB_PATH = join(home, "ans.db");
     process.env.ANS_DOMAINS_DIR = domainsDir;
     process.env.ANS_DOMAIN = "strict";
 
@@ -1325,7 +1325,7 @@ test("ans doctor：凭据文件读不出来时，建议只解决读的问题，�
 test("ans doctor：有正文没块报 unconfigured，不抬退出码", async () => {
   const home = mkdtempSync(join(tmpdir(), "ans-doctor-noblocks-"));
   const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ANS_DB_PATH: process.env.ANS_DB_PATH };
-  const dbPath = join(home, "anysearch.db");
+  const dbPath = join(home, "ans.db");
   try {
     process.env.HOME = home;
     process.env.USERPROFILE = home;
@@ -1361,7 +1361,7 @@ test("ans doctor：有正文没块报 unconfigured，不抬退出码", async () 
 test("ans doctor：正文块向量的补齐进度与积压看得见（#609）", async () => {
   const home = mkdtempSync(join(tmpdir(), "ans-doctor-chunks-"));
   const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ANS_DB_PATH: process.env.ANS_DB_PATH };
-  const dbPath = join(home, "anysearch.db");
+  const dbPath = join(home, "ans.db");
   try {
     process.env.HOME = home;
     process.env.USERPROFILE = home;
@@ -1407,7 +1407,7 @@ test("ans doctor：正文块向量的补齐进度与积压看得见（#609）", 
 test("ans doctor：记忆向量按真库报旧模型积压，补完就消失（#722）", async (t) => {
   const home = mkdtempSync(join(tmpdir(), "ans-doctor-memvec-"));
   const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ANS_DB_PATH: process.env.ANS_DB_PATH };
-  const dbPath = join(home, "anysearch.db");
+  const dbPath = join(home, "ans.db");
   try {
     process.env.HOME = home;
     process.env.USERPROFILE = home;

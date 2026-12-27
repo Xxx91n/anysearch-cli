@@ -67,7 +67,7 @@ function unstampedIdentity(): ProductIdentity {
 
 async function main(): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), "ans-311-finish-"));
-  const dbPath = join(dir, "anysearch.db");
+  const dbPath = join(dir, "ans.db");
   const env = { ...process.env, USERPROFILE: dir, HOME: dir, ANS_DB_PATH: dbPath };
   const OLD = "0.1.2+8f960834";
   const NEW = "0.2.0+cbefccab";

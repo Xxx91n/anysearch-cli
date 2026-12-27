@@ -219,7 +219,7 @@ async function t(name: string, fn: () => Promise<void>) {
         ...env,
         ANS_DOMAINS_DIR: dir,
         ANS_DOMAIN: "badlow",
-        ANS_DB_PATH: path.join(dir, "anysearch.db"),
+        ANS_DB_PATH: path.join(dir, "ans.db"),
       });
       assert.equal(r.code, 1, r.out);
       assert.match(r.out, /Domain schema: compaction\.lowWatermark/);
@@ -253,7 +253,7 @@ async function t(name: string, fn: () => Promise<void>) {
         "--llm.api", "chat",
       ], {
         ...env,
-        ANS_DB_PATH: path.join(blocker, "anysearch.db"),
+        ANS_DB_PATH: path.join(blocker, "ans.db"),
       }, /ans chat: hello/);
       assert.match(r.out, /Durable database unavailable/);
       assert.match(r.out, /in-memory store/);
@@ -469,7 +469,7 @@ async function t(name: string, fn: () => Promise<void>) {
         'adapter = "none"',
         "",
       ].join("\n"), "utf8");
-      const env: NodeJS.ProcessEnv = { ...process.env, ANS_DOMAINS_DIR: dir, ANS_DOMAIN: "exaonly", ANS_DB_PATH: path.join(dir, "anysearch.db") };
+      const env: NodeJS.ProcessEnv = { ...process.env, ANS_DOMAINS_DIR: dir, ANS_DOMAIN: "exaonly", ANS_DB_PATH: path.join(dir, "ans.db") };
       env.EXA_API_KEY = UNUSABLE_EXA_KEY;
       // Sanitize the eval-channel provider filter: a shell-leftover value
       // (e.g. ANS_PROVIDERS=exa) would fan the engine down to zero arms and
@@ -520,7 +520,7 @@ async function t(name: string, fn: () => Promise<void>) {
         'adapter = "none"',
         "",
       ].join("\n"), "utf8");
-      const env: NodeJS.ProcessEnv = { ...process.env, ANS_DOMAINS_DIR: dir, ANS_DOMAIN: "partial", ANS_DB_PATH: path.join(dir, "anysearch.db") };
+      const env: NodeJS.ProcessEnv = { ...process.env, ANS_DOMAINS_DIR: dir, ANS_DOMAIN: "partial", ANS_DB_PATH: path.join(dir, "ans.db") };
       env.EXA_API_KEY = UNUSABLE_EXA_KEY;
       env.ANS_PROVIDERS = "";
       // Hermetic allowlist: an ambient ANS_URL_ALLOWLIST (union-only, gated by
@@ -580,7 +580,7 @@ async function t(name: string, fn: () => Promise<void>) {
         ...process.env,
         ANS_DOMAINS_DIR: dir,
         ANS_DOMAIN: "hintsres",
-        ANS_DB_PATH: path.join(dir, "anysearch.db"),
+        ANS_DB_PATH: path.join(dir, "ans.db"),
       };
       env.ANYSEARCH_API_KEY = "";
       env.ANS_PROVIDERS = "";
@@ -620,7 +620,7 @@ async function t(name: string, fn: () => Promise<void>) {
         'adapter = "none"',
         "",
       ].join("\n"), "utf8");
-      const env: NodeJS.ProcessEnv = { ...process.env, ANS_DOMAINS_DIR: dir, ANS_DOMAIN: "partial", ANS_DB_PATH: path.join(dir, "anysearch.db") };
+      const env: NodeJS.ProcessEnv = { ...process.env, ANS_DOMAINS_DIR: dir, ANS_DOMAIN: "partial", ANS_DB_PATH: path.join(dir, "ans.db") };
       env.EXA_API_KEY = UNUSABLE_EXA_KEY;
       // #441 / #459: the assertions below read each arm's own source. Scrub the
       // key channels — env and the user credential file — so the fixture decides
@@ -702,7 +702,7 @@ async function t(name: string, fn: () => Promise<void>) {
         'adapter = "none"',
         "",
       ].join("\n"), "utf8");
-      const env: NodeJS.ProcessEnv = { ...process.env, ANS_DOMAINS_DIR: dir, ANS_DOMAIN: "cred", ANS_DB_PATH: path.join(dir, "anysearch.db") };
+      const env: NodeJS.ProcessEnv = { ...process.env, ANS_DOMAINS_DIR: dir, ANS_DOMAIN: "cred", ANS_DB_PATH: path.join(dir, "ans.db") };
       env.HOME = dir;
       env.USERPROFILE = dir;
       env.TAVILY_API_KEY = "";
@@ -760,7 +760,7 @@ async function t(name: string, fn: () => Promise<void>) {
         'adapter = "none"',
         "",
       ].join("\n"), "utf8");
-      const env: NodeJS.ProcessEnv = { ...process.env, ANS_DOMAINS_DIR: dir, ANS_DOMAIN: "exaonly", ANS_DB_PATH: path.join(dir, "anysearch.db") };
+      const env: NodeJS.ProcessEnv = { ...process.env, ANS_DOMAINS_DIR: dir, ANS_DOMAIN: "exaonly", ANS_DB_PATH: path.join(dir, "ans.db") };
       env.EXA_API_KEY = UNUSABLE_EXA_KEY;
       env.ANS_PROVIDERS = "";
       const r = await runSplit(["search", "q", "--json"], env);
@@ -795,7 +795,7 @@ async function t(name: string, fn: () => Promise<void>) {
         'adapter = "none"',
         "",
       ].join("\n"), "utf8");
-      const env: NodeJS.ProcessEnv = { ...process.env, ANS_DOMAINS_DIR: dir, ANS_DOMAIN: "exaonly", ANS_DB_PATH: path.join(dir, "anysearch.db") };
+      const env: NodeJS.ProcessEnv = { ...process.env, ANS_DOMAINS_DIR: dir, ANS_DOMAIN: "exaonly", ANS_DB_PATH: path.join(dir, "ans.db") };
       env.EXA_API_KEY = "test-dummy-key";
       env.ANS_PROVIDERS = "";
       // Same hermetic-allowlist guard as the partial-absence fixtures: exa
@@ -822,7 +822,7 @@ async function t(name: string, fn: () => Promise<void>) {
       fs.writeFileSync(path.join(dir, "badsyntax.toml"), 'name = "oops\n[rag]\nadapter = "none"\n', "utf8");
       const env: NodeJS.ProcessEnv = { ...process.env };
       for (const k of Object.keys(env)) if (k.startsWith("ANS_LLM_")) delete env[k];
-      const r = await run(["chat", "hello", "--llm.provider", "openai", "--llm.model", "gpt-5", "--llm.base-url", "http://127.0.0.1:1/v1", "--llm.api", "chat"], { ...env, ANS_DOMAINS_DIR: dir, ANS_DOMAIN: "badsyntax", ANS_DB_PATH: path.join(dir, "anysearch.db") });
+      const r = await run(["chat", "hello", "--llm.provider", "openai", "--llm.model", "gpt-5", "--llm.base-url", "http://127.0.0.1:1/v1", "--llm.api", "chat"], { ...env, ANS_DOMAINS_DIR: dir, ANS_DOMAIN: "badsyntax", ANS_DB_PATH: path.join(dir, "ans.db") });
       assert.equal(r.code, 1);
       assert.match(r.out, /Domain schema/i);
       assert.doesNotMatch(r.out, /using fallback/);
@@ -839,7 +839,7 @@ async function t(name: string, fn: () => Promise<void>) {
       fs.writeFileSync(path.join(dir, "child.toml"), 'name = "child"\nbase = "missingbase"\n[rag]\nadapter = "none"\n', "utf8");
       const env: NodeJS.ProcessEnv = { ...process.env };
       for (const k of Object.keys(env)) if (k.startsWith("ANS_LLM_")) delete env[k];
-      const r = await run(["chat", "hello", "--llm.provider", "openai", "--llm.model", "gpt-5", "--llm.base-url", "http://127.0.0.1:1/v1", "--llm.api", "chat"], { ...env, ANS_DOMAINS_DIR: dir, ANS_DOMAIN: "child", ANS_DB_PATH: path.join(dir, "anysearch.db") });
+      const r = await run(["chat", "hello", "--llm.provider", "openai", "--llm.model", "gpt-5", "--llm.base-url", "http://127.0.0.1:1/v1", "--llm.api", "chat"], { ...env, ANS_DOMAINS_DIR: dir, ANS_DOMAIN: "child", ANS_DB_PATH: path.join(dir, "ans.db") });
       assert.equal(r.code, 1);
       assert.match(r.out, /Domain schema.*Base domain not found/i);
       assert.doesNotMatch(r.out, /using fallback/);

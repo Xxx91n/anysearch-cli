@@ -37,7 +37,7 @@ function check(label: string, cond: boolean, detail?: string): void {
 
 async function main(): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), "ans-309-upgrade-"));
-  const dbPath = join(dir, "anysearch.db");
+  const dbPath = join(dir, "ans.db");
   const prevDb = process.env.ANS_DB_PATH;
   process.env.ANS_DB_PATH = dbPath;
   try {

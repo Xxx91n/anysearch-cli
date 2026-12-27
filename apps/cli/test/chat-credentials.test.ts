@@ -35,7 +35,7 @@ writeFileSync(join(dir, ".ans", "credentials.json"), "not json", "utf8");
 const PINNED: Record<string, string> = {
   USERPROFILE: dir,
   HOME: dir,
-  ANS_DB_PATH: join(dir, "anysearch.db"),
+  ANS_DB_PATH: join(dir, "ans.db"),
   ANS_LLM_PROVIDER: "anthropic",
   ANS_LLM_MODEL: "claude-sonnet-4-6",
 };

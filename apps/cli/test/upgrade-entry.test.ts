@@ -53,7 +53,7 @@ function check(label: string, cond: boolean, detail?: string): void {
 
 async function main(): Promise<void> {
   const work = mkdtempSync(path.join(tmpdir(), "ans-309-entry-"));
-  const dbPath = path.join(work, "anysearch.db");
+  const dbPath = path.join(work, "ans.db");
   // Run from the CLI package so the source entry's imports resolve (the same
   // cwd e2e.test.ts uses for its "source entry" case). The sandbox above still
   // owns HOME / USERPROFILE / ANS_DB_PATH, so no real user state is touched.
