@@ -90,7 +90,7 @@ Security and reliability rules:
 ## Scope Notes and Breaking Change
 
 - **No legacy layout compatibility**: `~/.anysearch`, `~/.anysearch-cli`, `<project>/.anysearch`, `<project>/.anysearch-cli`, and `<project>/domains/` are no longer read, migrated, or deleted. Data left there is ignored; move it by hand if you still need it.
-- **No automatic deletion of old data**: old directories, old database files, sessions, and ledgers stay where they are and are ignored. Pre-migration backups and `ans upgrade prune` snapshots keep working.
+- **No automatic deletion of old data**: old directories, old database files, sessions, and ledgers stay where they are and are ignored.
 - **Schema migration backups still apply**: opening a database with an old schema still writes a pre-migration backup (`<dbPath>.pre-migration.db` plus a JSON record) before migrating it, `ans doctor` still reports the store layout and migration diagnostics, and `ans upgrade prune` still snapshots before deleting. This covers schema migrations, not file-name migrations.
 - **Renamed data files**: `~/.ans/ans.db` replaces `~/.ans/anysearch.db`, `ans-pending.jsonl` replaces `anysearch-pending.jsonl`, and `ans.mdc` replaces `anysearch.mdc`. Old files are not read, migrated, or deleted.
 - **Renamed environment variable**: `ANS_MODEL_CACHE` replaces `ANYSEARCH_MODEL_CACHE` (no fallback). `ANYSEARCH_API_KEY` and `ANYSEARCH_ENDPOINT` are external provider variables and are unchanged.
