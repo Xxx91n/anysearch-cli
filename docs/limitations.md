@@ -132,9 +132,12 @@
   The remaining risk: anything that still force-exits a process with live
   native state can abort again. The `macos-spillover-probe` job stays
   as a non-blocking early-warning reporter. `apps/mcp` drains the registry on
-  its signal and exit paths; `apps/plugin` closes per connection without
-  draining on its own exit path (wire the same contract there if a crash is ever
-  observed).
+  its signal and exit paths. `apps/plugin` handles SIGINT/SIGTERM through
+  `runShutdown` (`apps/plugin/src/server/shutdown.ts`): it stops accepting
+  connections, waits for in-flight requests and registered post-work up to
+  `ANS_SHUTDOWN_DRAIN_MS` (default 10 s), then closes stores and exits 0. On
+  timeout it exits 1 without closing the stores, leaving the unfinished task
+  row visible to upgrade admission.
 - **`process.exit()` in tests is no longer a synchronous kill (#183)** — the
   `packages/store` test preload defers it to a natural exit (exit code
   preserved, 5s unref'd watchdog as the backstop). Code placed after
@@ -299,12 +302,13 @@
   empty. A supplied handle is **not** a security boundary. The store is the
   boundary (#130), and a client that can reach the server can
   already read the store-level research archive.
-- **`ans_chat` restore points are written in the background (#132)** — the handle
-  guarantees session identity, not write timing. `consolidation_state` is
-  awaited, but `rolling_summary` / `l2_recall` are fire-and-forget (up to the
-  90s summary budget), and the MCP response does not wait for them. A later
-  call normally reads them. An immediate re-call can race the previous
-  background write.
+- **`ans_chat` restore points start in the background while a chat call runs (#132)** —
+  the handle guarantees session identity, not write timing. `consolidation_state`
+  is awaited; `rolling_summary` / `l2_recall` start fire-and-forget (each summary
+  call is bounded by the 90 s summary budget). The MCP response waits for
+  `flush()` to drain them before returning, and a drain failure is ignored so the
+  answer still returns. An immediate re-call after the response normally sees
+  them.
 - **Handle-less `ans_chat` calls mint a session row per call (#132)** — this
   is the same per-call pattern `search_web` auto-index already uses, and the
   store has no session GC. A long-lived client that never threads the handle

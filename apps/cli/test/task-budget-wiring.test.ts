@@ -156,13 +156,8 @@ async function main() {
         check(doctorTask?.role === "management", "7: doctor registers as management (usable during an admission pause)");
         doctorTracking.task!.finish(0);
         doctorTracking.endProcess();
-        // process-entry command: a process record, never a task.
-        const mcpTracking = trackCliCommand("mcp");
-        check(mcpTracking.task === undefined, "7: `ans mcp` registers no task — a resident server is not an unfinished task");
-        mcpTracking.endProcess();
-        // after all three: no open tasks (the mcp path registered none, and
-        // every earlier task in this file was finished).
-        check(probe.openTasks().length === 0, "7: no unfinished tasks remain from the three commands");
+        // after both: no open tasks (every task in this file was finished).
+        check(probe.openTasks().length === 0, "7: no unfinished tasks remain from the two commands");
         probe.close();
       } finally {
         if (prevDb === undefined) delete process.env.ANS_DB_PATH;

@@ -12,7 +12,6 @@ import { runLlm } from "./commands/llm";
 import { runSkill } from "./commands/skill";
 import { runChat } from "./commands/chat";
 import { runRecommend } from "./commands/recommend";
-import { runMcp } from "./commands/mcp";
 import { runMemoryPreference } from "./commands/memory-preference";
 import { BACKFILL_VECTORS_SUBCOMMAND, runMemory } from "./commands/memory";
 import { runEntity } from "./commands/entity";
@@ -51,7 +50,7 @@ const help = [
   "            两种模式的进度写到标准错误，失败时退出非零",
   "  recommend Suggest a domain for a free-text task (top-3 + confidence, never auto-switches)",
   " domain Switch Active Domain (cc-persona TOML)",
-  "  mcp       Start the anysearch MCP server (stdio or HTTP transport)",
+  "  mcp       Start the anysearch MCP server via the ans launcher (stdio or HTTP transport; see ans-mcp --help)",
   HOST_HELP_LINE,
   " pref Manage T0 durable preferences (remember, pref review - /0025)",
   " memory Memory embeddings maintenance (" + BACKFILL_VECTORS_SUBCOMMAND + ")",
@@ -96,9 +95,13 @@ if (cmd === "--help" || cmd === "-h") {
   process.exit(0);
 }
 
-const known = new Set(["switch-state", "doctor", "auth", "llm", "skill", "search", "chat", "recommend", "domain", "mcp", "pref", "memory", "entity", "relation", "consolidate", "access-chain", "hitl", "host", "upgrade"]);
+const known = new Set(["switch-state", "doctor", "auth", "llm", "skill", "search", "chat", "recommend", "domain", "pref", "memory", "entity", "relation", "consolidate", "access-chain", "hitl", "host", "upgrade"]);
 if (!known.has(cmd)) {
-  process.stderr.write("ans: unknown command" + String.fromCharCode(39) + cmd + String.fromCharCode(39) + "\n" + "See" + String.fromCharCode(39) + "ans --help" + String.fromCharCode(39) + ".\n");
+  if (cmd === "mcp") {
+    process.stderr.write("ans: mcp is routed by the product launcher; use the installed ans command (bin/ans.cjs) or ans-mcp.\n");
+  } else {
+    process.stderr.write("ans: unknown command '" + cmd + "'\nSee 'ans --help'.\n");
+  }
   process.exit(2);
 }
 
@@ -118,7 +121,6 @@ const handlers: Record<string, (args: string[]) => Promise<number>> = {
   skill: runSkill,
   chat: runChat,
   recommend: runRecommend,
-  mcp: runMcp,
   pref: runMemoryPreference,
   memory: runMemory,
   entity: runEntity,
@@ -134,9 +136,8 @@ const handlers: Record<string, (args: string[]) => Promise<number>> = {
 const handler = handlers[cmd];
 
 // #302: the main program registers this invocation — a process record for the
-// CLI process, and (unless the command is itself a host process, e.g. `mcp`)
-// a task record with a role, so a command added to the dispatch table tomorrow
-// is automatically visible to upgrade admission (#309). A broken registry
+// CLI process and a task record with a role, so a command added to the dispatch
+// table tomorrow is automatically visible to upgrade admission (#309). A broken registry
 // warns on stderr and the command still runs; the one place that then stops is
 // a chat whose domain declares [budget] (a declared budget that cannot be
 // established must not turn into uncontrolled calls — see the kernel's

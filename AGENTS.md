@@ -5,7 +5,7 @@ AnySearch is an agent CLI (`ans`) that works inside one domain only. It keeps re
 ## Core commands
 
 - `pnpm install --ignore-scripts` — install dependencies (`better-sqlite3` ships a prebuilt binary, so no `node-gyp`).
-- `pnpm -r check` / `pnpm -r test` / `pnpm -r build` — run checks, tests, or builds across all workspace packages via turbo. For source MCP dev, run `pnpm -C apps/cli build` before `pnpm -C apps/cli dev mcp --help` and rebuild after MCP or hook edits. Root `pnpm test` runs `build` first (which runs `gen:configs` and `gen:capability-docs`).
+- `pnpm -r check` / `pnpm -r test` / `pnpm -r build` — run checks, tests, or builds across all workspace packages via turbo. For source MCP dev, run `node --import tsx apps/mcp/src/index.ts --help` directly, or `pnpm -C apps/cli build` then `node apps/cli/bin/ans.cjs mcp --help` for the product route; rebuild after MCP or hook edits. Root `pnpm test` runs `build` first (which runs `gen:configs` and `gen:capability-docs`).
 - `pnpm gate` — local merge gate (`turbo run check` then the full test suite) on a branch containing current `origin/main`.
 - `pnpm hooks:install` / `pnpm hooks:status` — install or inspect the local `pre-push` hook (use `pnpm -w ...` from a subdirectory; details in `scripts/preflight-hooks.mjs`).
 - `node scripts/preflight-test.mjs --dry-run` / `--full` — preview or force the full push-gate suite. Self-test groups live in `gateGroups()` (`scripts/preflight-test.mjs`); CI runs every `scripts/test/*.test.mjs` in `.github/workflows/ci.yml` (`check-build`).

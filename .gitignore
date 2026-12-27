@@ -38,8 +38,6 @@ Thumbs.db
 
 # 运行时目录（用户级 + 项目级）
 .ans/
-# 旧数据根，升级期间还会读
-.anysearch/
 apps/plugin/dist/
 apps/dsh-plugin/lib/
 *.tgz
@@ -50,13 +48,10 @@ apps/mcp/domains/
 
 .model-cache/
 
-# 旧配置根，升级期间还会读
-.anysearch-cli/
-
-# R68 audit F-A2: agy adapter writes .antigravity/rules/anysearch.mdc into the
-# hook cwd as a runtime fallback — never a repo artifact.
+# The Antigravity adapter writes .antigravity/rules/ans.mdc into the hook cwd
+# as a runtime fallback — never a repo artifact.
 .antigravity/
-# R86 T2: build provenance stamp (generated artifact)
+# build provenance stamp (generated artifact, never committed)
 apps/cli/.build-stamp.json
 
 # local working area — issue tickets / round artifacts / audit working files.
