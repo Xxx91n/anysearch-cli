@@ -6,9 +6,9 @@
 
 `scripts/collect-mcp-processes.ps1` 是一个只读 PowerShell 脚本，只在 Windows 上做人工验收时用，不进 CI。
 
-它用 `Get-CimInstance Win32_Process` 抓当前进程表（命令行、父进程、创建时间、私有内存、工作集），按 #1057 的口径把 anysearch 的进程分成 `cmdWrappers`、`mcpEntry`、`mcpBridge`、`mcpDaemon`、`ansMcpPaired` 等几类；顺带只读查 `~/.ans/ans.db` 里的 `process_records`、读 `~/.ans/mcp/<domain>.json` 发现文件和 `~/.ans/server.json`、看端口有没有在听。这些文件在哪，见 [docs/ans-layout.md](../ans-layout.md)。
+它用 `Get-CimInstance Win32_Process` 抓当前进程表（命令行、父进程、创建时间、私有内存、工作集），按 #1057 的口径把 anysearch 的进程分成 `cmdWrappers`、`mcpEntry`、`mcpBridge`、`mcpDaemon`、`ansMcpPaired` 等几类；顺带只读查 `ANS_DB_PATH`（没设就是 `~/.ans/ans.db`）里的 `process_records`、读 `~/.ans/mcp/<domain>.json` 发现文件和 `~/.ans/server.json`、看端口有没有在听。`~/.ans` 下的 `ans.db`、`server.json` 在哪，见 [docs/ans-layout.md](../ans-layout.md)；`~/.ans/mcp/<domain>.json` 是 Phase 2a 的发现文件路径（见 spec #1120 §2.2）。
 
-只读保证：除了 `-OutJson` 指定的那个文件，脚本不写任何文件，不改数据库，不杀进程，不发网络请求。它量的是本机 Capy 上多个 jam 同时跑时的真实进程和内存，依赖本机状态，所以只做人工验收。
+只读保证：除了 `-OutJson` 指定的那个文件，脚本不写任何文件（`process_records` 查询先把库复制到临时目录再只读打开，查完删掉临时副本），不改数据库，不杀进程，不发网络请求。它量的是本机 Capy 上多个 jam 同时跑时的真实进程和内存，依赖本机状态，所以只做人工验收。
 
 ## 怎么跑
 
@@ -24,18 +24,21 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\collect-mcp-processe
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\collect-mcp-processes.ps1 -Samples 3 -IntervalMs 1000 -OutJson docs\eval\<topic>-<YYYY-MM-DD>.json
 ```
 
+共享 child（Phase 2c）或进程数对不上 jam 数时，在命令里加 `-N <jams>` 手动指定 N。
+
 | 参数 | 作用 |
 |---|---|
 | `-OutJson <path>` | 把完整 JSON 写到这个文件；这是脚本唯一会写的文件 |
 | `-Samples <n>` | 连续采 n 次，默认 1；大于 1 时输出里多 `samples`、`median`、`min`、`max` |
 | `-IntervalMs <ms>` | 两次采样之间隔多久，默认 1000 毫秒 |
+| `-N <jams>` | 手动指定 jam 数 N；共享 child（Phase 2c）或进程数对不上 jam 数时用 |
 | `-Json` | 只往 stdout 打 JSON，不打给人看的摘要 |
 | `-Help` | 打印用法和参数说明，然后退出 |
 
 退出码：
 
 - `0`：跑完（带 `-OutJson` 时 JSON 已经写好）。
-- `2`：参数不对，比如 `-Samples` 不是正整数、`-IntervalMs` 是负数、有不认识的参数，或者该给路径的地方没给。
+- `2`：参数不对，比如 `-Samples` 或 `-N` 不是正整数、`-IntervalMs` 是负数、有不认识的参数，或者该给路径的地方没给。
 - `1`：跑的过程中出错，比如输出文件写不了、查进程表失败。
 
 不带 `-OutJson` 也不带 `-Json` 时，只往 stdout 打一段给人看的摘要。
@@ -47,7 +50,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\collect-mcp-processe
 | 字段 | 一句话说明 |
 |---|---|
 | `capturedAt` | 这次采样的时间（ISO 8601，带时区）。 |
-| `n` / `nSource` | `n` 是当前 jam 数 N；`nSource` 记这个数是从哪来的。 |
+| `n` / `nSource` / `nBreakdown` | `n` 是当前 jam 数 N；`nSource` 是 `derived`（按进程算）或 `override`（`-N` 指定）；`nBreakdown` 记各项计数。 |
 | `commit` / `buildInfo` / `buildInfoError` / `repoCommit` | 这次跑的是哪个版本：commit、build-info、读不到 build-info 时的原因、仓库 commit。 |
 | `node` / `os` | 本机 Node 版本和操作系统版本。 |
 | `counts` | 各类进程的数量（`cmdWrappers`、`mcpEntry`、`mcpBridge`、`mcpDaemon`、`ansMcpPaired` 等）。 |
@@ -60,8 +63,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\collect-mcp-processe
 | `bridges` | 薄桥进程（`ans-mcp --bridge`）的列表，每个的 pid、父进程和内存。 |
 | `standalone` | 单独起的 `ans-mcp`（探针或手工起的），不计入 anysearch。 |
 | `httpStandalone` | 单独起的 HTTP `ans-mcp`（`--transport http` 不带 `--daemon`）明细，不计入 anysearch。 |
-| `processRecords` | 只读查 `~/.ans/ans.db`（没有就查 `~/.ans/anysearch.db`）的 `process_records` 的结果（按 `entry` 分组的 open 行数等）；只用来交叉核对，不能当进程数。 |
-| `discovery` | `~/.ans/mcp/*.json` 发现文件的内容，每个 domain 一个。 |
+| `processRecords` | 只读查 `ANS_DB_PATH`（没设就查 `~/.ans/ans.db`）的 `process_records`；先把库和 `-wal`/`-shm` 复制到临时目录再用只读连接查，查完删掉临时副本，不在 `~/.ans` 里写东西。`cliOpenMatchesAnysearch` 是 open 的 `entry=cli` 行里 pid 属于当前 anysearch MCP 进程的行数（Phase 1 起应为 0）。只用来交叉核对，不能当进程数。 |
+| `discovery` | `~/.ans/mcp/*.json` 发现文件的内容，每个 domain 一个（Phase 2a 之后才有）。 |
 | `serverJson` / `serverJsonPidAlive` | `~/.ans/server.json` 的内容，以及里面那个 pid 现在是否还活着。 |
 | `ports` | 端口监听情况（3001、33333 等）。 |
 | `capyMain` | Capy 主进程的 pid、启动时间和内存。 |
@@ -72,7 +75,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\collect-mcp-processe
 
 - **主指标看私有内存**：Windows 的 Private Bytes（`PrivateMemorySize64` / `Win32_Process.PrivatePageCount`）。它不受系统裁剪影响，跨时间对比只比它。
 - **工作集只在同一时刻做辅助**：Working Set（`WorkingSet64` / `WorkingSetSize`）会被 Windows 裁掉，空闲进程能掉到接近 0，不能拿不同时刻的工作集做门槛或对比。
-- **按每 jam 折算，同时报当前 N 的总量**：本机 jam 数会变（27 → 65 → 88），绝对总量跟着涨，每 jam 私有内存才稳定。所以每次都要写清 N 和每 jam 数，再给总量。
+- **按每 jam 折算，同时报当前 N 的总量**：本机 jam 数会变（27 → 65 → 88），绝对总量跟着涨，每 jam 私有内存才稳定。所以每次都要写清 N 和每 jam 数，再给总量。共享 child（Phase 2c）或进程数对不上 jam 数时，用 `-N <jams>` 手动指定 N。
 - **参考时点固定写这两个**：27 对（2026-12-26 03:46，3.17 GB private）和 88 对（2026-12-26 21:21，10.33 GB private）。别拿不同 jam 数的绝对总量直接比。
 - **连续 3 次取中位数**：用 `-Samples 3`，记录中位数和 min/max；别在刚最小化窗口或刚被系统裁剪（trim）的时刻采样。
 - **排除项不算 anysearch**：`ansMcpStandalone`（探针或手工起的）、`context-mode`、`1mcp` 网关、`ans-plugin-server`、`ans-hook-*`。`ans-plugin-server` 单独报（当前 0 个）。
@@ -110,8 +113,9 @@ Evidence for **#<票号>** (parent spec **#1120** §6): <Phase 1 / 2b / 2c> MCP 
   ```
 
 - Commit / build-info: `<commit>` / `<build-info>`；Node `<版本>`；OS `<版本>`。
+- N: `<N>`（来源：`<nSource>`；共享 child 或进程数对不上 jam 数时用 `-N <jams>` 指定）。
 - Samples: 连续 3 次，间隔 1000 ms；取中位数，同时记 min/max。
-- Read-only: 脚本只读进程表、`~/.ans/ans.db`（只读连接）、`~/.ans/mcp/*.json`、`~/.ans/server.json` 和端口；只写了 `docs/eval/<topic>-<YYYY-MM-DD>.json`。
+- Read-only: 脚本只读进程表、`ANS_DB_PATH` 或 `~/.ans/ans.db`（复制到临时目录后只读查）、`~/.ans/mcp/*.json`、`~/.ans/server.json` 和端口；只写了 `docs/eval/<topic>-<YYYY-MM-DD>.json`。
 
 ## Raw JSON fields
 
@@ -131,6 +135,7 @@ Evidence for **#<票号>** (parent spec **#1120** §6): <Phase 1 / 2b / 2c> MCP 
 | `mcpBridge` | <n> | Phase 2b：= 活跃 jam 数 | <…> |
 | `mcpDaemon` | <n> | Phase 2b：1/domain（空闲退出后 0）；空闲 ≤ 80 MB | <…> |
 | `process_records` open `entry=mcp` | <n> 行 | Phase 1：每 jam 1 条；Phase 2b：daemon 1 条 | <…> |
+| `process_records` open `entry=cli` 且 pid 是 anysearch MCP 进程 | <cliOpenMatchesAnysearch> 行 | Phase 1 起应为 0 | <…> |
 | 排除项 | context-mode <n>、1mcp <n>、ans-plugin-server <n>、ans-hook-* <n>、ansMcpStandalone <n>、mcpHttpStandalone <n> | 不计入 anysearch | 记录 |
 | 空闲回收（Phase 2b / 2c） | <没跑 / 结果> | 停止调用 31 分钟后 `mcpDaemon` = 0、`ended_at` 非 NULL、发现文件清除 | <…> |
 
@@ -145,7 +150,7 @@ Evidence for **#<票号>** (parent spec **#1120** §6): <Phase 1 / 2b / 2c> MCP 
 
 ## 规矩
 
-- 证据卡和原始 JSON 都放 `docs/eval/`，别放临时目录或没入库的草稿目录；校验器会拒掉指向临时目录的引用。
+- 证据卡和原始 JSON 都放 `docs/eval/`，别放临时目录或没入库的草稿目录；语料校验器会拒掉指向 `.scratch/` 的引用。
 - 不要在 `docs/eval/` 里加 README（#665）。
 - 证据卡一旦提交，就别改写里面的证据；改错别字或修坏掉的链接可以。
 - 文档里不写源码行号，写文件路径 + 章节标题或符号名（#420）。
@@ -163,4 +168,4 @@ Evidence for **#<票号>** (parent spec **#1120** §6): <Phase 1 / 2b / 2c> MCP 
 - [docs/agents/eval-evidence.md](../agents/eval-evidence.md)：评测证据的总规矩（五段模板、存放位置、命名）。
 - [docs/eval/ip-patent-probe-2026-12-26.md](ip-patent-probe-2026-12-26.md)：一张现成的五段证据卡，可以对照格式。
 - [docs/eval/fact-coverage.md](fact-coverage.md)、[docs/eval/request-timeout-budget.md](request-timeout-budget.md)：`docs/eval/` 里已有的中文用法说明。
-- [docs/ans-layout.md](../ans-layout.md)：`~/.ans` 下各个文件的位置。
+- [docs/ans-layout.md](../ans-layout.md)：`~/.ans` 下 `ans.db`、`server.json` 等文件的位置。

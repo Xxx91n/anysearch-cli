@@ -27,7 +27,7 @@ Never store evidence files or provenance targets under `.scratch/`. The corpus v
 
 ## Standing exceptions
 
-Four existing files in `docs/eval/` sit outside the five-block card shape:
+Four files in `docs/eval/` sit outside the five-block card shape. How-to notes document how to produce or read evidence; they are not evidence cards.
 
 - `docs/eval/fact-coverage.md` — how-to note
 - `docs/eval/request-timeout-budget.md` — how-to note
