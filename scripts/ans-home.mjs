@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 
 const NEW_DIR = ".ans";
+const DB_FILENAME = "ans.db";
 const ATTRIBUTION_DIR = "attribution-gold-revisions";
 
 /** The user's home directory: USERPROFILE (Windows), else HOME, else the platform's. */
@@ -21,7 +22,7 @@ export function resolveHome(env = process.env) {
 /** The user-level database file. */
 export function ansDbPath(env = process.env) {
   const home = resolveHome(env);
-  return path.join(home, NEW_DIR, "ans.db");
+  return path.join(home, NEW_DIR, DB_FILENAME);
 }
 
 /** A user-level directory under the layout root. */
@@ -35,4 +36,4 @@ export function ansAttributionRoot(env = process.env) {
   return ansDataDirPath(ATTRIBUTION_DIR, env);
 }
 
-export { NEW_DIR, ATTRIBUTION_DIR };
+export { NEW_DIR, DB_FILENAME, ATTRIBUTION_DIR };

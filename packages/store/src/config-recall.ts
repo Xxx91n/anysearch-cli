@@ -1,7 +1,7 @@
 // Reads the user-level `config.toml` `[recall].projects` allowlist. The path
 // comes from `ansUserConfigPathFor`. Never reads a project's `.ans/config.toml`,
-// and rereads the file on every
-// call so an edit takes effect without restarting the MCP server.
+// and rereads the file on every call so an edit takes effect without restarting
+// the MCP server.
 //
 // A missing file is an empty list. A file that cannot be read or parsed is
 // also an empty list, with a note saying why. A bad entry is skipped and named;
