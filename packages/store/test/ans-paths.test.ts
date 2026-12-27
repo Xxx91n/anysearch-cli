@@ -4,10 +4,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  ansAttributionRoot,
   ansConfigEnvPath,
   ansCredentialsPathFor,
   ansDbPath,
   ansHomeDir,
+  ansPiSessionsDir,
   ansProjectConfigPath,
   ansProjectDir,
   ansProjectDomainsDir,
@@ -16,10 +18,13 @@ import {
   ansProjectPolicyPath,
   ansProjectRoutingCardPath,
   ansProjectSkillsDir,
+  ansProjectWiringDir,
+  ansServerRegistryPath,
   ansServerTokenPath,
   ansSessionPath,
   ansUserConfigPathFor,
   ansUserSkillsDirFor,
+  ansUserWiringDirFor,
   isPathInside,
 } from "../src/ans-paths";
 
@@ -44,17 +49,22 @@ test("a fresh install resolves every file under .ans, user and project", () => {
     assert.equal(ansProjectDir(box.cwd), join(box.cwd, ".ans"));
     assert.equal(ansDbPath(box.env), join(box.home, ".ans", "ans.db"));
     assert.equal(ansProjectIndexDbPath(box.env), join(box.home, ".ans", "project-index.db"));
+    assert.equal(ansAttributionRoot(box.env), join(box.home, ".ans", "attribution-gold-revisions"));
     assert.equal(ansConfigEnvPath(box.env), join(box.home, ".ans", "config.env"));
     assert.equal(ansUserConfigPathFor(box.home), join(box.home, ".ans", "config.toml"));
     assert.equal(ansCredentialsPathFor(box.home), join(box.home, ".ans", "credentials.json"));
     assert.equal(ansServerTokenPath(box.env), join(box.home, ".ans", "server-token"));
+    assert.equal(ansServerRegistryPath(box.env), join(box.home, ".ans", "server.json"));
     assert.equal(ansSessionPath(box.env), join(box.home, ".ans", "session"));
     assert.equal(ansUserSkillsDirFor(box.home), join(box.home, ".ans", "skills"));
+    assert.equal(ansUserWiringDirFor(box.home), join(box.home, ".ans", "host-wiring"));
+    assert.equal(ansPiSessionsDir(box.env), join(box.home, ".ans", "pi-sessions"));
     assert.equal(ansProjectConfigPath(box.cwd), join(box.cwd, ".ans", "config.toml"));
     assert.equal(ansProjectSkillsDir(box.cwd), join(box.cwd, ".ans", "skills"));
     assert.equal(ansProjectPolicyPath(box.cwd), join(box.cwd, ".ans", "policy.json"));
     assert.equal(ansProjectHitlPath(box.cwd), join(box.cwd, ".ans", "hitl.pending"));
     assert.equal(ansProjectRoutingCardPath(box.cwd), join(box.cwd, ".ans", "routing-card.json"));
+    assert.equal(ansProjectWiringDir(box.cwd), join(box.cwd, ".ans", "host-wiring"));
   } finally { box.done(); }
 });
 
@@ -82,11 +92,24 @@ test("old pre-#323 roots are ignored by every resolver", () => {
     writeFileSync(join(box.cwd, ".anysearch-cli", "policy.json"), "{}");
 
     assert.equal(ansDbPath(box.env), join(box.home, ".ans", "ans.db"));
+    assert.equal(ansProjectIndexDbPath(box.env), join(box.home, ".ans", "project-index.db"));
+    assert.equal(ansAttributionRoot(box.env), join(box.home, ".ans", "attribution-gold-revisions"));
     assert.equal(ansConfigEnvPath(box.env), join(box.home, ".ans", "config.env"));
-    assert.equal(ansServerTokenPath(box.env), join(box.home, ".ans", "server-token"));
     assert.equal(ansUserConfigPathFor(box.home), join(box.home, ".ans", "config.toml"));
+    assert.equal(ansCredentialsPathFor(box.home), join(box.home, ".ans", "credentials.json"));
+    assert.equal(ansServerTokenPath(box.env), join(box.home, ".ans", "server-token"));
+    assert.equal(ansServerRegistryPath(box.env), join(box.home, ".ans", "server.json"));
+    assert.equal(ansSessionPath(box.env), join(box.home, ".ans", "session"));
+    assert.equal(ansUserSkillsDirFor(box.home), join(box.home, ".ans", "skills"));
+    assert.equal(ansUserWiringDirFor(box.home), join(box.home, ".ans", "host-wiring"));
+    assert.equal(ansPiSessionsDir(box.env), join(box.home, ".ans", "pi-sessions"));
+    assert.equal(ansProjectDomainsDir(box.cwd), join(box.cwd, ".ans", "domains"));
     assert.equal(ansProjectConfigPath(box.cwd), join(box.cwd, ".ans", "config.toml"));
+    assert.equal(ansProjectSkillsDir(box.cwd), join(box.cwd, ".ans", "skills"));
     assert.equal(ansProjectPolicyPath(box.cwd), join(box.cwd, ".ans", "policy.json"));
+    assert.equal(ansProjectHitlPath(box.cwd), join(box.cwd, ".ans", "hitl.pending"));
+    assert.equal(ansProjectRoutingCardPath(box.cwd), join(box.cwd, ".ans", "routing-card.json"));
+    assert.equal(ansProjectWiringDir(box.cwd), join(box.cwd, ".ans", "host-wiring"));
   } finally { box.done(); }
 });
 
