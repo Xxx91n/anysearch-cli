@@ -48,8 +48,8 @@ apps/mcp/domains/
 
 .model-cache/
 
-# R68 audit F-A2: agy adapter writes .antigravity/rules/ans.mdc into the
-# hook cwd as a runtime fallback — never a repo artifact.
+# The Antigravity adapter writes .antigravity/rules/ans.mdc into the hook cwd
+# as a runtime fallback — never a repo artifact.
 .antigravity/
 # R86 T2: build provenance stamp (generated artifact)
 apps/cli/.build-stamp.json
