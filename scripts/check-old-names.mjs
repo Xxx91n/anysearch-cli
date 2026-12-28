@@ -93,6 +93,12 @@ export const LINE_ALLOWLIST = new Map([
     'mkdirSync(join(box.home, ".anysearch", "attribution-gold-revisions"), { recursive: true });',
     'mkdirSync(join(box.home, ".anysearch-cli", "attribution-gold-revisions"), { recursive: true });',
   ]],
+  ["docs/ans-layout.md", [
+    "- **No legacy layout compatibility**: `~/.anysearch`, `~/.anysearch-cli`, `<project>/.anysearch`, `<project>/.anysearch-cli`, and `<project>/domains/` are no longer read, migrated, or deleted. Data left there is ignored; move it by hand if you still need it.",
+    "- **Renamed data files**: `~/.ans/ans.db` replaces `~/.ans/anysearch.db`, `ans-pending.jsonl` replaces `anysearch-pending.jsonl`, and `ans.mdc` replaces `anysearch.mdc`. Old files are not read, migrated, or deleted.",
+    "- **Renamed environment variable**: `ANS_MODEL_CACHE` replaces `ANYSEARCH_MODEL_CACHE` (no fallback). `ANYSEARCH_API_KEY` and `ANYSEARCH_ENDPOINT` are external provider variables and are unchanged.",
+    "- **Breaking change for external scripts**: any shell alias, CI job, or script that hard-coded `~/.anysearch`, `~/.anysearch-cli`, `.anysearch`, `.anysearch-cli`, `anysearch.db`, `anysearch-pending.jsonl`, `anysearch.mdc`, or `ANYSEARCH_MODEL_CACHE` must switch to the new names. Other `ANS_*` variables are unchanged.",
+  ]],
   ["packages/store/test/ans-paths.test.ts", [
     'test("an old ~/.ans/anysearch.db does not change the database path", () => {',
     'writeFileSync(join(box.home, ".ans", "anysearch.db"), "old");',
@@ -121,16 +127,12 @@ export const LINE_ALLOWLIST = new Map([
   ]],
 ]);
 
-/** Rule-based line allowances: markers, Design comments, and the Scope Notes section. */
+/** Rule-based line allowances: markers and Design comments. */
 const LINE_RULES = [
   { file: "GLOSSARY.md", match: (line) => /^\s*_Avoid_:/.test(line) },
   { file: "scripts/installed-acceptance.mjs", match: (line) => line.includes("strayLegacy") },
   { match: (line) => /^\s*(?:\/\/|\/\*+|\*)\s*Design:/.test(line) },
 ];
-
-const SCOPE_NOTES_FILE = "docs/ans-layout.md";
-const SCOPE_NOTES_HEADING = /^##\s+Scope Notes and Breaking Change\s*$/;
-const SECTION_HEADING = /^##\s+/;
 
 /** The scanner and its self-test hold the patterns and fixtures on purpose. */
 const SELF_FILES = new Set(["scripts/check-old-names.mjs", "scripts/test/check-old-names.test.mjs"]);
@@ -138,24 +140,26 @@ const SELF_FILES = new Set(["scripts/check-old-names.mjs", "scripts/test/check-o
 const SKIPPED_SEGMENTS = new Set(["node_modules", "dist", ".git"]);
 const SKIPPED_BASENAMES = new Set(["pnpm-lock.yaml"]);
 
-// One combined pattern, longest shapes first. `matchAll` resumes after each
+// One combined pattern, specific shapes first. `matchAll` resumes after each
 // match, so `~/.anysearch` is reported once rather than also as `/.anysearch`.
-// A `.anysearch` without a path separator or quotes still matches when a
-// backtick wraps it or a space/punctuation precedes it and a boundary follows,
-// so Markdown such as `` `.anysearch` `` is caught while `api.anysearch.com`,
-// `mcpServers.anysearch`, `mcpServers?.anysearch`, `creds.anysearch`, and
-// `@anysearch-cli/*` never match.
+// A bare `.anysearch` matches after any non-word character except property
+// access or spread markers (`?`, `.`, `)`, `]`, `}`, `!`), and not before a
+// word character, `-`, or a dotted label like `.com`; so `(.anysearch)`,
+// `x=.anysearch;`, `.anysearch\config`, and `` `.anysearch` `` are caught while
+// `api.anysearch.com`, `https://ex.com/.anysearch.com/x`,
+// `mcpServers.anysearch`, `mcpServers?.anysearch`, `(expr).anysearch`,
+// `...anysearch`, `creds.anysearch`, and `@anysearch-cli/*` never match.
 const OLD_NAME = new RegExp([
-  /~\/\.anysearch(?![\w-])/.source,
-  /~\\\.anysearch(?![\w-])/.source,
+  /~\/\.anysearch(?![\w-])(?!\.[A-Za-z0-9])/.source,
+  /~\\\.anysearch(?![\w-])(?!\.[A-Za-z0-9])/.source,
   /"\.anysearch"/.source,
   /'\.anysearch'/.source,
   /`\.anysearch`/.source,
-  /(?<![^\s，。、；：（）「」,;:])(?:\.anysearch)(?![\w./-])/.source,
+  /\/\.anysearch(?![\w-])(?!\.[A-Za-z0-9])/.source,
+  /\\\.anysearch(?![\w-])(?!\.[A-Za-z0-9])/.source,
   /\.anysearch-cli\b/.source,
-  /\/\.anysearch(?![\w-])/.source,
-  /\\\.anysearch(?![\w-])/.source,
   /\.anysearch\//.source,
+  /(?<![\w?.!)\]}])\.anysearch(?![\w-])(?!\.[A-Za-z0-9])/.source,
   /anysearch-pending\.jsonl\b/.source,
   /anysearch\.db\b/.source,
   /anysearch\.mdc\b/.source,
@@ -248,18 +252,11 @@ function run() {
     }
     checked += 1;
     const lines = buffer.toString("utf8").split("\n");
-    let inScopeNotes = false;
     lines.forEach((raw, index) => {
       const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
-      if (file === SCOPE_NOTES_FILE && SECTION_HEADING.test(line)) {
-        inScopeNotes = SCOPE_NOTES_HEADING.test(line);
-      }
       OLD_NAME.lastIndex = 0;
       const matches = [...line.matchAll(OLD_NAME)];
       if (matches.length === 0) return;
-      // Scope Notes allows the section's bullets (the breaking-change notes),
-      // not every line under the heading.
-      if (inScopeNotes && /^\s*-\s/.test(line)) return;
       if (lineRuleAllows(file, line)) return;
       const trimmed = line.trim();
       const allowed = LINE_ALLOWLIST.get(file);

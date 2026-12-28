@@ -69,6 +69,12 @@ const PINNED_LINES = {
     'mkdirSync(join(box.home, ".anysearch", "attribution-gold-revisions"), { recursive: true });',
     'mkdirSync(join(box.home, ".anysearch-cli", "attribution-gold-revisions"), { recursive: true });',
   ],
+  "docs/ans-layout.md": [
+    "- **No legacy layout compatibility**: `~/.anysearch`, `~/.anysearch-cli`, `<project>/.anysearch`, `<project>/.anysearch-cli`, and `<project>/domains/` are no longer read, migrated, or deleted. Data left there is ignored; move it by hand if you still need it.",
+    "- **Renamed data files**: `~/.ans/ans.db` replaces `~/.ans/anysearch.db`, `ans-pending.jsonl` replaces `anysearch-pending.jsonl`, and `ans.mdc` replaces `anysearch.mdc`. Old files are not read, migrated, or deleted.",
+    "- **Renamed environment variable**: `ANS_MODEL_CACHE` replaces `ANYSEARCH_MODEL_CACHE` (no fallback). `ANYSEARCH_API_KEY` and `ANYSEARCH_ENDPOINT` are external provider variables and are unchanged.",
+    "- **Breaking change for external scripts**: any shell alias, CI job, or script that hard-coded `~/.anysearch`, `~/.anysearch-cli`, `.anysearch`, `.anysearch-cli`, `anysearch.db`, `anysearch-pending.jsonl`, `anysearch.mdc`, or `ANYSEARCH_MODEL_CACHE` must switch to the new names. Other `ANS_*` variables are unchanged.",
+  ],
   "packages/store/test/ans-paths.test.ts": [
     'test("an old ~/.ans/anysearch.db does not change the database path", () => {',
     'writeFileSync(join(box.home, ".ans", "anysearch.db"), "old");',
@@ -196,6 +202,10 @@ test("every old name shape and old directory path is caught", () => {
     'const l = ".anysearch-cli";',
     'const m = "`.anysearch`";',
     'const n = "old .anysearch here";',
+    'const o = "(.anysearch)";',
+    'const p = "x=.anysearch;";',
+    'const q = join(h, ".anysearch\\config");',
+    'const r = "say .anysearch. Done";',
   ];
   const run = check({ ...scaffold(), "src/old.ts": lines.join("\n") + "\n" });
   assert.equal(run.status, 1, run.stdout + run.stderr);
@@ -215,6 +225,10 @@ test("every old name shape and old directory path is caught", () => {
     "src/old.ts:13: .anysearch-cli",
     "src/old.ts:14: `.anysearch`",
     "src/old.ts:15: .anysearch",
+    "src/old.ts:16: .anysearch",
+    "src/old.ts:17: .anysearch",
+    "src/old.ts:18: .anysearch",
+    "src/old.ts:19: .anysearch",
   ];
   for (const snippet of expected) assert.ok(run.stdout.includes(snippet), run.stdout);
 });
@@ -241,6 +255,7 @@ test("out-of-scope anysearch names are not flagged", () => {
     "const key = process.env.ANYSEARCH_API_KEY;",
     "const endpoint = process.env.ANYSEARCH_ENDPOINT;",
     "const endpointUrl = process.env.ANYSEARCH_ENDPOINT_URL;",
+    'const dotted = "https://ex.com/.anysearch.com/x";',
   ].join("\n") + "\n";
   const run = check({ ...scaffold(), "src/scope.ts": body });
   assert.equal(run.status, 0, run.stdout + run.stderr);
@@ -268,7 +283,6 @@ test("line rules allow only their documented shapes", () => {
     ...scaffold(),
     "GLOSSARY.md": "  _Avoid_: `.anysearch`、`.anysearch-cli`\n",
     "scripts/installed-acceptance.mjs": 'const strayLegacyNames = { db: "anysearch.db" };\n',
-    "docs/ans-layout.md": "# Layout\n\nclean\n\n## Scope Notes and Breaking Change\n\n- `~/.anysearch` and `ANYSEARCH_MODEL_CACHE`\n",
     "packages/x/src/a.ts": "// Design: old anysearch.db\n * Design: old .anysearch/\n/* Design: old ANYSEARCH_MODEL_CACHE */\n",
   });
   assert.equal(allowed.status, 0, allowed.stdout + allowed.stderr);
@@ -276,8 +290,7 @@ test("line rules allow only their documented shapes", () => {
   const denied = [
     { "GLOSSARY.md": "plain anysearch.db\n" },
     { "scripts/installed-acceptance.mjs": 'const other = "anysearch.db";\n' },
-    { "docs/ans-layout.md": "# Layout\n\n- anysearch.db\n\n## Scope Notes and Breaking Change\n\nclean\n" },
-    { "docs/ans-layout.md": "# Layout\n\n## Scope Notes and Breaking Change\n\nplain anysearch.db\n" },
+    { "docs/ans-layout.md": "# Layout\n\n## Scope Notes and Breaking Change\n\n- **New note**: old anysearch.db\n" },
     { "packages/x/src/a.ts": 'export const db = "anysearch.db";\n' },
   ];
   for (const files of denied) {
