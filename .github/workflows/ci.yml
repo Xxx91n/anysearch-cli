@@ -65,6 +65,12 @@ jobs:
         if: ${{ steps.setup.outputs.run-check-build != 'false' }}
         shell: bash
         run: node scripts/check-pi-boundary.mjs
+      # Design: whole checkout, not the change set — an old name coming back in
+      # code, scripts, or current docs is a regression a diff cannot judge; no
+      # lane `if` so a docs-only PR runs it too.
+      - name: Old names check — old data files, env vars and directory paths stay gone
+        shell: bash
+        run: node scripts/check-old-names.mjs
       # Design: these docs and version steps take no lane `if` — a docs-only PR is
       # exactly where a documented install command or core doc changes, and the version
       # pins ride along so they never depend on how the PR was classified. Docs hygiene

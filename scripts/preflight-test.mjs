@@ -87,6 +87,7 @@ function gateGroups() {
     { name: "push gate", files: ["scripts/test/preflight-*.test.mjs"] },
     { name: "URL policy guard", files: ["scripts/test/check-url-policy.test.mjs"], shared: true },
     { name: "PI boundary guard", files: ["scripts/test/check-pi-boundary.test.mjs"], shared: true },
+    { name: "old names guard", files: ["scripts/test/check-old-names.test.mjs"], shared: true },
     { name: "CI change policy", files: ["scripts/test/ci-changes.test.mjs"], shared: true },
     { name: "workflow checks", files: ["scripts/test/check-workflows.test.mjs"], shared: true },
     { name: "backfill checks", files: ["scripts/test/badcase-backfill.test.mjs"], shared: true },
