@@ -1,11 +1,9 @@
-// scripts/check-old-names.mjs: what the exit codes mean (0 clean / 1 an old
-// name outside the allowlist or a stale allowlist entry / 2 the check could not
-// run), the old-name shapes it catches, the out-of-scope names it ignores, and
-// the allowlist ratchet. Full-tree discovery needs Git; the fixtures build a
-// throwaway repo for every case.
+// scripts/check-old-names.mjs: checks the 0/1/2 exit codes, the old-name shapes
+// it catches, the out-of-scope names it ignores, and stale allowlist entries.
+// Each case builds a throwaway git repository under tmp.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -18,7 +16,7 @@ const CLI = fileURLToPath(new URL("../check-old-names.mjs", import.meta.url));
 const REPO_ROOT = path.resolve(path.dirname(CLI), "..");
 
 // The reviewed allowlist, pinned here on purpose: adding or removing an entry
-// must be a deliberate edit in both places (ratchet).
+// must change both files.
 const PINNED_FILES = [
   "CHANGELOG.md",
   "docs/acceptance-267.md",
@@ -161,7 +159,9 @@ test("the allowlist is exactly the reviewed entries, with no globs", () => {
   assert.deepEqual(actual, pinned);
 });
 
-test("the current checkout, discovered through Git, passes", () => {
+// Scans the worktree (tracked files plus untracked non-ignored drafts), not
+// only committed content.
+test("the current worktree, discovered through Git, passes", () => {
   const env = { ...process.env };
   delete env.ANS_CHECK_OLD_NAMES_ROOT;
   const run = spawnSync(process.execPath, [CLI], { cwd: REPO_ROOT, encoding: "utf8", timeout: 60_000, env });
@@ -194,6 +194,8 @@ test("every old name shape and old directory path is caught", () => {
     "const j = '.anysearch';",
     'const k = ".anysearch/";',
     'const l = ".anysearch-cli";',
+    'const m = "`.anysearch`";',
+    'const n = "old .anysearch here";',
   ];
   const run = check({ ...scaffold(), "src/old.ts": lines.join("\n") + "\n" });
   assert.equal(run.status, 1, run.stdout + run.stderr);
@@ -211,6 +213,8 @@ test("every old name shape and old directory path is caught", () => {
     "src/old.ts:11: '.anysearch'",
     "src/old.ts:12: .anysearch/",
     "src/old.ts:13: .anysearch-cli",
+    "src/old.ts:14: `.anysearch`",
+    "src/old.ts:15: .anysearch",
   ];
   for (const snippet of expected) assert.ok(run.stdout.includes(snippet), run.stdout);
 });
@@ -282,6 +286,21 @@ test("line rules allow only their documented shapes", () => {
   }
 });
 
+test("an old name in a file or directory path exits 1, even for binary content", () => {
+  const run = check({
+    ...scaffold(),
+    "src/anysearch.db": "clean\n",
+    "src/anysearch-pending.jsonl": Buffer.from([0, 1]),
+    "src/.anysearch/old.md": "clean\n",
+    "src/anysearch.mdc": "clean\n",
+  });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /\[FAIL\] src\/anysearch\.db:0: anysearch\.db \(old path\)/);
+  assert.match(run.stdout, /\[FAIL\] src\/anysearch-pending\.jsonl:0: anysearch-pending\.jsonl \(old path\)/);
+  assert.match(run.stdout, /\[FAIL\] src\/\.anysearch\/old\.md:0: \/\.anysearch \(old path\)/);
+  assert.match(run.stdout, /\[FAIL\] src\/anysearch\.mdc:0: anysearch\.mdc \(old path\)/);
+});
+
 test("binary files, lockfiles, build dirs, and the scanner files are skipped", () => {
   const run = check({
     ...scaffold(),
@@ -342,7 +361,7 @@ test("a listed file missing from the worktree exits 2", () => {
   }
 });
 
-test("a stale file-allowlist entry exits 1 (ratchet)", () => {
+test("a stale file-allowlist entry exits 1", () => {
   const files = scaffold();
   delete files["CHANGELOG.md"];
   const run = check(files);
@@ -350,7 +369,7 @@ test("a stale file-allowlist entry exits 1 (ratchet)", () => {
   assert.match(run.stdout, /\[FAIL\] CHANGELOG\.md: stale allowlist entry/);
 });
 
-test("a stale line-allowlist entry exits 1 (ratchet)", () => {
+test("a stale line-allowlist entry exits 1", () => {
   const files = scaffold();
   const kept = PINNED_LINES["apps/cli/test/config-env-parity.test.ts"][0];
   files["apps/cli/test/config-env-parity.test.ts"] = kept + "\n";
@@ -378,4 +397,27 @@ test("an inherited GIT_DIR does not decide which repository is scanned", (t) => 
   const run = runCli(root, { GIT_DIR: path.join(decoy, ".git"), GIT_WORK_TREE: decoy });
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stdout, /src\/bad\.ts:1: anysearch\.db/);
+});
+
+test("ci.yml runs the old-names check in check-build with no lane if", () => {
+  const lines = readFileSync(path.join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8").split(/\r?\n/);
+  const jobStart = lines.findIndex((line) => /^  check-build:\s*$/.test(line));
+  assert.ok(jobStart >= 0, "ci.yml must have a check-build job");
+  const jobEnd = lines.findIndex((line, i) => i > jobStart && /^  [A-Za-z0-9_-]+:\s*$/.test(line));
+  const jobLines = lines.slice(jobStart, jobEnd < 0 ? lines.length : jobEnd);
+  const runAt = jobLines.findIndex((line) => /^\s*run:\s*node scripts\/check-old-names\.mjs\s*$/.test(line));
+  assert.ok(runAt >= 0, "check-build must run scripts/check-old-names.mjs");
+  let start = runAt;
+  while (start > 0 && !/^\s*-\s/.test(jobLines[start])) start -= 1;
+  const indent = jobLines[start].match(/^\s*/)[0].length;
+  let end = runAt + 1;
+  while (end < jobLines.length) {
+    const line = jobLines[end];
+    if (line.trim() !== "" && !line.trim().startsWith("#") && line.match(/^\s*/)[0].length <= indent) break;
+    end += 1;
+  }
+  const block = jobLines.slice(start, end).join("\n");
+  assert.match(block, /name: Old names check/);
+  assert.ok(!/^\s*if:/m.test(block), "no lane if: docs-only PRs must run the check");
+  assert.match(block, /ANS_CHECK_OLD_NAMES_ROOT: ""/);
 });

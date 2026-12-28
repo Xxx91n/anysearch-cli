@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-// Old data names, old environment variables, and the pre-#323 directory
-// locations must not come back. Scans every file Git can see (`ls-files -z
-// --cached --others --exclude-standard`) for:
-//   anysearch.db · anysearch-pending.jsonl · anysearch.mdc ·
-//   ANYSEARCH_MODEL_CACHE · ANYSEARCH_FAIL_OPEN ·
-//   the old `.anysearch` / `.anysearch-cli` directory shapes.
-// Runs in CI `check-build`; its self-test is in the push gate's full-mode groups.
+// Fails when an old data file name, env var, or directory location comes back.
+// Scans every file path and file content Git can see (`ls-files -z --cached
+// --others --exclude-standard`) for:
+//   anysearch.db, anysearch-pending.jsonl, anysearch.mdc,
+//   ANYSEARCH_MODEL_CACHE, ANYSEARCH_FAIL_OPEN,
+//   and the old `.anysearch` / `.anysearch-cli` directory shapes.
+// Runs in every CI `check-build` (including docs-only PRs); its self-test is in
+// the push gate's full-mode groups.
 //
 // Usage:
 //   node scripts/check-old-names.mjs    # this checkout
@@ -14,11 +15,11 @@
 // allowlist entry · 2 the check could not run (no Git, an unreadable file, or
 // nothing checked).
 //
-// It is a tripwire, not a proof: a name assembled at runtime
-// (`"anysearch" + ".db"`) is not seen. Names outside the rename scope —
-// `api.anysearch.com`, `@anysearch-cli/*`, `mcpServers.anysearch`,
-// `ANYSEARCH_API_KEY` — are not matched. Files with a NUL byte are skipped as
-// binary, along with `pnpm-lock.yaml`, `node_modules/`, `dist/`, and `.git/`.
+// A name built at runtime (`"anysearch" + ".db"`) is not seen. Names outside
+// the rename scope — `api.anysearch.com`, `@anysearch-cli/*`,
+// `mcpServers.anysearch`, `ANYSEARCH_API_KEY` — are not matched. Files with a
+// NUL byte are skipped as binary, along with `pnpm-lock.yaml`, `node_modules/`,
+// `dist/`, and `.git/`.
 import { spawnSync } from "node:child_process";
 import { gitEnv } from "./preflight-git.mjs";
 import fs from "node:fs";
@@ -31,11 +32,10 @@ const SCRIPT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 const ROOT = process.env.ANS_CHECK_OLD_NAMES_ROOT ? path.resolve(process.env.ANS_CHECK_OLD_NAMES_ROOT) : SCRIPT_ROOT;
 
 /**
- * Explicit allowlist, no globs: historical records, fixtures, and the one
- * rename doc section. Entries ending in `/` cover that directory. Every entry
- * must still exist in the tree (ratchet); stale entries fail and the self-test
- * pins the exact list, so adding or removing one is a deliberate two-place edit
- * (same technique as scripts/check-pi-boundary.mjs).
+ * Files and directories whose old-name mentions are history or fixtures. No
+ * globs; entries ending in `/` cover that directory. Every entry must still
+ * exist in the tree, and the self-test pins the exact list, so adding or
+ * removing one changes both files.
  */
 export const FILE_ALLOWLIST = [
   "CHANGELOG.md",
@@ -48,8 +48,8 @@ export const FILE_ALLOWLIST = [
 ];
 
 /**
- * Exact trimmed lines in negative tests that must keep naming an old name to
- * prove it is ignored. Pinned in the self-test so growth is a deliberate edit.
+ * Exact trimmed lines in negative tests that keep an old name to prove it is
+ * ignored. The self-test pins this list too, so changing it touches both files.
  */
 export const LINE_ALLOWLIST = new Map([
   ["apps/cli/test/config-env-parity.test.ts", [
@@ -140,14 +140,18 @@ const SKIPPED_BASENAMES = new Set(["pnpm-lock.yaml"]);
 
 // One combined pattern, longest shapes first. `matchAll` resumes after each
 // match, so `~/.anysearch` is reported once rather than also as `/.anysearch`.
-// The old directory shapes require a quote, slash, or backslash right before
-// the dot, so `api.anysearch.com`, `mcpServers.anysearch`, `creds.anysearch`,
-// and `@anysearch-cli/*` never match.
+// A `.anysearch` without a path separator or quotes still matches when a
+// backtick wraps it or a space/punctuation precedes it and a boundary follows,
+// so Markdown such as `` `.anysearch` `` is caught while `api.anysearch.com`,
+// `mcpServers.anysearch`, `mcpServers?.anysearch`, `creds.anysearch`, and
+// `@anysearch-cli/*` never match.
 const OLD_NAME = new RegExp([
   /~\/\.anysearch(?![\w-])/.source,
   /~\\\.anysearch(?![\w-])/.source,
   /"\.anysearch"/.source,
   /'\.anysearch'/.source,
+  /`\.anysearch`/.source,
+  /(?<![^\s，。、；：（）「」,;:])(?:\.anysearch)(?![\w./-])/.source,
   /\.anysearch-cli\b/.source,
   /\/\.anysearch(?![\w-])/.source,
   /\\\.anysearch(?![\w-])/.source,
@@ -164,9 +168,8 @@ function normalize(file) {
 }
 
 function gitListed() {
-  // Design: `gitEnv()` clears GIT_DIR and friends — a hook exports them, and git
-  // would then list another repository no matter what `cwd` says, so the check
-  // would pass while looking at someone else's tree.
+  // Clear GIT_DIR and friends: a hook exports them, and git would then list a
+  // different repository than ROOT.
   const listed = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
     cwd: ROOT,
     encoding: "utf8",
@@ -222,6 +225,11 @@ function run() {
 
   for (const file of files) {
     if (isAllowedFile(file)) continue;
+    OLD_NAME.lastIndex = 0;
+    for (const match of file.matchAll(OLD_NAME)) {
+      violations += 1;
+      process.stdout.write("[FAIL] " + file + ":0: " + match[0] + " (old path)\n");
+    }
     let buffer;
     try {
       buffer = fs.readFileSync(path.join(ROOT, file));
@@ -262,13 +270,13 @@ function run() {
     });
   }
 
-  if (checked === 0) {
+  if (checked === 0 && unreadable === 0 && violations === 0) {
     process.stderr.write("check-old-names: no readable text files found — refusing to pass with nothing checked\n");
     return 2;
   }
 
-  // Ratchet: an entry that no longer matches anything in the tree is how the
-  // allowlist grows back into a blanket permission, so it fails until dropped.
+  // A stale entry fails until removed, and the self-test pins the exact list,
+  // so the allowlist only shrinks without changing both files.
   for (const entry of FILE_ALLOWLIST) {
     const present = entry.endsWith("/")
       ? listed.some((file) => file.startsWith(entry))

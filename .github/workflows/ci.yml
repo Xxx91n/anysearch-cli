@@ -65,11 +65,12 @@ jobs:
         if: ${{ steps.setup.outputs.run-check-build != 'false' }}
         shell: bash
         run: node scripts/check-pi-boundary.mjs
-      # Design: whole checkout, not the change set — an old name coming back in
-      # code, scripts, or current docs is a regression a diff cannot judge; no
-      # lane `if` so a docs-only PR runs it too.
+      # Fails when an old file name, env var, or directory comes back. Scans the
+      # whole repo; runs on docs-only PRs too, and clears the test-only root override.
       - name: Old names check — old data files, env vars and directory paths stay gone
         shell: bash
+        env:
+          ANS_CHECK_OLD_NAMES_ROOT: ""
         run: node scripts/check-old-names.mjs
       # Design: these docs and version steps take no lane `if` — a docs-only PR is
       # exactly where a documented install command or core doc changes, and the version
