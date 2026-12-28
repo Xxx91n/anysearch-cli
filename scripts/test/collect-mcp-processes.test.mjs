@@ -16,10 +16,9 @@ const skip = process.platform !== "win32" ? "Windows-only PowerShell measurement
 function runMockRaw(scenario, extra = "", env) {
   const args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", MOCK, "-Scenario", scenario];
   if (extra) args.push("-Extra", extra);
-  const baseEnv = { ...process.env };
-  delete baseEnv.ANS_MOCK_NODE;
-  delete baseEnv.ANS_MOCK_DB;
-  delete baseEnv.ANS_MOCK_BETTER_SQLITE;
+  const baseEnv = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !/^ANS_MOCK_/i.test(key)),
+  );
   return spawnSync("powershell.exe", args, {
     encoding: "utf8",
     maxBuffer: 16 * 1024 * 1024,
@@ -54,16 +53,19 @@ function findBetterSqlite() {
   return candidates.find((candidate) => existsSync(path.join(candidate, "package.json"))) ?? null;
 }
 
-function makeProcessRecordsDb(dir, rows) {
+function makeProcessRecordsDb(dir, rows, withCliRoot = true) {
   const betterSqlite = findBetterSqlite();
   if (!betterSqlite) return null;
-  const home = path.join(dir, "home");
-  const cliRoot = path.join(home, "npm", "node_modules", "@anysearch-cli", "cli");
-  mkdirSync(cliRoot, { recursive: true });
-  writeFileSync(path.join(cliRoot, "package.json"), JSON.stringify({ name: "@anysearch-cli/cli" }));
-  const bsDir = path.join(cliRoot, "node_modules", "better-sqlite3");
-  mkdirSync(path.dirname(bsDir), { recursive: true });
-  symlinkSync(betterSqlite, bsDir, "junction");
+  let home = null;
+  if (withCliRoot) {
+    home = path.join(dir, "home");
+    const cliRoot = path.join(home, "npm", "node_modules", "@anysearch-cli", "cli");
+    mkdirSync(cliRoot, { recursive: true });
+    writeFileSync(path.join(cliRoot, "package.json"), JSON.stringify({ name: "@anysearch-cli/cli" }));
+    const bsDir = path.join(cliRoot, "node_modules", "better-sqlite3");
+    mkdirSync(path.dirname(bsDir), { recursive: true });
+    symlinkSync(betterSqlite, bsDir, "junction");
+  }
   const dbPath = path.join(dir, "ans.db");
   const Database = createRequire(import.meta.url)(betterSqlite);
   const db = new Database(dbPath);
@@ -404,7 +406,7 @@ test("cliOpenMatchesAnysearch counts only anysearch processes", { skip }, (t) =>
       ["cli", 101, "2026-01-01T00:00:00Z", null],
       ["cli", 999, "2026-01-01T00:00:00Z", null],
       ["mcp", 102, "2026-01-01T00:00:00Z", null],
-    ]);
+    ], false);
     if (!setup) {
       t.skip("better-sqlite3 not installed");
       return;
