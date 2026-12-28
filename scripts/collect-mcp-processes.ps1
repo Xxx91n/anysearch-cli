@@ -123,14 +123,27 @@ function Resolve-FinalPath([string]$Path) {
             $changed = $true
             continue
           }
-        } catch { }
+        } catch {
+          throw ('cannot resolve ' + $next + ': ' + $_.Exception.Message)
+        }
+      } else {
+        try {
+          $attrs = [System.IO.File]::GetAttributes($next)
+          if (($attrs -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw ('cannot resolve reparse point ' + $next)
+          }
+        } catch {
+          $ex = $_.Exception
+          if ($ex -is [System.Management.Automation.MethodInvocationException] -and $ex.InnerException) { $ex = $ex.InnerException }
+          if ($ex -isnot [System.IO.FileNotFoundException] -and $ex -isnot [System.IO.DirectoryNotFoundException]) { throw }
+        }
       }
       $built = $next
     }
     $current = [System.IO.Path]::GetFullPath($built)
-    if (-not $changed) { break }
+    if (-not $changed) { return $current }
   }
-  return $current
+  throw ('too many symlink/junction redirects while resolving ' + $Path)
 }
 
 $OutJson = $null
@@ -213,7 +226,7 @@ if ($null -ne $OutJson) {
   } catch {
     Fail-Usage ('invalid -OutJson path: ' + $_.Exception.Message)
   }
-  $ansDirFull = Resolve-FinalPath $ansDir
+  try { $ansDirFull = Resolve-FinalPath $ansDir } catch { Fail-Usage ('invalid ~/.ans path: ' + $_.Exception.Message) }
   $ansPrefix = $ansDirFull.TrimEnd('\') + '\'
   if ($OutJson.Equals($ansDirFull, [System.StringComparison]::OrdinalIgnoreCase) -or
       $OutJson.StartsWith($ansPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
@@ -670,11 +683,13 @@ function Get-StaticMetadata($AnsCjsList, $AnsMcpList) {
       $lastError = 'failed to parse ' + $cand + ': ' + $_.Exception.Message
     }
   }
+  $staticWarnings = @()
   if ($buildInfos.Count -gt 0) {
+    $buildInfos = @($buildInfos | Sort-Object path)
     $buildInfo = $buildInfos[0]
     $distinct = @($buildInfos | ForEach-Object { [string]$_.version + '|' + [string]$_.commit + '|' + [string]$_.builtAt } | Sort-Object -Unique)
     if ($distinct.Count -gt 1) {
-      $script:Warnings += ('multiple build-info versions found: ' + (($buildInfos | ForEach-Object { [string]$_.version + '@' + [string]$_.commit + ' (' + [string]$_.path + ')' }) -join '; '))
+      $staticWarnings += ('multiple build-info versions found: ' + (($buildInfos | ForEach-Object { [string]$_.version + '@' + [string]$_.commit + ' (' + [string]$_.path + ')' }) -join '; '))
     }
   }
 
@@ -695,6 +710,7 @@ function Get-StaticMetadata($AnsCjsList, $AnsMcpList) {
     repoCommit = Get-RepoCommit
     node = Get-NodeInfo
     os = Get-OsInfo
+    warnings = @($staticWarnings)
   }
   return $script:StaticMetadata
 }
@@ -868,9 +884,12 @@ const D=require(process.argv[2]);const db=new D(process.argv[3],{readonly:true,f
   } catch {
     $result.error = 'node query failed: ' + $_.Exception.Message
   } finally {
-    try { Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue } catch { }
+    $cleanupError = $null
     if (Test-Path -LiteralPath $tempDir) {
-      $result.cleanupWarning = 'temp DB copy left at ' + $tempDir
+      try { Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction Stop } catch { $cleanupError = $_.Exception.Message }
+    }
+    if ($cleanupError -or (Test-Path -LiteralPath $tempDir)) {
+      $result.cleanupWarning = 'temp DB copy left at ' + $tempDir + $(if ($cleanupError) { ' (' + $cleanupError + ')' } else { '' })
     }
   }
   return $result
@@ -1406,11 +1425,13 @@ function Get-Snapshot($AnsDir, $NOverride, $CachedProcessRecords) {
   }
 
   $static = Get-StaticMetadata $ansCjsList $ansMcpAll
+  foreach ($w in @($static.warnings)) { $script:Warnings += [string]$w }
   if ($null -ne $CachedProcessRecords) {
     $processRecords = $CachedProcessRecords
   } else {
     try {
-      $anysearchProcs = @($mcpEntryList) + @($mcpBridgeList) + @($mcpDaemonList) + @($ansMcpPaired)
+      $ansCjsHttpPidSet = New-PidSet $ansCjsHttp
+      $anysearchProcs = @($cmdWrappers) + @($daemonCmdWrappers) + @($ansCjsList | Where-Object { -not $ansCjsHttpPidSet.ContainsKey([int]$_.ProcessId) }) + @($ansMcpPaired) + @($directMcpEntryList | ForEach-Object { $_.proc }) + @($ansMcpBridgeUnpaired) + @($ansMcpDaemonUnpaired)
       $processRecords = Get-ProcessRecords $AnsDir $ansCjsList $ansMcpAll ($static.node.nodePath) $anysearchProcs
     } catch {
       $processRecords = New-ProcessRecordsResult
@@ -1432,11 +1453,12 @@ function Get-Snapshot($AnsDir, $NOverride, $CachedProcessRecords) {
   try {
     $ports = Get-Ports $discovery ($server.serverJson)
   } catch {
+    $script:Warnings += ('ports query failed: ' + $_.Exception.Message)
     $ports = @()
   }
 
   $notes = @(
-    'n is the jam count N: -N override when given; otherwise cmdWrappers + ansCjsMcp not under a cmd wrapper + direct host mcpEntry + direct host mcpBridge (see nBreakdown).',
+    'n is the jam count N: -N override when given; otherwise cmdWrappers + ansCjsNotUnderCmd + directMcpEntry + directBridge (see nBreakdown).',
     'perJam values divide by the first sample n (see perJamN; null when n is 0); processCount uses 2 decimals, other perJam values use 1 decimal.',
     'processRecords is read from a temp copy of ANS_DB_PATH or ~/.ans/ans.db; stale rows and PID reuse mean it is not a process count.',
     'warnings lists non-fatal lookup failures; top-level warnings is the unique union of per-sample warnings.',
@@ -1592,9 +1614,12 @@ function Write-HumanSummary($Result, [string]$OutPath, [int]$Interval) {
       }
     }
     if ($prIssues.Count -gt 0) { $lines += 'processRecordsIssues: ' + (($prIssues | ForEach-Object { ([string]$_ -replace '\s+', ' ') }) -join '; ') }
-    $firstPr = if ($Result.samples -and @($Result.samples).Count -gt 0) { $Result.samples[0].processRecords } else { $null }
-    if ($firstPr) {
-      $lines += 'processRecords: available=' + $firstPr.available + ' dbPath=' + $(if ($firstPr.dbPath) { $firstPr.dbPath } else { 'null' }) + ' error=' + $(if ($firstPr.error) { $firstPr.error } else { 'null' })
+    $prSample = $null
+    foreach ($s in @($Result.samples)) {
+      if ($s.processRecords -and ($null -eq $prSample -or $s.processRecords.available -or -not $prSample.available)) { $prSample = $s.processRecords }
+    }
+    if ($prSample) {
+      $lines += 'processRecords: available=' + $prSample.available + ' dbPath=' + $(if ($prSample.dbPath) { $prSample.dbPath } else { 'null' }) + ' error=' + $(if ($prSample.error) { $prSample.error } else { 'null' })
     }
     if ($Result.serverJsonError) { $lines += 'serverJsonError: ' + $Result.serverJsonError }
     $lines += 'warnings: ' + @($Result.warnings).Count

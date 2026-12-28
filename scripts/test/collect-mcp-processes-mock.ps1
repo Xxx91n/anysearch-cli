@@ -27,7 +27,7 @@ function Get-CimInstance {
       $target = [int]$Matches[1]
       return @($global:FakeProcs | Where-Object { $_.ProcessId -eq $target })
     }
-    if ($Filter -match "Name='node.exe'") {
+    if ($Filter -match "Name='node.exe' OR Name='cmd.exe' OR Name='Capy.exe'") {
       # Get-Snapshot runs this main Win32_Process query once per sample; sample-failure fails the second sample.
       $global:MainQueryCount += 1
       if ($global:Scenario -eq 'sample-failure' -and $global:MainQueryCount -ge 2) {
@@ -226,6 +226,9 @@ switch ($Scenario) {
       (New-FakeProc 'node.exe' 101 1 ($ansCjs + ' --bridge') 10 30)
     )
   }
+  'build-info-conflict' {
+    $global:FakeProcs = @($capy)
+  }
   default { throw "unknown scenario: $Scenario" }
 }
 
@@ -244,6 +247,21 @@ if ($Scenario -eq 'ports-url') {
   New-Item -ItemType Directory -Path $mcpDir -Force | Out-Null
   [System.IO.File]::WriteAllText((Join-Path $mcpDir 'default.json'), '{"url":"localhost:3101"}')
   [System.IO.File]::WriteAllText((Join-Path $tempHome '.ans\server.json'), '{"url":"http://localhost:3102"}')
+}
+if ($Scenario -eq 'build-info-conflict') {
+  $rootA = Join-Path $tempHome 'cli-a'
+  $rootB = Join-Path $tempHome 'cli-b'
+  foreach ($r in @($rootA, $rootB)) {
+    New-Item -ItemType Directory -Path (Join-Path $r 'dist') -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $r 'package.json'), '{"name":"@anysearch-cli/cli"}')
+  }
+  [System.IO.File]::WriteAllText((Join-Path $rootA 'dist\build-info.json'), '{"version":"1.0.0","commit":"aaa","builtAt":"2026-01-01T00:00:00Z"}')
+  [System.IO.File]::WriteAllText((Join-Path $rootB 'dist\build-info.json'), '{"version":"2.0.0","commit":"bbb","builtAt":"2026-01-02T00:00:00Z"}')
+  $global:FakeProcs = @(
+    $capy,
+    (New-FakeProc 'node.exe' 101 1 ('node "' + (Join-Path $rootA 'bin\ans.cjs') + '" mcp') 10 50),
+    (New-FakeProc 'node.exe' 201 1 ('node "' + (Join-Path $rootB 'bin\ans.cjs') + '" mcp') 10 50)
+  )
 }
 
 $code = 0

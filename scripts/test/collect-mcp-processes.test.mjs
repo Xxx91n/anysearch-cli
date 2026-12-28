@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,6 +34,18 @@ function runScript(args, env) {
   });
 }
 
+function findBetterSqlite() {
+  const candidates = [
+    path.join(ROOT, "node_modules", "better-sqlite3"),
+    path.join(ROOT, "apps", "cli", "node_modules", "better-sqlite3"),
+  ];
+  const npmRoot = spawnSync(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", "npm root -g"], { encoding: "utf8" });
+  if (npmRoot.status === 0) {
+    candidates.push(path.join(npmRoot.stdout.trim(), "@anysearch-cli", "cli", "node_modules", "better-sqlite3"));
+  }
+  return candidates.find((candidate) => existsSync(path.join(candidate, "package.json"))) ?? null;
+}
+
 test("phase 0 cmd wrappers count pairs and per-jam memory", { skip }, () => {
   const j = runMock("phase0-cmd");
   assert.equal(j.n, 2);
@@ -40,6 +53,7 @@ test("phase 0 cmd wrappers count pairs and per-jam memory", { skip }, () => {
   assert.equal(j.counts.ansMcpPaired, 2);
   assert.equal(j.anysearch.processCount, 6);
   assert.equal(j.anysearch.perJam.privateMB, 117.5);
+  assert.equal(j.repoCommit, "mockcommit");
 });
 
 test("phase 1 same-process entry counts mcpEntry and no paired legacy child", { skip }, () => {
@@ -248,17 +262,20 @@ test("help goes to stdout and -Json -Help keeps stdout empty", { skip }, () => {
 });
 
 test("-OutJson refuses ~/.ans and writes UTF-8 without BOM elsewhere", { skip }, () => {
-  const home = process.env.USERPROFILE;
-  assert.ok(home, "USERPROFILE is set on Windows");
-  const blocked = path.join(home, ".ans", "collect-mcp-processes-test.json");
-  const blockedRes = runScript(["-OutJson", blocked]);
-  assert.equal(blockedRes.status, 2, blockedRes.stderr || blockedRes.stdout);
-  assert.match(blockedRes.stderr, /refusing to write inside ~\/\.ans/);
-  assert.equal(existsSync(blocked), false);
   const dir = mkdtempSync(path.join(tmpdir(), "ans-measure-test-"));
   try {
+    const home = path.join(dir, "home");
+    const ansDir = path.join(home, ".ans");
+    mkdirSync(ansDir, { recursive: true });
+    const env = { USERPROFILE: home, HOME: home, APPDATA: home };
+    const blocked = path.join(ansDir, "collect-mcp-processes-test.json");
+    const blockedRes = runScript(["-OutJson", blocked], env);
+    assert.equal(blockedRes.status, 2, blockedRes.stderr || blockedRes.stdout);
+    assert.match(blockedRes.stderr, /refusing to write inside ~\/\.ans/);
+    assert.equal(existsSync(blocked), false);
+    assert.equal(existsSync(blocked + ".tmp"), false);
     const out = path.join(dir, "snapshot.json");
-    const res = runScript(["-OutJson", out]);
+    const res = runScript(["-OutJson", out], env);
     assert.equal(res.status, 0, res.stderr || res.stdout);
     const bytes = readFileSync(out);
     assert.notEqual(bytes[0], 0xef);
@@ -285,6 +302,88 @@ test("-OutJson rejects a junction that resolves inside ~/.ans", { skip }, () => 
     assert.equal(res.status, 2, res.stderr || res.stdout);
     assert.match(res.stderr, /refusing to write inside ~\/\.ans/);
     assert.equal(existsSync(path.join(ansDir, "snapshot.json")), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("multiple build-info versions warn in every sample", { skip }, () => {
+  const j = runMock("build-info-conflict", "-Samples 2 -IntervalMs 0");
+  assert.equal(j.sampleCount, 2);
+  assert.equal(j.buildInfo.version, "1.0.0");
+  assert.ok(j.warnings.some((w) => w.includes("multiple build-info versions found")));
+  assert.ok(j.samples[0].warnings.some((w) => w.includes("multiple build-info versions found")));
+  assert.ok(j.samples[1].warnings.some((w) => w.includes("multiple build-info versions found")));
+});
+
+test("processRecords reads a temp DB copy and reports open rows", { skip }, (t) => {
+  const betterSqlite = findBetterSqlite();
+  if (!betterSqlite) {
+    t.skip("better-sqlite3 not installed");
+    return;
+  }
+  const dir = mkdtempSync(path.join(tmpdir(), "ans-measure-db-"));
+  try {
+    const home = path.join(dir, "home");
+    const cliRoot = path.join(home, "npm", "node_modules", "@anysearch-cli", "cli");
+    mkdirSync(cliRoot, { recursive: true });
+    writeFileSync(path.join(cliRoot, "package.json"), JSON.stringify({ name: "@anysearch-cli/cli" }));
+    const bsDir = path.join(cliRoot, "node_modules", "better-sqlite3");
+    mkdirSync(path.dirname(bsDir), { recursive: true });
+    symlinkSync(betterSqlite, bsDir, "junction");
+    const dbPath = path.join(dir, "ans.db");
+    const Database = createRequire(import.meta.url)(betterSqlite);
+    const db = new Database(dbPath);
+    db.exec("CREATE TABLE process_records (entry TEXT, pid INTEGER, started_at TEXT, ended_at TEXT)");
+    const insert = db.prepare("INSERT INTO process_records VALUES (?, ?, ?, ?)");
+    insert.run("cli", 1234, "2026-01-01T00:00:00Z", null);
+    insert.run("mcp", 5678, "2026-01-01T00:00:00Z", null);
+    insert.run("mcp", 5679, "2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z");
+    db.close();
+    const res = runScript(["-Json"], { USERPROFILE: home, HOME: home, APPDATA: home, ANS_DB_PATH: dbPath });
+    assert.equal(res.status, 0, res.stderr || res.stdout);
+    const j = JSON.parse(res.stdout);
+    assert.equal(j.processRecords.available, true);
+    assert.equal(j.processRecords.error, null);
+    assert.equal(j.processRecords.mcpOpen, 1);
+    assert.equal(j.processRecords.mcpEnded, 1);
+    assert.equal(j.processRecords.totalRows, 3);
+    assert.equal(j.processRecords.openByEntry.cli, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("processRecords reports quick_check failure on a corrupt temp DB copy", { skip }, (t) => {
+  const betterSqlite = findBetterSqlite();
+  if (!betterSqlite) {
+    t.skip("better-sqlite3 not installed");
+    return;
+  }
+  const dir = mkdtempSync(path.join(tmpdir(), "ans-measure-corrupt-"));
+  try {
+    const home = path.join(dir, "home");
+    const cliRoot = path.join(home, "npm", "node_modules", "@anysearch-cli", "cli");
+    mkdirSync(cliRoot, { recursive: true });
+    writeFileSync(path.join(cliRoot, "package.json"), JSON.stringify({ name: "@anysearch-cli/cli" }));
+    const bsDir = path.join(cliRoot, "node_modules", "better-sqlite3");
+    mkdirSync(path.dirname(bsDir), { recursive: true });
+    symlinkSync(betterSqlite, bsDir, "junction");
+    const dbPath = path.join(dir, "ans.db");
+    const Database = createRequire(import.meta.url)(betterSqlite);
+    const db = new Database(dbPath);
+    db.exec("CREATE TABLE process_records (entry TEXT, pid INTEGER, started_at TEXT, ended_at TEXT)");
+    const insert = db.prepare("INSERT INTO process_records VALUES (?, ?, ?, ?)");
+    for (let i = 0; i < 2000; i++) insert.run("cli", i, "2026-01-01T00:00:00Z", null);
+    db.close();
+    const bytes = readFileSync(dbPath);
+    for (let i = 0; i < 64; i++) bytes[8192 + 100 + i] = 0xaa;
+    writeFileSync(dbPath, bytes);
+    const res = runScript(["-Json"], { USERPROFILE: home, HOME: home, APPDATA: home, ANS_DB_PATH: dbPath });
+    assert.equal(res.status, 0, res.stderr || res.stdout);
+    const j = JSON.parse(res.stdout);
+    assert.equal(j.processRecords.available, false);
+    assert.match(j.processRecords.error, /quick_check|node query failed/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
