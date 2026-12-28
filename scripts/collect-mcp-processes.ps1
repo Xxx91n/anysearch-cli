@@ -1,18 +1,15 @@
 # collect-mcp-processes.ps1 - read-only Windows process/memory snapshot for AnySearch MCP.
 #
-# Purpose: measure the AnySearch MCP process tree and memory footprint on a real
-# Windows host for #1120 / #1057 acceptance. It classifies cmd.exe wrappers,
-# ans.cjs mcp entries, legacy ans-mcp.cjs children, daemons, bridges, standalone
-# probes, plugin server, hooks, context-mode, 1mcp, and Capy, and reports private
-# memory (primary) plus working set (auxiliary) per category and per jam.
+# Measures the AnySearch MCP process tree and memory footprint on a Windows host.
+# Classifies cmd.exe wrappers, ans.cjs mcp entries, legacy ans-mcp.cjs children,
+# daemons, bridges, standalone probes, plugin server, hooks, context-mode, 1mcp,
+# and Capy. Reports private memory (primary) and working set (auxiliary) per
+# category and per jam.
 #
-# Read-only guarantee: this script never kills processes, never changes config,
-# never writes to SQLite, never writes under ~/.ans, and makes no network calls.
-# The only persistent write is the -OutJson path supplied by the caller. SQLite
-# is copied to a temp directory and opened read-only there with better-sqlite3
-# { readonly: true, fileMustExist: true }; the temp copy is removed afterwards.
-# If SQLite or better-sqlite3 is unavailable, the processRecords section reports
-# available=false and the snapshot still succeeds.
+# Only writes the -OutJson path supplied by the caller. For process_records it
+# copies ans.db (plus -wal/-shm) to a temp directory, opens the copy read-only,
+# and removes the copy afterwards. It does not kill processes, change config,
+# write SQLite, or make network calls.
 #
 # Usage:
 #   powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\collect-mcp-processes.ps1
@@ -73,15 +70,10 @@ Exit codes:
   2  bad arguments, unsupported host (not Windows), or unsafe -OutJson path
   1  runtime failure
 
-Read-only guarantee:
-  This script never kills processes, never changes configuration, never writes to SQLite,
-  never writes under ~/.ans, and makes no network calls. The only persistent write is the
-  -OutJson path supplied by the caller. SQLite is copied to a temp directory and opened
-  read-only there (better-sqlite3 { readonly: true, fileMustExist: true }); the temp copy
-  is removed afterwards. If SQLite or better-sqlite3 is unavailable, the processRecords
-  section reports available=false and the snapshot still succeeds.
-
-This script is a manual Windows acceptance tool for #1120 / #1057. It is not run in CI.
+Read-only:
+  Only writes the -OutJson path. For process_records it copies ans.db to a temp
+  directory, opens the copy read-only, and removes it afterwards. It does not kill
+  processes, change configuration, write SQLite, or make network calls.
 '@
 
 function Write-StdoutUtf8([string]$Text) {
@@ -110,6 +102,35 @@ function Test-MissingValue([string]$Value) {
   if (Test-KnownOption $Value) { return $true }
   if ($Value.StartsWith('-') -and $Value -notmatch '^-\d+(\.\d+)?$') { return $true }
   return $false
+}
+
+function Resolve-FinalPath([string]$Path) {
+  $current = [System.IO.Path]::GetFullPath($Path)
+  for ($depth = 0; $depth -lt 10; $depth++) {
+    $root = [System.IO.Path]::GetPathRoot($current)
+    $parts = @($current.Substring($root.Length) -split '[\\/]' | Where-Object { $_ -ne '' })
+    $built = $root
+    $changed = $false
+    foreach ($part in $parts) {
+      $next = Join-Path $built $part
+      if (Test-Path -LiteralPath $next) {
+        try {
+          $item = Get-Item -LiteralPath $next -Force -ErrorAction Stop
+          if ($item.PSObject.Properties['LinkType'] -and $item.LinkType -and $item.PSObject.Properties['Target'] -and $item.Target) {
+            $target = [string]@($item.Target)[0]
+            if (-not [System.IO.Path]::IsPathRooted($target)) { $target = Join-Path $built $target }
+            $built = [System.IO.Path]::GetFullPath($target)
+            $changed = $true
+            continue
+          }
+        } catch { }
+      }
+      $built = $next
+    }
+    $current = [System.IO.Path]::GetFullPath($built)
+    if (-not $changed) { break }
+  }
+  return $current
 }
 
 $OutJson = $null
@@ -188,11 +209,11 @@ $ansDir = Join-Path $homeDir '.ans'
 if ($null -ne $OutJson) {
   try {
     $OutJson = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutJson)
-    $OutJson = [System.IO.Path]::GetFullPath($OutJson)
+    $OutJson = Resolve-FinalPath $OutJson
   } catch {
     Fail-Usage ('invalid -OutJson path: ' + $_.Exception.Message)
   }
-  $ansDirFull = [System.IO.Path]::GetFullPath($ansDir)
+  $ansDirFull = Resolve-FinalPath $ansDir
   $ansPrefix = $ansDirFull.TrimEnd('\') + '\'
   if ($OutJson.Equals($ansDirFull, [System.StringComparison]::OrdinalIgnoreCase) -or
       $OutJson.StartsWith($ansPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
@@ -633,6 +654,7 @@ function Get-StaticMetadata($AnsCjsList, $AnsMcpList) {
   }
 
   $lastError = $null
+  $buildInfos = @()
   foreach ($cand in $candidates) {
     if (-not (Test-Path -LiteralPath $cand -PathType Leaf)) { continue }
     try {
@@ -643,10 +665,16 @@ function Get-StaticMetadata($AnsCjsList, $AnsMcpList) {
       foreach ($prop in $parsed.PSObject.Properties) {
         if ($prop.Name -ne 'path') { $bi[$prop.Name] = $prop.Value }
       }
-      $buildInfo = [pscustomobject]$bi
-      break
+      $buildInfos += [pscustomobject]$bi
     } catch {
       $lastError = 'failed to parse ' + $cand + ': ' + $_.Exception.Message
+    }
+  }
+  if ($buildInfos.Count -gt 0) {
+    $buildInfo = $buildInfos[0]
+    $distinct = @($buildInfos | ForEach-Object { [string]$_.version + '|' + [string]$_.commit + '|' + [string]$_.builtAt } | Sort-Object -Unique)
+    if ($distinct.Count -gt 1) {
+      $script:Warnings += ('multiple build-info versions found: ' + (($buildInfos | ForEach-Object { [string]$_.version + '@' + [string]$_.commit + ' (' + [string]$_.path + ')' }) -join '; '))
     }
   }
 
@@ -688,7 +716,7 @@ function New-ProcessRecordsResult {
   }
 }
 
-function Get-ProcessRecords($AnsDir, $AnsCjsList, $AnsMcpList, $NodePath) {
+function Get-ProcessRecords($AnsDir, $AnsCjsList, $AnsMcpList, $NodePath, $AnysearchProcs) {
   $result = New-ProcessRecordsResult
   $explicitDb = $env:ANS_DB_PATH
   if (-not [string]::IsNullOrWhiteSpace($explicitDb)) {
@@ -740,7 +768,7 @@ function Get-ProcessRecords($AnsDir, $AnsCjsList, $AnsMcpList, $NodePath) {
   $result.betterSqlitePath = $betterSqlitePath
 
   $js = @'
-const D=require(process.argv[2]);const db=new D(process.argv[3],{readonly:true,fileMustExist:true});const open=db.prepare(`SELECT entry, COUNT(*) AS c FROM process_records WHERE ended_at IS NULL GROUP BY entry ORDER BY entry`).all();const mcpOpen=db.prepare(`SELECT COUNT(*) AS c FROM process_records WHERE entry='mcp' AND ended_at IS NULL`).get().c;const mcpEnded=db.prepare(`SELECT COUNT(*) AS c FROM process_records WHERE entry='mcp' AND ended_at IS NOT NULL`).get().c;const totalRows=db.prepare(`SELECT COUNT(*) AS c FROM process_records`).get().c;const openCliPids=db.prepare(`SELECT pid FROM process_records WHERE entry='cli' AND ended_at IS NULL`).all().map(r=>r.pid);db.close();process.stdout.write(JSON.stringify({openByEntry:open,mcpOpen:mcpOpen,mcpEnded:mcpEnded,totalRows:totalRows,openCliPids:openCliPids}));
+const D=require(process.argv[2]);const db=new D(process.argv[3],{readonly:true,fileMustExist:true});const qc=db.prepare('PRAGMA quick_check').all().map(r=>Object.values(r)[0]);const qcOk=qc.length===1&&qc[0]==='ok';const open=db.prepare(`SELECT entry, COUNT(*) AS c FROM process_records WHERE ended_at IS NULL GROUP BY entry ORDER BY entry`).all();const mcpOpen=db.prepare(`SELECT COUNT(*) AS c FROM process_records WHERE entry='mcp' AND ended_at IS NULL`).get().c;const mcpEnded=db.prepare(`SELECT COUNT(*) AS c FROM process_records WHERE entry='mcp' AND ended_at IS NOT NULL`).get().c;const totalRows=db.prepare(`SELECT COUNT(*) AS c FROM process_records`).get().c;const openCliPids=db.prepare(`SELECT pid FROM process_records WHERE entry='cli' AND ended_at IS NULL`).all().map(r=>r.pid);db.close();process.stdout.write(JSON.stringify({quickCheck:qcOk?'ok':qc.join('; '),openByEntry:open,mcpOpen:mcpOpen,mcpEnded:mcpEnded,totalRows:totalRows,openCliPids:openCliPids}));
 '@
 
   $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ('ans-measure-' + [guid]::NewGuid().ToString('N'))
@@ -813,6 +841,10 @@ const D=require(process.argv[2]);const db=new D(process.argv[3],{readonly:true,f
     }
     $jsonLine = $lines[$lines.Count - 1]
     $parsed = $jsonLine | ConvertFrom-Json -ErrorAction Stop
+    if ($parsed.PSObject.Properties['quickCheck'] -and [string]$parsed.quickCheck -ne 'ok') {
+      $result.error = 'temp DB copy failed quick_check: ' + [string]$parsed.quickCheck
+      return $result
+    }
     $openMap = [ordered]@{}
     foreach ($row in @($parsed.openByEntry)) {
       if ($null -ne $row -and $null -ne $row.entry) {
@@ -829,7 +861,7 @@ const D=require(process.argv[2]);const db=new D(process.argv[3],{readonly:true,f
       if ($null -ne $pidVal -and [int]::TryParse([string]$pidVal, [ref]$pidInt)) { $openCliPids += $pidInt }
     }
     $result.openCliPids = @($openCliPids)
-    $anysearchPidSet = New-PidSet (@($AnsCjsList) + @($AnsMcpList))
+    $anysearchPidSet = if ($null -ne $AnysearchProcs) { New-PidSet @($AnysearchProcs) } else { New-PidSet (@($AnsCjsList) + @($AnsMcpList)) }
     $matches = @($openCliPids | Where-Object { $anysearchPidSet.ContainsKey([int]$_) })
     $result.cliOpenMatchesAnysearch = $matches.Count
     $result.available = $true
@@ -963,7 +995,9 @@ function Get-Ports($Discovery, $ServerJson) {
       if (-not $portSet.ContainsKey($port)) { continue }
       if ($lines -notcontains $t) { $lines += $t }
     }
-  } catch { }
+  } catch {
+    $script:Warnings += ('netstat failed: ' + $_.Exception.Message)
+  }
   return @($lines | Sort-Object)
 }
 
@@ -984,6 +1018,7 @@ function Get-Snapshot($AnsDir, $NOverride, $CachedProcessRecords) {
     $oneMcpRaw = @(Get-CimInstance Win32_Process -Filter "Name LIKE '1mcp%' OR CommandLine LIKE '%1mcp%'")
     $oneMcpRaw = @($oneMcpRaw | Where-Object { $null -ne $_ -and (Test-OneMcpProcess $_) })
   } catch {
+    $script:Warnings += ('1mcp query failed: ' + $_.Exception.Message)
     $oneMcpRaw = @()
   }
 
@@ -1140,12 +1175,12 @@ function Get-Snapshot($AnsDir, $NOverride, $CachedProcessRecords) {
 
   $cmdWrapperCount = [int]$stats['cmdWrappers'].count
   $cmdWrapperPidSet = New-PidSet $cmdWrappers
-  $nonJamCjsPidSet = New-PidSet (@($ansCjsDaemon) + @($ansCjsHttp))
+  $nonJamCjsPidSet = New-PidSet (@($ansCjsDaemon) + @($ansCjsHttp) + @($ansCjsBridge))
   $ansCjsNotUnderCmd = @($ansCjsList | Where-Object {
     -not $cmdWrapperPidSet.ContainsKey([int]$_.ParentProcessId) -and -not $nonJamCjsPidSet.ContainsKey([int]$_.ProcessId)
   })
   $directEntryNotUnderCmd = @($directMcpEntryList | Where-Object { -not $cmdWrapperPidSet.ContainsKey([int]$_.proc.ParentProcessId) })
-  $directBridgeNotUnderCmd = @($ansMcpBridgeUnpaired | Where-Object { -not $cmdWrapperPidSet.ContainsKey([int]$_.ParentProcessId) })
+  $directBridgeNotUnderCmd = @(@($ansCjsBridge) + @($ansMcpBridgeUnpaired) | Where-Object { -not $cmdWrapperPidSet.ContainsKey([int]$_.ParentProcessId) })
 
   if ($null -ne $NOverride) {
     $n = [int]$NOverride
@@ -1375,7 +1410,8 @@ function Get-Snapshot($AnsDir, $NOverride, $CachedProcessRecords) {
     $processRecords = $CachedProcessRecords
   } else {
     try {
-      $processRecords = Get-ProcessRecords $AnsDir $ansCjsList $ansMcpAll ($static.node.nodePath)
+      $anysearchProcs = @($mcpEntryList) + @($mcpBridgeList) + @($mcpDaemonList) + @($ansMcpPaired)
+      $processRecords = Get-ProcessRecords $AnsDir $ansCjsList $ansMcpAll ($static.node.nodePath) $anysearchProcs
     } catch {
       $processRecords = New-ProcessRecordsResult
       $processRecords.error = $_.Exception.Message
@@ -1401,22 +1437,9 @@ function Get-Snapshot($AnsDir, $NOverride, $CachedProcessRecords) {
 
   $notes = @(
     'n is the jam count N: -N override when given; otherwise cmdWrappers + ansCjsMcp not under a cmd wrapper + direct host mcpEntry + direct host mcpBridge (see nBreakdown).',
-    'daemonCmdWrappers counts cmd.exe wrappers around --daemon processes; they are included in anysearch totals but not in n.',
-    'perJam.ansCjsPrivateMB uses ansCjsMcpWithChild (legacy wrapper) so it does not double count ansCjsMcpInProcess, which is counted in mcpEntry.',
-    'entries.totalWsMB/totalPrivMB include cmd + node + legacy ans-mcp child (when present).',
-    'processRecords is read from a temp copy of ANS_DB_PATH or ~/.ans/ans.db (read-only); stale rows and PID reuse mean it is NOT a process count.',
-    'processRecords is queried once per run after the first successful query and reused for later samples; failed queries are retried on the next sample.',
-    'top-level n is from the first sample; median/min/max aggregate anysearch and counts, and their perJam values divide by the first sample n (see perJamN; null when n is 0).',
-    'when n is 0, perJam values are null in both single-sample and aggregate output; aggregate perJamN is also null.',
-    'top-level warnings is the unique union of per-sample warnings.',
-    'perJam.processCount uses 2 decimals; other perJam values use 1 decimal.',
-    'when sampleCount is less than samplesRequested, median/min/max use the successful samples only and sampleErrors lists the failures.',
-    'httpStandalone processes are listed in httpStandalone, not in entries.',
-    'pidAlive is a coarse liveness check; Windows PID reuse means it may not be the same process.',
-    'serverJsonError distinguishes a missing server.json from a parse failure.',
-    'nWarning is separate from warnings and is only set when n is 0.',
-    'processRecordsIssues is a human-summary line that collects each sample processRecords error/cleanupWarning; it is not a JSON field.',
-    'warnings lists non-fatal lookup failures (for example parent process CIM lookups).',
+    'perJam values divide by the first sample n (see perJamN; null when n is 0); processCount uses 2 decimals, other perJam values use 1 decimal.',
+    'processRecords is read from a temp copy of ANS_DB_PATH or ~/.ans/ans.db; stale rows and PID reuse mean it is not a process count.',
+    'warnings lists non-fatal lookup failures; top-level warnings is the unique union of per-sample warnings.',
     'Private memory (PrivatePageCount) is the primary metric; working set (WorkingSetSize) is auxiliary and can be trimmed by Windows.'
   )
 
@@ -1545,6 +1568,14 @@ function Write-HumanSummary($Result, [string]$OutPath, [int]$Interval) {
     $lines += 'samples=' + $Result.sampleCount + ' requested=' + $Result.samplesRequested + ' intervalMs=' + $Interval
     $lines += 'n=' + $Result.n + ' (' + $Result.nSource + ') breakdown=' + ($Result.nBreakdown | ConvertTo-Json -Compress -Depth 4)
     if ($Result.nWarning) { $lines += 'nWarning: ' + $Result.nWarning }
+    if ($Result.buildInfo) {
+      $lines += 'buildInfo: version=' + $Result.buildInfo.version + ' commit=' + $Result.buildInfo.commit + ' builtAt=' + $Result.buildInfo.builtAt + ' path=' + $Result.buildInfo.path
+    } else {
+      $lines += 'buildInfo: null (' + $Result.buildInfoError + ')'
+    }
+    $lines += 'repoCommit=' + $(if ($Result.repoCommit) { $Result.repoCommit } else { 'null' })
+    $lines += 'node=' + $(if ($Result.node.version) { $Result.node.version } else { 'null' }) + ' path=' + $(if ($Result.node.nodePath) { $Result.node.nodePath } else { 'null' })
+    $lines += 'os: version=' + $Result.os.version + ' build=' + $Result.os.build + ' arch=' + $Result.os.processorArchitecture + ' powershell=' + $Result.os.powershellVersion
     $lines += 'median: ' + ($Result.median | ConvertTo-Json -Compress -Depth 6)
     $lines += 'min: ' + ($Result.min | ConvertTo-Json -Compress -Depth 6)
     $lines += 'max: ' + ($Result.max | ConvertTo-Json -Compress -Depth 6)
@@ -1561,6 +1592,11 @@ function Write-HumanSummary($Result, [string]$OutPath, [int]$Interval) {
       }
     }
     if ($prIssues.Count -gt 0) { $lines += 'processRecordsIssues: ' + (($prIssues | ForEach-Object { ([string]$_ -replace '\s+', ' ') }) -join '; ') }
+    $firstPr = if ($Result.samples -and @($Result.samples).Count -gt 0) { $Result.samples[0].processRecords } else { $null }
+    if ($firstPr) {
+      $lines += 'processRecords: available=' + $firstPr.available + ' dbPath=' + $(if ($firstPr.dbPath) { $firstPr.dbPath } else { 'null' }) + ' error=' + $(if ($firstPr.error) { $firstPr.error } else { 'null' })
+    }
+    if ($Result.serverJsonError) { $lines += 'serverJsonError: ' + $Result.serverJsonError }
     $lines += 'warnings: ' + @($Result.warnings).Count
   } else {
     $lines += 'capturedAt=' + $Result.capturedAt
@@ -1590,7 +1626,7 @@ function Write-HumanSummary($Result, [string]$OutPath, [int]$Interval) {
     $prCliMatch = if ($null -ne $pr.cliOpenMatchesAnysearch) { $pr.cliOpenMatchesAnysearch } else { 'null' }
     $lines += 'processRecords: available=' + $pr.available + ' dbPath=' + $(if ($pr.dbPath) { $pr.dbPath } else { 'null' }) + ' openByEntry=' + $prOpen + ' mcpOpen=' + $prMcpOpen + ' mcpEnded=' + $prMcpEnded + ' totalRows=' + $prTotal + ' cliOpenMatchesAnysearch=' + $prCliMatch + $prError + $prCleanup
     $lines += 'discovery: dir=' + $Result.discovery.dir + ' exists=' + $Result.discovery.exists + ' files=' + @($Result.discovery.files).Count
-    $sj = if ($Result.serverJson) { $Result.serverJson | ConvertTo-Json -Compress -Depth 4 } else { 'null' }
+    $sj = if ($null -ne $Result.serverJson) { $Result.serverJson | ConvertTo-Json -Compress -Depth 4 } else { 'null' }
     $sjAlive = if ($null -ne $Result.serverJsonPidAlive) { $Result.serverJsonPidAlive } else { 'null' }
     $sjError = if ($Result.serverJsonError) { ' error=' + $Result.serverJsonError } else { '' }
     $lines += 'serverJson: ' + $sj + ' pidAlive=' + $sjAlive + $sjError
@@ -1684,6 +1720,18 @@ try {
   }
   if ($sampleErrors.Count -gt 0) {
     [Console]::Error.WriteLine('collect-mcp-processes: ' + $sampleErrors.Count + ' sample(s) failed')
+    $exitCode = 1
+  }
+  $cleanupWarnings = @()
+  if ($result.PSObject.Properties['samples']) {
+    foreach ($s in @($result.samples)) {
+      if ($s.processRecords -and $s.processRecords.cleanupWarning) { $cleanupWarnings += [string]$s.processRecords.cleanupWarning }
+    }
+  } elseif ($result.PSObject.Properties['processRecords'] -and $result.processRecords.cleanupWarning) {
+    $cleanupWarnings += [string]$result.processRecords.cleanupWarning
+  }
+  if ($cleanupWarnings.Count -gt 0) {
+    [Console]::Error.WriteLine('collect-mcp-processes: temp DB copy cleanup failed: ' + ($cleanupWarnings -join '; '))
     $exitCode = 1
   }
 } catch {

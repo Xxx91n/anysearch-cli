@@ -23,20 +23,23 @@ function Get-CimInstance {
     return [pscustomobject]@{ Caption = 'Mock Windows'; Version = '10.0.0'; BuildNumber = '1'; OSArchitecture = '64-bit' }
   }
   if ($ClassName -eq 'Win32_Process') {
-    if ($Filter -match "Name='node.exe' OR Name='cmd.exe' OR Name='Capy.exe'") {
+    if ($Filter -match 'ProcessId=(\d+)') {
+      $target = [int]$Matches[1]
+      return @($global:FakeProcs | Where-Object { $_.ProcessId -eq $target })
+    }
+    if ($Filter -match "Name='node.exe'") {
       # Get-Snapshot runs this main Win32_Process query once per sample; sample-failure fails the second sample.
       $global:MainQueryCount += 1
       if ($global:Scenario -eq 'sample-failure' -and $global:MainQueryCount -ge 2) {
         throw 'simulated CIM failure'
       }
+      if ($global:Scenario -eq 'sample-n-change' -and $global:MainQueryCount -ge 2) {
+        return @($global:FakeProcs | Where-Object { $_.Name -in @('node.exe', 'cmd.exe', 'Capy.exe') -and $_.ProcessId -notin @(200, 201) })
+      }
       return @($global:FakeProcs | Where-Object { $_.Name -in @('node.exe', 'cmd.exe', 'Capy.exe') })
     }
     if ($Filter -match '1mcp') {
       return @($global:FakeProcs | Where-Object { $_.Name -like '1mcp*' -or ($_.CommandLine -and $_.CommandLine -match '1mcp') })
-    }
-    if ($Filter -match 'ProcessId=(\d+)') {
-      $target = [int]$Matches[1]
-      return @($global:FakeProcs | Where-Object { $_.ProcessId -eq $target })
     }
     throw ('[' + $global:Scenario + '] unexpected Win32_Process filter: ' + $Filter)
   }
@@ -57,9 +60,15 @@ function Get-Process {
 
 function Get-Command {
   param([string]$Name, [string]$CommandType, $ErrorAction)
-  if ($Name -eq 'node') { return [pscustomobject]@{ Source = 'C:\Mock\node.exe' } }
+  if ($Name -eq 'node') { return $null }
   if ($Name -eq 'npm') { return $null }
   throw ('[' + $global:Scenario + '] unexpected Get-Command: ' + $Name)
+}
+
+function git {
+  param([Parameter(ValueFromRemainingArguments = $true)]$Rest)
+  $global:LASTEXITCODE = 0
+  return 'mockcommit'
 }
 
 $capy = New-FakeProc 'Capy.exe' 1 0 '"C:\Capy\Capy.exe"' 200 250
@@ -202,22 +211,39 @@ switch ($Scenario) {
       (New-FakeProc 'node.exe' 101 100 $ansCjs 10 67)
     )
   }
+  'sample-n-change' {
+    $global:FakeProcs = @(
+      $capy,
+      (New-FakeProc 'cmd.exe' 100 1 $cmdLine 1 2.5),
+      (New-FakeProc 'node.exe' 101 100 $ansCjs 10 67),
+      (New-FakeProc 'cmd.exe' 200 1 $cmdLine 1 2.5),
+      (New-FakeProc 'node.exe' 201 200 $ansCjs 10 67)
+    )
+  }
+  'bridge-cjs-direct' {
+    $global:FakeProcs = @(
+      $capy,
+      (New-FakeProc 'node.exe' 101 1 ($ansCjs + ' --bridge') 10 30)
+    )
+  }
   default { throw "unknown scenario: $Scenario" }
 }
 
-$tempHome = $null
+$tempHome = Join-Path ([System.IO.Path]::GetTempPath()) ('ans-measure-mock-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $tempHome -Force | Out-Null
 $oldUserProfile = $env:USERPROFILE
 $oldHome = $env:HOME
 $oldAppData = $env:APPDATA
+$oldAnsDbPath = $env:ANS_DB_PATH
+$env:USERPROFILE = $tempHome
+$env:HOME = $tempHome
+$env:APPDATA = $tempHome
+$env:ANS_DB_PATH = Join-Path $tempHome 'no-such-ans.db'
 if ($Scenario -eq 'ports-url') {
-  $tempHome = Join-Path ([System.IO.Path]::GetTempPath()) ('ans-measure-mock-' + [guid]::NewGuid().ToString('N'))
   $mcpDir = Join-Path $tempHome '.ans\mcp'
   New-Item -ItemType Directory -Path $mcpDir -Force | Out-Null
   [System.IO.File]::WriteAllText((Join-Path $mcpDir 'default.json'), '{"url":"localhost:3101"}')
   [System.IO.File]::WriteAllText((Join-Path $tempHome '.ans\server.json'), '{"url":"http://localhost:3102"}')
-  $env:USERPROFILE = $tempHome
-  $env:HOME = $tempHome
-  $env:APPDATA = $tempHome
 }
 
 $code = 0
@@ -235,6 +261,7 @@ try {
     if ($null -ne $oldUserProfile) { $env:USERPROFILE = $oldUserProfile } else { Remove-Item Env:\USERPROFILE -ErrorAction SilentlyContinue }
     if ($null -ne $oldHome) { $env:HOME = $oldHome } else { Remove-Item Env:\HOME -ErrorAction SilentlyContinue }
     if ($null -ne $oldAppData) { $env:APPDATA = $oldAppData } else { Remove-Item Env:\APPDATA -ErrorAction SilentlyContinue }
+    if ($null -ne $oldAnsDbPath) { $env:ANS_DB_PATH = $oldAnsDbPath } else { Remove-Item Env:\ANS_DB_PATH -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $tempHome -Recurse -Force -ErrorAction SilentlyContinue
   }
 }

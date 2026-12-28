@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
@@ -24,10 +25,11 @@ function runMock(scenario, extra = "") {
   return JSON.parse(res.stdout);
 }
 
-function runScript(args) {
+function runScript(args, env) {
   return spawnSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", SCRIPT, ...args], {
     encoding: "utf8",
     maxBuffer: 16 * 1024 * 1024,
+    env: env ? { ...process.env, ...env } : process.env,
   });
 }
 
@@ -114,6 +116,15 @@ test("http standalone processes are excluded from anysearch", { skip }, () => {
   assert.equal(j.anysearch.processCount, 0);
   assert.equal(j.anysearch.perJam.privateMB, null);
   assert.equal(j.anysearch.perJam.processCount, null);
+});
+
+test("direct ans.cjs bridge counts in directBridge and not ansCjsNotUnderCmd", { skip }, () => {
+  const j = runMock("bridge-cjs-direct");
+  assert.equal(j.n, 1);
+  assert.equal(j.counts.mcpBridge, 1);
+  assert.equal(j.nBreakdown.directBridge, 1);
+  assert.equal(j.nBreakdown.ansCjsNotUnderCmd, 0);
+  assert.equal(j.anysearch.processCount, 1);
 });
 
 test("daemon cjs processes are counted as daemons", { skip }, () => {
@@ -207,6 +218,15 @@ test("negative numeric option values reach range validation while non-numeric on
   assert.match(neg.stderr, /-Samples must be >= 1/);
 });
 
+test("multi-sample perJam divides by the first sample n", { skip }, () => {
+  const j = runMock("sample-n-change", "-Samples 2 -IntervalMs 0");
+  assert.equal(j.sampleCount, 2);
+  assert.equal(j.samples[0].n, 2);
+  assert.equal(j.samples[1].n, 1);
+  assert.equal(j.median.perJamN, 2);
+  assert.equal(j.median.anysearch.perJam.privateMB, 52.1);
+});
+
 test("multi-sample output has median/min/max and no n inside aggregates", { skip }, () => {
   const j = runMock("phase1-cmd", "-Samples 2 -IntervalMs 0 -N 10");
   assert.equal(j.sampleCount, 2);
@@ -225,6 +245,49 @@ test("help goes to stdout and -Json -Help keeps stdout empty", { skip }, () => {
   assert.equal(jsonHelp.status, 0);
   assert.equal(jsonHelp.stdout, "");
   assert.match(jsonHelp.stderr, /Usage:/);
+});
+
+test("-OutJson refuses ~/.ans and writes UTF-8 without BOM elsewhere", { skip }, () => {
+  const home = process.env.USERPROFILE;
+  assert.ok(home, "USERPROFILE is set on Windows");
+  const blocked = path.join(home, ".ans", "collect-mcp-processes-test.json");
+  const blockedRes = runScript(["-OutJson", blocked]);
+  assert.equal(blockedRes.status, 2, blockedRes.stderr || blockedRes.stdout);
+  assert.match(blockedRes.stderr, /refusing to write inside ~\/\.ans/);
+  assert.equal(existsSync(blocked), false);
+  const dir = mkdtempSync(path.join(tmpdir(), "ans-measure-test-"));
+  try {
+    const out = path.join(dir, "snapshot.json");
+    const res = runScript(["-OutJson", out]);
+    assert.equal(res.status, 0, res.stderr || res.stdout);
+    const bytes = readFileSync(out);
+    assert.notEqual(bytes[0], 0xef);
+    assert.notEqual(bytes[1], 0xbb);
+    assert.notEqual(bytes[2], 0xbf);
+    const j = JSON.parse(bytes.toString("utf8"));
+    assert.equal(typeof j.n, "number");
+    assert.equal(existsSync(out + ".tmp"), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("-OutJson rejects a junction that resolves inside ~/.ans", { skip }, () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "ans-measure-junction-"));
+  try {
+    const home = path.join(dir, "home");
+    const ansDir = path.join(home, ".ans");
+    mkdirSync(ansDir, { recursive: true });
+    const link = path.join(home, "link");
+    symlinkSync(ansDir, link, "junction");
+    const out = path.join(link, "snapshot.json");
+    const res = runScript(["-OutJson", out], { USERPROFILE: home, HOME: home, APPDATA: home });
+    assert.equal(res.status, 2, res.stderr || res.stdout);
+    assert.match(res.stderr, /refusing to write inside ~\/\.ans/);
+    assert.equal(existsSync(path.join(ansDir, "snapshot.json")), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("script and mock stay ASCII-only", () => {

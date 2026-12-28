@@ -28,7 +28,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\collect-mcp-processe
 
 | 参数 | 作用 |
 |---|---|
-| `-OutJson <path>` | 把完整 JSON 写到这个文件；先写同目录 `.tmp` 再替换，避免写坏旧文件。这是脚本唯一持久写出的文件（`process_records` 的临时副本查完就删） |
+| `-OutJson <path>` | 把完整 JSON 写到这个文件；先写同目录 `.tmp` 再替换，避免写坏旧文件。路径会先解析 junction/符号链接，解析后落在 `~/.ans` 里就拒绝。这是脚本唯一持久写出的文件（`process_records` 的临时副本查完就删） |
 | `-Samples <n>` | 连续采 n 次，默认 1；大于 1 时输出里多 `samples`、`median`、`min`、`max` |
 | `-IntervalMs <ms>` | 两次采样之间隔多久，默认 1000 毫秒 |
 | `-N <jams>` | 手动指定 jam 数 N；共享 child（Phase 2c）或进程数对不上 jam 数时用 |
@@ -38,8 +38,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\collect-mcp-processe
 退出码：
 
 - `0`：跑完（带 `-OutJson` 时 JSON 已经写好）。
-- `2`：参数不对（比如 `-Samples` 或 `-N` 不是正整数、`-IntervalMs` 是负数、有不认识的参数、该给路径的地方没给），或者不是 Windows，或者 `-OutJson` 指到 `~/.ans` 里 / 父目录不存在。
-- `1`：跑的过程中出错，比如输出文件写不了、查进程表失败；多采样时如果后面的某次采样失败，已成功的样本仍会写出，`sampleErrors` 记原因，退出码也是 1。
+- `2`：参数不对（比如 `-Samples` 或 `-N` 不是正整数、`-IntervalMs` 是负数、有不认识的参数、该给路径的地方没给），或者不是 Windows，或者 `-OutJson` 指到 `~/.ans` 里（包括通过 junction/符号链接解析进去）/ 父目录不存在。
+- `1`：跑的过程中出错，比如输出文件写不了、查进程表失败、`process_records` 的临时副本删不掉；多采样时如果后面的某次采样失败，已成功的样本仍会写出，`sampleErrors` 记原因，退出码也是 1。
 
 不带 `-OutJson` 也不带 `-Json` 时，只往 stdout 打一段给人看的摘要。
 
@@ -51,7 +51,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\collect-mcp-processe
 |---|---|
 | `capturedAt` | 这次采样的时间（ISO 8601，带时区）。 |
 | `n` / `nSource` / `nBreakdown` / `nWarning` | `n` 是当前 jam 数 N；`nSource` 是 `derived`（按进程算）或 `override`（`-N` 指定）；`nBreakdown` 记各项计数；`nWarning` 在 `n` 为 0 时提示用 `-N <jams>` 指定。 |
-| `commit` / `buildInfo` / `buildInfoError` / `repoCommit` | 这次跑的是哪个版本：commit、build-info、读不到 build-info 时的原因、仓库 commit。 |
+| `commit` / `buildInfo` / `buildInfoError` / `repoCommit` | 这次跑的是哪个版本：commit、build-info、读不到 build-info 时的原因、仓库 commit。多个安装目录的 build-info 版本不一致时，`warnings` 里会列出冲突。 |
 | `node` / `os` | 本机 Node 版本和操作系统版本。 |
 | `counts` | 各类进程的数量（`cmdWrappers`、`daemonCmdWrappers`、`mcpEntry`、`mcpBridge`、`mcpDaemon`、`ansMcpPaired` 等）。`daemonCmdWrappers` 是 `--daemon` 外面的 cmd 壳，算进 anysearch 总量但不计入 `n`。 |
 | `sums` / `averages` | 各类进程的内存合计和平均（MB），私有内存和工作集分开。 |
@@ -63,13 +63,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\collect-mcp-processe
 | `bridges` | 薄桥进程（`ans-mcp --bridge`）的列表，每个的 pid、父进程和内存。 |
 | `standalone` | 单独起的 `ans-mcp`（探针或手工起的），不计入 anysearch。 |
 | `httpStandalone` | 单独起的 HTTP `ans-mcp`（`--transport http` 不带 `--daemon`）明细，不计入 anysearch。 |
-| `processRecords` | 只读查 `ANS_DB_PATH`（没设就查 `~/.ans/ans.db`）的 `process_records`；先把库和 `-wal`/`-shm` 复制到临时目录再用只读连接查，查完删掉临时副本，不在 `~/.ans` 里写东西。`-Samples` 大于 1 时第一次查成功后复用，失败会在下一次采样重试；复制时如果源库正在写会重试一次，仍不一致会在 `note` 里提示。`cleanupWarning` 是临时副本删不掉时的残留路径。`cliOpenMatchesAnysearch` 是 open 的 `entry=cli` 行里 pid 属于当前 anysearch MCP 进程的行数（Phase 1 起应为 0）。只用来交叉核对，不能当进程数。人类摘要里的 `processRecordsIssues` 只是汇总各 sample 的 `error`/`cleanupWarning`，不是 JSON 字段。 |
+| `processRecords` | 只读查 `ANS_DB_PATH`（没设就查 `~/.ans/ans.db`）的 `process_records`；先把库和 `-wal`/`-shm` 复制到临时目录，用只读连接跑 `PRAGMA quick_check` 再查，查完删掉临时副本，不在 `~/.ans` 里写东西。`-Samples` 大于 1 时第一次查成功后复用，失败会在下一次采样重试；复制时如果源库正在写会重试一次，仍不一致会在 `note` 里提示；`quick_check` 不通过时 `available=false` 并在 `error` 里写原因。`cleanupWarning` 是临时副本删不掉时的残留路径，出现时脚本退出码为 1。`cliOpenMatchesAnysearch` 是 open 的 `entry=cli` 行里 pid 属于当前 anysearch MCP 进程（不含 standalone / httpStandalone）的行数（Phase 1 起应为 0）。只用来交叉核对，不能当进程数。人类摘要里的 `processRecordsIssues` 只是汇总各 sample 的 `error`/`cleanupWarning`，不是 JSON 字段。 |
 | `discovery` | `~/.ans/mcp/*.json` 发现文件的内容，每个 domain 一个（Phase 2a 之后才有）。 |
 | `serverJson` / `serverJsonPidAlive` / `serverJsonError` | `~/.ans/server.json` 的内容、里面那个 pid 现在是否还活着（粗判，Windows PID 可能复用），以及读文件或解析失败时的原因。 |
 | `ports` | 端口监听情况（3001、33333 等）；只算本地地址列里 `LISTENING` 的 TCP 和绑定的 UDP，不把连出去的对端端口算进来。发现文件或 `server.json` 里的 URL 会补进候选端口：没写 scheme 的按 `http://` 解析，显式写了 scheme 的默认端口（80/443）不加。 |
 | `capyMain` | Capy 主进程的 pid、启动时间和内存。 |
 | `nodeAll` | 全机 `node.exe` 的数量、工作集合计和私有内存合计（用来核对构成）。 |
-| `warnings` | 不影响快照的查询失败记录（比如查父进程 CIM 失败），正常是空数组。 |
+| `warnings` | 不影响快照的查询失败记录（比如查父进程 CIM、1mcp、netstat 失败，或多个 build-info 版本冲突），正常是空数组。 |
 | `samples` / `median` / `min` / `max` / `sampleCount` / `samplesRequested` / `sampleErrors` / `intervalMs` | 只有 `-Samples` 大于 1 才有：顶层是元数据 + `samples`（每次采样一个完整快照，字段同上）+ `median` / `min` / `max`（`anysearch` 和 `counts` 关键数字的中位数、最小值和最大值，不含 `n`；里面的 `perJam` 统一除以第一次采样的 `n`，`perJamN` 记这个 `n`，`n` 为 0 时单样本和聚合里的 `perJam` 值都是 `null`，聚合里的 `perJamN` 也是 `null`；`perJam.processCount` 保留 2 位小数，其它 `perJam` 保留 1 位）+ `sampleCount`（成功采样数）/ `samplesRequested`（请求采样数）/ `sampleErrors`（失败采样原因列表）/ `intervalMs`。成功样本数少于请求数时，`median`/`min`/`max` 只基于成功样本算。 |
 | `notes` | 口径备注：`n` 怎么算、`perJam` 怎么算、`process_records` 为什么不能当进程数等。 |
 
