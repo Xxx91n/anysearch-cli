@@ -282,7 +282,7 @@ if ($Scenario -eq 'process-records') {
     [System.IO.File]::WriteAllText((Join-Path $cliRoot 'package.json'), '{"name":"@anysearch-cli/cli"}')
     $bsDir = Join-Path $cliRoot 'node_modules\better-sqlite3'
     New-Item -ItemType Directory -Path (Split-Path -Parent $bsDir) -Force | Out-Null
-    cmd /c mklink /J $bsDir $env:ANS_MOCK_BETTER_SQLITE | Out-Null
+    New-Item -ItemType Junction -Path $bsDir -Target $env:ANS_MOCK_BETTER_SQLITE -Force | Out-Null
   }
 }
 

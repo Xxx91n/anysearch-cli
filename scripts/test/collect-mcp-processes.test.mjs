@@ -16,10 +16,14 @@ const skip = process.platform !== "win32" ? "Windows-only PowerShell measurement
 function runMockRaw(scenario, extra = "", env) {
   const args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", MOCK, "-Scenario", scenario];
   if (extra) args.push("-Extra", extra);
+  const baseEnv = { ...process.env };
+  delete baseEnv.ANS_MOCK_NODE;
+  delete baseEnv.ANS_MOCK_DB;
+  delete baseEnv.ANS_MOCK_BETTER_SQLITE;
   return spawnSync("powershell.exe", args, {
     encoding: "utf8",
     maxBuffer: 16 * 1024 * 1024,
-    env: env ? { ...process.env, ...env } : process.env,
+    env: env ? { ...baseEnv, ...env } : baseEnv,
   });
 }
 
@@ -48,6 +52,29 @@ function findBetterSqlite() {
     candidates.push(path.join(npmRoot.stdout.trim(), "@anysearch-cli", "cli", "node_modules", "better-sqlite3"));
   }
   return candidates.find((candidate) => existsSync(path.join(candidate, "package.json"))) ?? null;
+}
+
+function makeProcessRecordsDb(dir, rows) {
+  const betterSqlite = findBetterSqlite();
+  if (!betterSqlite) return null;
+  const home = path.join(dir, "home");
+  const cliRoot = path.join(home, "npm", "node_modules", "@anysearch-cli", "cli");
+  mkdirSync(cliRoot, { recursive: true });
+  writeFileSync(path.join(cliRoot, "package.json"), JSON.stringify({ name: "@anysearch-cli/cli" }));
+  const bsDir = path.join(cliRoot, "node_modules", "better-sqlite3");
+  mkdirSync(path.dirname(bsDir), { recursive: true });
+  symlinkSync(betterSqlite, bsDir, "junction");
+  const dbPath = path.join(dir, "ans.db");
+  const Database = createRequire(import.meta.url)(betterSqlite);
+  const db = new Database(dbPath);
+  try {
+    db.exec("CREATE TABLE process_records (entry TEXT, pid INTEGER, started_at TEXT, ended_at TEXT)");
+    const insert = db.prepare("INSERT INTO process_records VALUES (?, ?, ?, ?)");
+    for (const row of rows) insert.run(...row);
+  } finally {
+    db.close();
+  }
+  return { betterSqlite, home, dbPath };
 }
 
 test("phase 0 cmd wrappers count pairs and per-jam memory", { skip }, () => {
@@ -321,30 +348,18 @@ test("multiple build-info versions warn in every sample", { skip }, () => {
 });
 
 test("processRecords reads a temp DB copy and reports open rows", { skip }, (t) => {
-  const betterSqlite = findBetterSqlite();
-  if (!betterSqlite) {
-    t.skip("better-sqlite3 not installed");
-    return;
-  }
   const dir = mkdtempSync(path.join(tmpdir(), "ans-measure-db-"));
   try {
-    const home = path.join(dir, "home");
-    const cliRoot = path.join(home, "npm", "node_modules", "@anysearch-cli", "cli");
-    mkdirSync(cliRoot, { recursive: true });
-    writeFileSync(path.join(cliRoot, "package.json"), JSON.stringify({ name: "@anysearch-cli/cli" }));
-    const bsDir = path.join(cliRoot, "node_modules", "better-sqlite3");
-    mkdirSync(path.dirname(bsDir), { recursive: true });
-    symlinkSync(betterSqlite, bsDir, "junction");
-    const dbPath = path.join(dir, "ans.db");
-    const Database = createRequire(import.meta.url)(betterSqlite);
-    const db = new Database(dbPath);
-    db.exec("CREATE TABLE process_records (entry TEXT, pid INTEGER, started_at TEXT, ended_at TEXT)");
-    const insert = db.prepare("INSERT INTO process_records VALUES (?, ?, ?, ?)");
-    insert.run("cli", 1234, "2026-01-01T00:00:00Z", null);
-    insert.run("mcp", 5678, "2026-01-01T00:00:00Z", null);
-    insert.run("mcp", 5679, "2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z");
-    db.close();
-    const res = runScript(["-Json"], { USERPROFILE: home, HOME: home, APPDATA: home, ANS_DB_PATH: dbPath });
+    const setup = makeProcessRecordsDb(dir, [
+      ["cli", 1234, "2026-01-01T00:00:00Z", null],
+      ["mcp", 5678, "2026-01-01T00:00:00Z", null],
+      ["mcp", 5679, "2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"],
+    ]);
+    if (!setup) {
+      t.skip("better-sqlite3 not installed");
+      return;
+    }
+    const res = runScript(["-Json"], { USERPROFILE: setup.home, HOME: setup.home, APPDATA: setup.home, ANS_DB_PATH: setup.dbPath });
     assert.equal(res.status, 0, res.stderr || res.stdout);
     const j = JSON.parse(res.stdout);
     assert.equal(j.processRecords.available, true);
@@ -359,31 +374,19 @@ test("processRecords reads a temp DB copy and reports open rows", { skip }, (t) 
 });
 
 test("processRecords reports quick_check failure on a corrupt temp DB copy", { skip }, (t) => {
-  const betterSqlite = findBetterSqlite();
-  if (!betterSqlite) {
-    t.skip("better-sqlite3 not installed");
-    return;
-  }
   const dir = mkdtempSync(path.join(tmpdir(), "ans-measure-corrupt-"));
   try {
-    const home = path.join(dir, "home");
-    const cliRoot = path.join(home, "npm", "node_modules", "@anysearch-cli", "cli");
-    mkdirSync(cliRoot, { recursive: true });
-    writeFileSync(path.join(cliRoot, "package.json"), JSON.stringify({ name: "@anysearch-cli/cli" }));
-    const bsDir = path.join(cliRoot, "node_modules", "better-sqlite3");
-    mkdirSync(path.dirname(bsDir), { recursive: true });
-    symlinkSync(betterSqlite, bsDir, "junction");
-    const dbPath = path.join(dir, "ans.db");
-    const Database = createRequire(import.meta.url)(betterSqlite);
-    const db = new Database(dbPath);
-    db.exec("CREATE TABLE process_records (entry TEXT, pid INTEGER, started_at TEXT, ended_at TEXT)");
-    const insert = db.prepare("INSERT INTO process_records VALUES (?, ?, ?, ?)");
-    for (let i = 0; i < 2000; i++) insert.run("cli", i, "2026-01-01T00:00:00Z", null);
-    db.close();
-    const bytes = readFileSync(dbPath);
+    const rows = [];
+    for (let i = 0; i < 2000; i++) rows.push(["cli", i, "2026-01-01T00:00:00Z", null]);
+    const setup = makeProcessRecordsDb(dir, rows);
+    if (!setup) {
+      t.skip("better-sqlite3 not installed");
+      return;
+    }
+    const bytes = readFileSync(setup.dbPath);
     for (let i = 0; i < 64; i++) bytes[8192 + 100 + i] = 0xaa;
-    writeFileSync(dbPath, bytes);
-    const res = runScript(["-Json"], { USERPROFILE: home, HOME: home, APPDATA: home, ANS_DB_PATH: dbPath });
+    writeFileSync(setup.dbPath, bytes);
+    const res = runScript(["-Json"], { USERPROFILE: setup.home, HOME: setup.home, APPDATA: setup.home, ANS_DB_PATH: setup.dbPath });
     assert.equal(res.status, 0, res.stderr || res.stdout);
     const j = JSON.parse(res.stdout);
     assert.equal(j.processRecords.available, false);
@@ -394,26 +397,21 @@ test("processRecords reports quick_check failure on a corrupt temp DB copy", { s
 });
 
 test("cliOpenMatchesAnysearch counts only anysearch processes", { skip }, (t) => {
-  const betterSqlite = findBetterSqlite();
-  if (!betterSqlite) {
-    t.skip("better-sqlite3 not installed");
-    return;
-  }
   const dir = mkdtempSync(path.join(tmpdir(), "ans-measure-cli-open-"));
   try {
-    const dbPath = path.join(dir, "ans.db");
-    const Database = createRequire(import.meta.url)(betterSqlite);
-    const db = new Database(dbPath);
-    db.exec("CREATE TABLE process_records (entry TEXT, pid INTEGER, started_at TEXT, ended_at TEXT)");
-    const insert = db.prepare("INSERT INTO process_records VALUES (?, ?, ?, ?)");
-    insert.run("cli", 100, "2026-01-01T00:00:00Z", null);
-    insert.run("cli", 101, "2026-01-01T00:00:00Z", null);
-    insert.run("cli", 999, "2026-01-01T00:00:00Z", null);
-    insert.run("mcp", 102, "2026-01-01T00:00:00Z", null);
-    db.close();
+    const setup = makeProcessRecordsDb(dir, [
+      ["cli", 100, "2026-01-01T00:00:00Z", null],
+      ["cli", 101, "2026-01-01T00:00:00Z", null],
+      ["cli", 999, "2026-01-01T00:00:00Z", null],
+      ["mcp", 102, "2026-01-01T00:00:00Z", null],
+    ]);
+    if (!setup) {
+      t.skip("better-sqlite3 not installed");
+      return;
+    }
     const j = runMock("process-records", "", {
-      ANS_MOCK_DB: dbPath,
-      ANS_MOCK_BETTER_SQLITE: betterSqlite,
+      ANS_MOCK_DB: setup.dbPath,
+      ANS_MOCK_BETTER_SQLITE: setup.betterSqlite,
       ANS_MOCK_NODE: process.execPath,
     });
     assert.equal(j.processRecords.available, true);
