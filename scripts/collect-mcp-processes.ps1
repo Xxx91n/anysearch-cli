@@ -119,7 +119,9 @@ function Resolve-FinalPath([string]$Path) {
           if ($item.PSObject.Properties['LinkType'] -and $item.LinkType -and $item.PSObject.Properties['Target'] -and $item.Target) {
             $target = [string]@($item.Target)[0]
             if (-not [System.IO.Path]::IsPathRooted($target)) { $target = Join-Path $built $target }
-            $built = [System.IO.Path]::GetFullPath($target)
+            $target = [System.IO.Path]::GetFullPath($target)
+            if (-not (Test-Path -LiteralPath $target)) { throw ('cannot resolve reparse point ' + $next + ' -> ' + $target) }
+            $built = $target
             $changed = $true
             continue
           }

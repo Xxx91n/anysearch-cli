@@ -13,14 +13,18 @@ const SCRIPT = path.join(ROOT, "scripts", "collect-mcp-processes.ps1");
 const MOCK = path.join(HERE, "collect-mcp-processes-mock.ps1");
 const skip = process.platform !== "win32" ? "Windows-only PowerShell measurement script" : false;
 
-function runMockRaw(scenario, extra = "") {
+function runMockRaw(scenario, extra = "", env) {
   const args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", MOCK, "-Scenario", scenario];
   if (extra) args.push("-Extra", extra);
-  return spawnSync("powershell.exe", args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+  return spawnSync("powershell.exe", args, {
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+    env: env ? { ...process.env, ...env } : process.env,
+  });
 }
 
-function runMock(scenario, extra = "") {
-  const res = runMockRaw(scenario, extra);
+function runMock(scenario, extra = "", env) {
+  const res = runMockRaw(scenario, extra, env);
   assert.equal(res.error, undefined, `mock ${scenario} could not spawn powershell.exe: ${res.error}`);
   assert.equal(res.status, 0, `mock ${scenario} failed (exit ${res.status}): ${res.stderr || res.stdout}`);
   return JSON.parse(res.stdout);
@@ -384,6 +388,55 @@ test("processRecords reports quick_check failure on a corrupt temp DB copy", { s
     const j = JSON.parse(res.stdout);
     assert.equal(j.processRecords.available, false);
     assert.match(j.processRecords.error, /quick_check|node query failed/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("cliOpenMatchesAnysearch counts only anysearch processes", { skip }, (t) => {
+  const betterSqlite = findBetterSqlite();
+  if (!betterSqlite) {
+    t.skip("better-sqlite3 not installed");
+    return;
+  }
+  const dir = mkdtempSync(path.join(tmpdir(), "ans-measure-cli-open-"));
+  try {
+    const dbPath = path.join(dir, "ans.db");
+    const Database = createRequire(import.meta.url)(betterSqlite);
+    const db = new Database(dbPath);
+    db.exec("CREATE TABLE process_records (entry TEXT, pid INTEGER, started_at TEXT, ended_at TEXT)");
+    const insert = db.prepare("INSERT INTO process_records VALUES (?, ?, ?, ?)");
+    insert.run("cli", 100, "2026-01-01T00:00:00Z", null);
+    insert.run("cli", 101, "2026-01-01T00:00:00Z", null);
+    insert.run("cli", 999, "2026-01-01T00:00:00Z", null);
+    insert.run("mcp", 102, "2026-01-01T00:00:00Z", null);
+    db.close();
+    const j = runMock("process-records", "", {
+      ANS_MOCK_DB: dbPath,
+      ANS_MOCK_BETTER_SQLITE: betterSqlite,
+      ANS_MOCK_NODE: process.execPath,
+    });
+    assert.equal(j.processRecords.available, true);
+    assert.equal(j.processRecords.cliOpenMatchesAnysearch, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("-OutJson rejects a dangling junction", { skip }, () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "ans-measure-dangling-"));
+  try {
+    const home = path.join(dir, "home");
+    mkdirSync(home, { recursive: true });
+    const target = path.join(dir, "target");
+    mkdirSync(target);
+    const link = path.join(home, "dangling");
+    symlinkSync(target, link, "junction");
+    rmSync(target, { recursive: true, force: true });
+    const out = path.join(link, "snapshot.json");
+    const res = runScript(["-OutJson", out], { USERPROFILE: home, HOME: home, APPDATA: home });
+    assert.equal(res.status, 2, res.stderr || res.stdout);
+    assert.match(res.stderr, /cannot resolve reparse point/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

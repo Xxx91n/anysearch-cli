@@ -38,7 +38,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\collect-mcp-processe
 退出码：
 
 - `0`：跑完（带 `-OutJson` 时 JSON 已经写好）。
-- `2`：参数不对（比如 `-Samples` 或 `-N` 不是正整数、`-IntervalMs` 是负数、有不认识的参数、该给路径的地方没给），或者不是 Windows，或者 `-OutJson` 指到 `~/.ans` 里（包括通过 junction/符号链接解析进去）/ 父目录不存在。
+- `2`：参数不对（比如 `-Samples` 或 `-N` 不是正整数、`-IntervalMs` 是负数、有不认识的参数、该给路径的地方没给），或者不是 Windows，或者 `-OutJson` 指到 `~/.ans` 里（包括通过 junction/符号链接解析进去，或断链的 reparse point）/ 父目录不存在。
 - `1`：跑的过程中出错，比如输出文件写不了、查进程表失败、`process_records` 的临时副本删不掉；多采样时如果后面的某次采样失败，已成功的样本仍会写出，`sampleErrors` 记原因，退出码也是 1。
 
 不带 `-OutJson` 也不带 `-Json` 时，只往 stdout 打一段给人看的摘要。

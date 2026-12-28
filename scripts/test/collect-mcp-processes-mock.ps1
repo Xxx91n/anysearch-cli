@@ -60,7 +60,10 @@ function Get-Process {
 
 function Get-Command {
   param([string]$Name, [string]$CommandType, $ErrorAction)
-  if ($Name -eq 'node') { return $null }
+  if ($Name -eq 'node') {
+    if ($env:ANS_MOCK_NODE) { return [pscustomobject]@{ Source = $env:ANS_MOCK_NODE } }
+    return $null
+  }
   if ($Name -eq 'npm') { return $null }
   throw ('[' + $global:Scenario + '] unexpected Get-Command: ' + $Name)
 }
@@ -229,6 +232,15 @@ switch ($Scenario) {
   'build-info-conflict' {
     $global:FakeProcs = @($capy)
   }
+  'process-records' {
+    $global:FakeProcs = @(
+      $capy,
+      (New-FakeProc 'cmd.exe' 100 1 $cmdLine 1 2.5),
+      (New-FakeProc 'node.exe' 101 100 $ansCjs 10 67),
+      (New-FakeProc 'node.exe' 102 101 $ansMcp 20 65),
+      (New-FakeProc 'node.exe' 999 5 $ansMcp 10 60)
+    )
+  }
   default { throw "unknown scenario: $Scenario" }
 }
 
@@ -257,11 +269,21 @@ if ($Scenario -eq 'build-info-conflict') {
   }
   [System.IO.File]::WriteAllText((Join-Path $rootA 'dist\build-info.json'), '{"version":"1.0.0","commit":"aaa","builtAt":"2026-01-01T00:00:00Z"}')
   [System.IO.File]::WriteAllText((Join-Path $rootB 'dist\build-info.json'), '{"version":"2.0.0","commit":"bbb","builtAt":"2026-01-02T00:00:00Z"}')
-  $global:FakeProcs = @(
-    $capy,
+  $global:FakeProcs += @(
     (New-FakeProc 'node.exe' 101 1 ('node "' + (Join-Path $rootA 'bin\ans.cjs') + '" mcp') 10 50),
     (New-FakeProc 'node.exe' 201 1 ('node "' + (Join-Path $rootB 'bin\ans.cjs') + '" mcp') 10 50)
   )
+}
+if ($Scenario -eq 'process-records') {
+  if ($env:ANS_MOCK_DB) { $env:ANS_DB_PATH = $env:ANS_MOCK_DB }
+  if ($env:ANS_MOCK_BETTER_SQLITE) {
+    $cliRoot = Join-Path $tempHome 'npm\node_modules\@anysearch-cli\cli'
+    New-Item -ItemType Directory -Path $cliRoot -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $cliRoot 'package.json'), '{"name":"@anysearch-cli/cli"}')
+    $bsDir = Join-Path $cliRoot 'node_modules\better-sqlite3'
+    New-Item -ItemType Directory -Path (Split-Path -Parent $bsDir) -Force | Out-Null
+    cmd /c mklink /J $bsDir $env:ANS_MOCK_BETTER_SQLITE | Out-Null
+  }
 }
 
 $code = 0
