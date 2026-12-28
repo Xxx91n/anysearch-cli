@@ -5,8 +5,8 @@
 //   anysearch.db, anysearch-pending.jsonl, anysearch.mdc,
 //   ANYSEARCH_MODEL_CACHE, ANYSEARCH_FAIL_OPEN,
 //   and the old `.anysearch` / `.anysearch-cli` directory shapes.
-// Runs in every CI `check-build` (including docs-only PRs); its self-test is in
-// the push gate's full-mode groups.
+// CI runs it on every `check-build`, docs-only PRs included. The push gate
+// also runs its self-test in a full run.
 //
 // Usage:
 //   node scripts/check-old-names.mjs    # this checkout
@@ -127,11 +127,20 @@ export const LINE_ALLOWLIST = new Map([
   ]],
 ]);
 
+/** A Design: comment, but not a block comment closed before code on the same line. */
+function isDesignComment(line) {
+  if (/^\s*\/\/\s*Design:/.test(line)) return true;
+  const open = line.match(/^\s*(?:\/\*+|\*)\s*Design:/);
+  if (!open) return false;
+  const close = line.indexOf("*/", open[0].length);
+  return close === -1 || line.slice(close + 2).trim() === "";
+}
+
 /** Rule-based line allowances: markers and Design comments. */
 const LINE_RULES = [
   { file: "GLOSSARY.md", match: (line) => /^\s*_Avoid_:/.test(line) },
   { file: "scripts/installed-acceptance.mjs", match: (line) => line.includes("strayLegacy") },
-  { match: (line) => /^\s*(?:\/\/|\/\*+|\*)\s*Design:/.test(line) },
+  { match: isDesignComment },
 ];
 
 /** The scanner and its self-test hold the patterns and fixtures on purpose. */
@@ -140,15 +149,11 @@ const SELF_FILES = new Set(["scripts/check-old-names.mjs", "scripts/test/check-o
 const SKIPPED_SEGMENTS = new Set(["node_modules", "dist", ".git"]);
 const SKIPPED_BASENAMES = new Set(["pnpm-lock.yaml"]);
 
-// One combined pattern, specific shapes first. `matchAll` resumes after each
-// match, so `~/.anysearch` is reported once rather than also as `/.anysearch`.
-// A bare `.anysearch` matches after any non-word character except property
-// access or spread markers (`?`, `.`, `)`, `]`, `}`, `!`), and not before a
-// word character, `-`, or a dotted label like `.com`; so `(.anysearch)`,
-// `x=.anysearch;`, `.anysearch\config`, and `` `.anysearch` `` are caught while
-// `api.anysearch.com`, `https://ex.com/.anysearch.com/x`,
-// `mcpServers.anysearch`, `mcpServers?.anysearch`, `(expr).anysearch`,
-// `...anysearch`, `creds.anysearch`, and `@anysearch-cli/*` never match.
+// Shapes to catch, longest first. `matchAll` resumes after each match, so
+// `~/.anysearch` is reported once. A bare `.anysearch` is caught after ordinary
+// punctuation or space, but not after a word, `?`, `.`, `)`, `]`, `}`, or `!`
+// (property access and spread), and not before a word character, `-`, or a
+// dotted label like `.com`.
 const OLD_NAME = new RegExp([
   /~\/\.anysearch(?![\w-])(?!\.[A-Za-z0-9])/.source,
   /~\\\.anysearch(?![\w-])(?!\.[A-Za-z0-9])/.source,
@@ -229,14 +234,14 @@ function run() {
   const usedLines = new Set();
 
   for (const file of files) {
-    if (isAllowedFile(file)) {
-      allowlisted += 1;
-      continue;
-    }
     OLD_NAME.lastIndex = 0;
     for (const match of file.matchAll(OLD_NAME)) {
       violations += 1;
       process.stdout.write("[FAIL] " + file + ":0: " + match[0] + " (old path)\n");
+    }
+    if (isAllowedFile(file)) {
+      allowlisted += 1;
+      continue;
     }
     let buffer;
     try {
@@ -276,8 +281,8 @@ function run() {
     return 2;
   }
 
-  // A stale entry fails until removed, and the self-test pins the exact list,
-  // so the allowlist only shrinks without changing both files.
+  // Stale entries fail until removed. The self-test copies the exact lists, so
+  // adding or removing an entry means changing both files.
   for (const entry of FILE_ALLOWLIST) {
     const present = entry.endsWith("/")
       ? listed.some((file) => file.startsWith(entry))

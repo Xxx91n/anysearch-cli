@@ -15,8 +15,7 @@ import { FILE_ALLOWLIST, LINE_ALLOWLIST } from "../check-old-names.mjs";
 const CLI = fileURLToPath(new URL("../check-old-names.mjs", import.meta.url));
 const REPO_ROOT = path.resolve(path.dirname(CLI), "..");
 
-// The reviewed allowlist, pinned here on purpose: adding or removing an entry
-// must change both files.
+// Copy of the reviewed allowlist: adding or removing an entry changes both files.
 const PINNED_FILES = [
   "CHANGELOG.md",
   "docs/acceptance-267.md",
@@ -290,12 +289,16 @@ test("line rules allow only their documented shapes", () => {
   const denied = [
     { "GLOSSARY.md": "plain anysearch.db\n" },
     { "scripts/installed-acceptance.mjs": 'const other = "anysearch.db";\n' },
-    { "docs/ans-layout.md": "# Layout\n\n## Scope Notes and Breaking Change\n\n- **New note**: old anysearch.db\n" },
+    { "docs/ans-layout.md": scaffold()["docs/ans-layout.md"] + "- **New note**: old anysearch.db\n" },
+    { "packages/x/src/a.ts": '/* Design: note */ const db = "anysearch.db";\n' },
     { "packages/x/src/a.ts": 'export const db = "anysearch.db";\n' },
   ];
   for (const files of denied) {
     const run = check({ ...scaffold(), ...files });
     assert.equal(run.status, 1, Object.keys(files)[0] + ": " + run.stdout + run.stderr);
+    if (files["docs/ans-layout.md"]) {
+      assert.match(run.stdout, /\[FAIL\] docs\/ans-layout\.md:5: anysearch\.db/);
+    }
   }
 });
 
@@ -306,12 +309,14 @@ test("an old name in a file or directory path exits 1, even for binary content",
     "src/anysearch-pending.jsonl": Buffer.from([0, 1]),
     "src/.anysearch/old.md": "clean\n",
     "src/anysearch.mdc": "clean\n",
+    "docs/eval/anysearch.db": "clean\n",
   });
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stdout, /\[FAIL\] src\/anysearch\.db:0: anysearch\.db \(old path\)/);
   assert.match(run.stdout, /\[FAIL\] src\/anysearch-pending\.jsonl:0: anysearch-pending\.jsonl \(old path\)/);
   assert.match(run.stdout, /\[FAIL\] src\/\.anysearch\/old\.md:0: \/\.anysearch \(old path\)/);
   assert.match(run.stdout, /\[FAIL\] src\/anysearch\.mdc:0: anysearch\.mdc \(old path\)/);
+  assert.match(run.stdout, /\[FAIL\] docs\/eval\/anysearch\.db:0: anysearch\.db \(old path\)/);
 });
 
 test("binary files, lockfiles, build dirs, and the scanner files are skipped", () => {
@@ -412,7 +417,7 @@ test("an inherited GIT_DIR does not decide which repository is scanned", (t) => 
   assert.match(run.stdout, /src\/bad\.ts:1: anysearch\.db/);
 });
 
-test("ci.yml runs the old-names check in check-build with no lane if", () => {
+test("ci.yml always runs the old-names check in check-build", () => {
   const lines = readFileSync(path.join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8").split(/\r?\n/);
   const jobStart = lines.findIndex((line) => /^  check-build:\s*$/.test(line));
   assert.ok(jobStart >= 0, "ci.yml must have a check-build job");
@@ -431,6 +436,6 @@ test("ci.yml runs the old-names check in check-build with no lane if", () => {
   }
   const block = jobLines.slice(start, end).join("\n");
   assert.match(block, /name: Old names check/);
-  assert.ok(!/^\s*if:/m.test(block), "no lane if: docs-only PRs must run the check");
+  assert.ok(!/^\s*if:/m.test(block), "must run on docs-only PRs too");
   assert.match(block, /ANS_CHECK_OLD_NAMES_ROOT: ""/);
 });
