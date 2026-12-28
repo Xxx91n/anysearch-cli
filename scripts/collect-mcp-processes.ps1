@@ -108,7 +108,7 @@ function Test-KnownOption([string]$Value) {
 function Test-MissingValue([string]$Value) {
   if ([string]::IsNullOrWhiteSpace($Value)) { return $true }
   if (Test-KnownOption $Value) { return $true }
-  if ($Value.StartsWith('-') -and $Value -notmatch '^-\d') { return $true }
+  if ($Value.StartsWith('-') -and $Value -notmatch '^-\d+(\.\d+)?$') { return $true }
   return $false
 }
 
@@ -277,7 +277,7 @@ function Get-ExcludedSummary($Stats, [string]$Category) {
 }
 
 function PerJamMB([double]$Bytes, [int]$N) {
-  if ($N -le 0) { return 0 }
+  if ($N -le 0) { return $null }
   return [math]::Round(($Bytes / $N) / 1MB, 1)
 }
 
@@ -792,7 +792,13 @@ const D=require(process.argv[2]);const db=new D(process.argv[3],{readonly:true,f
     $proc = [System.Diagnostics.Process]::Start($psi)
     $outTask = $proc.StandardOutput.ReadToEndAsync()
     $errTask = $proc.StandardError.ReadToEndAsync()
-    $proc.WaitForExit()
+    $exited = $proc.WaitForExit(30000)
+    if (-not $exited) {
+      try { $proc.Kill() } catch { }
+      try { [void]$proc.WaitForExit(5000) } catch { }
+      $result.error = 'node query timed out after 30000 ms'
+      return $result
+    }
     $outText = $outTask.GetAwaiter().GetResult().Trim()
     $errText = $errTask.GetAwaiter().GetResult().Trim()
     $nodeExit = $proc.ExitCode
@@ -1171,7 +1177,7 @@ function Get-Snapshot($AnsDir, $NOverride, $CachedProcessRecords) {
   $perJam = [pscustomobject]@{
     privateMB = PerJamMB $anysearchPriv $n
     workingSetMB = PerJamMB $anysearchWs $n
-    processCount = if ($n -gt 0) { [math]::Round($anysearchCount / $n, 2) } else { 0 }
+    processCount = if ($n -gt 0) { [math]::Round($anysearchCount / $n, 2) } else { $null }
     cmdPrivateMB = PerJamMB ([double]$stats['cmdWrappers'].priv) $n
     mcpEntryPrivateMB = PerJamMB ([double]$stats['mcpEntry'].priv) $n
     mcpBridgePrivateMB = PerJamMB ([double]$stats['mcpBridge'].priv) $n
@@ -1401,7 +1407,7 @@ function Get-Snapshot($AnsDir, $NOverride, $CachedProcessRecords) {
     'processRecords is read from a temp copy of ANS_DB_PATH or ~/.ans/ans.db (read-only); stale rows and PID reuse mean it is NOT a process count.',
     'processRecords is queried once per run after the first successful query and reused for later samples; failed queries are retried on the next sample.',
     'top-level n is from the first sample; median/min/max aggregate anysearch and counts, and their perJam values divide by the first sample n (see perJamN; null when n is 0).',
-    'when n is 0, perJamN and aggregate perJam values are null.',
+    'when n is 0, perJam values are null in both single-sample and aggregate output; aggregate perJamN is also null.',
     'top-level warnings is the unique union of per-sample warnings.',
     'perJam.processCount uses 2 decimals; other perJam values use 1 decimal.',
     'when sampleCount is less than samplesRequested, median/min/max use the successful samples only and sampleErrors lists the failures.',
@@ -1619,6 +1625,14 @@ try {
   } else {
     $first = $sampleList[0]
     $sampleArray = @($sampleList.ToArray())
+    $mergedWarnings = New-Object System.Collections.Generic.List[string]
+    foreach ($sample in $sampleArray) {
+      foreach ($w in @($sample.warnings)) {
+        if ($null -eq $w) { continue }
+        $text = [string]$w
+        if (-not $mergedWarnings.Contains($text)) { $mergedWarnings.Add($text) }
+      }
+    }
     $medianStats = Get-KeyStats $sampleArray 'median' $first.n
     $minStats = Get-KeyStats $sampleArray 'min' $first.n
     $maxStats = Get-KeyStats $sampleArray 'max' $first.n
@@ -1628,7 +1642,7 @@ try {
       nSource = $first.nSource
       nBreakdown = $first.nBreakdown
       nWarning = $first.nWarning
-      warnings = @($sampleArray | ForEach-Object { @($_.warnings) } | ForEach-Object { $_ } | Select-Object -Unique)
+      warnings = @($mergedWarnings.ToArray())
       serverJsonError = $first.serverJsonError
       commit = $first.commit
       buildInfo = $first.buildInfo

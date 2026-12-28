@@ -103,6 +103,8 @@ test("standalone ans-mcp is excluded from anysearch", { skip }, () => {
   assert.equal(j.n, 0);
   assert.equal(j.counts.ansMcpStandalone, 1);
   assert.equal(j.anysearch.processCount, 0);
+  assert.equal(j.anysearch.perJam.privateMB, null);
+  assert.equal(j.anysearch.perJam.processCount, null);
 });
 
 test("http standalone processes are excluded from anysearch", { skip }, () => {
@@ -110,6 +112,8 @@ test("http standalone processes are excluded from anysearch", { skip }, () => {
   assert.equal(j.n, 0);
   assert.equal(j.counts.mcpHttpStandalone, 2);
   assert.equal(j.anysearch.processCount, 0);
+  assert.equal(j.anysearch.perJam.privateMB, null);
+  assert.equal(j.anysearch.perJam.processCount, null);
 });
 
 test("daemon cjs processes are counted as daemons", { skip }, () => {
@@ -183,6 +187,26 @@ test("a failed later sample keeps earlier samples and exits 1", { skip }, () => 
   assert.match(j.sampleErrors[0], /sample 2 failed:.*simulated CIM failure/);
 });
 
+test("n=0 perJam values are null in single-sample and aggregate output", { skip }, () => {
+  const single = runMock("standalone");
+  assert.equal(single.anysearch.perJam.privateMB, null);
+  assert.equal(single.anysearch.perJam.workingSetMB, null);
+  const multi = runMock("standalone", "-Samples 2 -IntervalMs 0");
+  assert.equal(multi.sampleCount, 2);
+  assert.equal(multi.median.perJamN, null);
+  assert.equal(multi.median.anysearch.perJam.privateMB, null);
+  assert.equal(multi.median.anysearch.perJam.processCount, null);
+});
+
+test("negative numeric option values reach range validation while non-numeric ones report missing value", { skip }, () => {
+  const bad = runScript(["-Samples", "-1abc"]);
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /missing value for -Samples/);
+  const neg = runScript(["-Samples", "-1"]);
+  assert.equal(neg.status, 2);
+  assert.match(neg.stderr, /-Samples must be >= 1/);
+});
+
 test("multi-sample output has median/min/max and no n inside aggregates", { skip }, () => {
   const j = runMock("phase1-cmd", "-Samples 2 -IntervalMs 0 -N 10");
   assert.equal(j.sampleCount, 2);
@@ -203,13 +227,10 @@ test("help goes to stdout and -Json -Help keeps stdout empty", { skip }, () => {
   assert.match(jsonHelp.stderr, /Usage:/);
 });
 
-test("script and mock stay ASCII-only", (t) => {
+test("script and mock stay ASCII-only", () => {
   const script = readFileSync(SCRIPT, "utf8");
   const mock = readFileSync(MOCK, "utf8");
   for (const [name, text] of [["script", script], ["mock", mock]]) {
     assert.equal(/[^\x00-\x7F]/.test(text), false, `${name} must stay ASCII-only for Windows PowerShell 5.1`);
-  }
-  if (process.platform !== "win32") {
-    t.diagnostic("Windows-only mock scenarios are skipped on this platform");
   }
 });
