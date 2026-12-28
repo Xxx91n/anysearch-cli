@@ -33,8 +33,9 @@ const ROOT = process.env.ANS_CHECK_OLD_NAMES_ROOT ? path.resolve(process.env.ANS
 /**
  * Explicit allowlist, no globs: historical records, fixtures, and the one
  * rename doc section. Entries ending in `/` cover that directory. Every entry
- * must still exist in the tree (ratchet); adding or removing one is a
- * deliberate edit here and in the self-test.
+ * must still exist in the tree (ratchet); stale entries fail and the self-test
+ * pins the exact list, so adding or removing one is a deliberate two-place edit
+ * (same technique as scripts/check-pi-boundary.mjs).
  */
 export const FILE_ALLOWLIST = [
   "CHANGELOG.md",
@@ -274,13 +275,13 @@ function run() {
       : listed.includes(entry);
     if (present) continue;
     violations += 1;
-    process.stdout.write("[FAIL] " + entry + ": stale whitelist entry (not in the tree); drop it\n");
+    process.stdout.write("[FAIL] " + entry + ": stale allowlist entry (not in the tree); drop it\n");
   }
   for (const [file, lines] of LINE_ALLOWLIST) {
     for (const text of lines) {
       if (usedLines.has(file + "\0" + text)) continue;
       violations += 1;
-      process.stdout.write("[FAIL] " + file + ": stale whitelist line (no old name there anymore); drop it: " + text + "\n");
+      process.stdout.write("[FAIL] " + file + ": stale allowlist line (no old name there anymore); drop it: " + text + "\n");
     }
   }
 

@@ -170,7 +170,7 @@ test("the current checkout, discovered through Git, passes", () => {
   assert.match(String(run.stdout), /files checked, 0 violations/);
 });
 
-test("a hit outside the whitelist exits 1 and names file and line", () => {
+test("a hit outside the allowlist exits 1 and names file and line", () => {
   const run = check({
     ...scaffold(),
     "lib/util.ts": 'export const clean = 1;\nexport const db = "anysearch.db";\n',
@@ -249,7 +249,7 @@ test("a clean tree exits 0", () => {
   assert.match(run.stdout, /0 violations/);
 });
 
-test("whitelisted files may carry old names", () => {
+test("allowlisted files may carry old names", () => {
   for (const entry of FILE_ALLOWLIST) {
     const files = scaffold();
     if (entry.endsWith("/")) files[entry + "legacy.md"] = "old anysearch.db and ANYSEARCH_MODEL_CACHE\n";
@@ -330,12 +330,24 @@ test("an unreadable file exits 2", (t) => {
   assert.match(run.stdout, /\[ERROR\] src\/secret\.ts/);
 });
 
+test("a listed file missing from the worktree exits 2", () => {
+  const dir = checkout({ ...scaffold(), "src/gone.ts": "export const x = 1;\n" });
+  try {
+    rmSync(path.join(dir, "src/gone.ts"));
+    const run = runCli(dir);
+    assert.equal(run.status, 2, run.stdout + run.stderr);
+    assert.match(run.stdout, /\[ERROR\] src\/gone\.ts/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a stale file-allowlist entry exits 1 (ratchet)", () => {
   const files = scaffold();
   delete files["CHANGELOG.md"];
   const run = check(files);
   assert.equal(run.status, 1, run.stdout + run.stderr);
-  assert.match(run.stdout, /\[FAIL\] CHANGELOG\.md: stale whitelist entry/);
+  assert.match(run.stdout, /\[FAIL\] CHANGELOG\.md: stale allowlist entry/);
 });
 
 test("a stale line-allowlist entry exits 1 (ratchet)", () => {
@@ -344,7 +356,7 @@ test("a stale line-allowlist entry exits 1 (ratchet)", () => {
   files["apps/cli/test/config-env-parity.test.ts"] = kept + "\n";
   const run = check(files);
   assert.equal(run.status, 1, run.stdout + run.stderr);
-  assert.match(run.stdout, /\[FAIL\] apps\/cli\/test\/config-env-parity\.test\.ts: stale whitelist line/);
+  assert.match(run.stdout, /\[FAIL\] apps\/cli\/test\/config-env-parity\.test\.ts: stale allowlist line/);
 });
 
 test("an inherited GIT_DIR does not decide which repository is scanned", (t) => {
