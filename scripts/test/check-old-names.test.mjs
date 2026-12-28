@@ -269,7 +269,7 @@ test("line rules allow only their documented shapes", () => {
     "GLOSSARY.md": "  _Avoid_: `.anysearch`、`.anysearch-cli`\n",
     "scripts/installed-acceptance.mjs": 'const strayLegacyNames = { db: "anysearch.db" };\n',
     "docs/ans-layout.md": "# Layout\n\nclean\n\n## Scope Notes and Breaking Change\n\n- `~/.anysearch` and `ANYSEARCH_MODEL_CACHE`\n",
-    "packages/x/src/a.ts": "// Design: old anysearch.db\n * Design: old .anysearch/\n",
+    "packages/x/src/a.ts": "// Design: old anysearch.db\n * Design: old .anysearch/\n/* Design: old ANYSEARCH_MODEL_CACHE */\n",
   });
   assert.equal(allowed.status, 0, allowed.stdout + allowed.stderr);
 

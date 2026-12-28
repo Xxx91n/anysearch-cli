@@ -125,7 +125,7 @@ export const LINE_ALLOWLIST = new Map([
 const LINE_RULES = [
   { file: "GLOSSARY.md", match: (line) => /^\s*_Avoid_:/.test(line) },
   { file: "scripts/installed-acceptance.mjs", match: (line) => line.includes("strayLegacy") },
-  { match: (line) => /^\s*(?:\/\/|\*)\s*Design:/.test(line) },
+  { match: (line) => /^\s*(?:\/\/|\/\*+|\*)\s*Design:/.test(line) },
 ];
 
 const SCOPE_NOTES_FILE = "docs/ans-layout.md";
@@ -191,8 +191,8 @@ function isSkippedPath(file) {
 }
 
 /** A file-level allowlist entry covers a whole file or a `/`-suffixed directory. */
-export function isAllowedFile(file, allowlist = FILE_ALLOWLIST) {
-  return allowlist.some((entry) => (entry.endsWith("/") ? file.startsWith(entry) : file === entry));
+function isAllowedFile(file) {
+  return FILE_ALLOWLIST.some((entry) => (entry.endsWith("/") ? file.startsWith(entry) : file === entry));
 }
 
 /** Whether a line-shaped rule allows this line. */
@@ -221,10 +221,14 @@ function run() {
   let unreadable = 0;
   let binary = 0;
   let checked = 0;
+  let allowlisted = 0;
   const usedLines = new Set();
 
   for (const file of files) {
-    if (isAllowedFile(file)) continue;
+    if (isAllowedFile(file)) {
+      allowlisted += 1;
+      continue;
+    }
     OLD_NAME.lastIndex = 0;
     for (const match of file.matchAll(OLD_NAME)) {
       violations += 1;
@@ -270,7 +274,7 @@ function run() {
     });
   }
 
-  if (checked === 0 && unreadable === 0 && violations === 0) {
+  if (checked === 0 && allowlisted === 0 && unreadable === 0 && violations === 0) {
     process.stderr.write("check-old-names: no readable text files found — refusing to pass with nothing checked\n");
     return 2;
   }
