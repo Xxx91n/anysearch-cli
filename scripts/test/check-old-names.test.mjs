@@ -236,6 +236,7 @@ test("out-of-scope anysearch names are not flagged", () => {
     'const provider = "providers/anysearch/client.ts";',
     "const key = process.env.ANYSEARCH_API_KEY;",
     "const endpoint = process.env.ANYSEARCH_ENDPOINT;",
+    "const endpointUrl = process.env.ANYSEARCH_ENDPOINT_URL;",
   ].join("\n") + "\n";
   const run = check({ ...scaffold(), "src/scope.ts": body });
   assert.equal(run.status, 0, run.stdout + run.stderr);
@@ -272,6 +273,7 @@ test("line rules allow only their documented shapes", () => {
     { "GLOSSARY.md": "plain anysearch.db\n" },
     { "scripts/installed-acceptance.mjs": 'const other = "anysearch.db";\n' },
     { "docs/ans-layout.md": "# Layout\n\n- anysearch.db\n\n## Scope Notes and Breaking Change\n\nclean\n" },
+    { "docs/ans-layout.md": "# Layout\n\n## Scope Notes and Breaking Change\n\nplain anysearch.db\n" },
     { "packages/x/src/a.ts": 'export const db = "anysearch.db";\n' },
   ];
   for (const files of denied) {

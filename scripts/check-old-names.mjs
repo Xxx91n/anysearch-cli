@@ -5,7 +5,7 @@
 //   anysearch.db · anysearch-pending.jsonl · anysearch.mdc ·
 //   ANYSEARCH_MODEL_CACHE · ANYSEARCH_FAIL_OPEN ·
 //   the old `.anysearch` / `.anysearch-cli` directory shapes.
-// Runs in CI `check-build` and the push gate's self-test group.
+// Runs in CI `check-build`; its self-test is in the push gate's full-mode groups.
 //
 // Usage:
 //   node scripts/check-old-names.mjs    # this checkout
@@ -244,7 +244,9 @@ function run() {
       OLD_NAME.lastIndex = 0;
       const matches = [...line.matchAll(OLD_NAME)];
       if (matches.length === 0) return;
-      if (inScopeNotes) return;
+      // Scope Notes allows the section's bullets (the breaking-change notes),
+      // not every line under the heading.
+      if (inScopeNotes && /^\s*-\s/.test(line)) return;
       if (lineRuleAllows(file, line)) return;
       const trimmed = line.trim();
       const allowed = LINE_ALLOWLIST.get(file);
