@@ -278,9 +278,15 @@ test("ANS_MCP_KEY strictly overrides ANS_SERVER_TOKEN for both /health and /mcp"
 
 async function daemonOutcome(handle: { child: ChildProcess; stderr: () => string }):
   Promise<{ kind: "ready"; port: number } | { kind: "exit"; code: number | null; signal: NodeJS.Signals | null }> {
-  const ready = waitForDaemonReady(handle.child, handle.stderr).then((port) => ({ kind: "ready" as const, port }));
+  // A losing daemon exits before ready; its waitForDaemonReady rejects on that
+  // exit and must resolve to the exit outcome instead of failing the race.
+  const ready = waitForDaemonReady(handle.child, handle.stderr).then(
+    (port) => ({ kind: "ready" as const, port }),
+    () => ({ kind: "exited-early" as const }),
+  );
   const exited = waitForExit(handle.child, 60000).then(({ code, signal }) => ({ kind: "exit" as const, code, signal }));
-  return Promise.race([ready, exited]);
+  const outcome = await Promise.race([ready, exited]);
+  return outcome.kind === "exited-early" ? exited : outcome;
 }
 
 test("simultaneous starts for the same domain leave exactly one daemon", { timeout: 120000 }, async (t) => {
