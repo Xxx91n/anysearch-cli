@@ -229,6 +229,12 @@ test("daemon body cap: auth before parsing, JSON 413 and 400 instead of Express 
     assert.equal(typeof tooLargeBody, "object");
     assert.doesNotMatch(JSON.stringify(tooLargeBody), /<html|<pre|PayloadTooLargeError/i);
 
+    const otherType = await post(port, huge, {
+      Authorization: "Bearer " + TOKEN,
+      "content-type": "application/octet-stream",
+    });
+    assert.equal(otherType.status, 413, "non-JSON content types still go through the 1 MiB parser cap");
+
     const malformed = await post(port, "{ broken", { Authorization: "Bearer " + TOKEN });
     assert.equal(malformed.status, 400);
     assert.match(malformed.headers.get("content-type") ?? "", /application\/json/);

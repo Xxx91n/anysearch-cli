@@ -17,9 +17,8 @@ import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { CompositionResult } from "@anysearch-cli/kernel";
 import { ANS_PROJECT_HEADER } from "@anysearch-cli/kernel/wire-headers";
-import { redactPaths, redactSecrets } from "@anysearch-cli/retriever";
-import { hostIsLoopback, originIsLoopback } from "@anysearch-cli/store/local-service";
-import { writeStderr } from "./stderr.js";
+import { hostIsLoopback, originIsLoopback } from "@anysearch-cli/store/loopback";
+import { redactDiagnostic, writeStderr } from "./stderr.js";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import { buildServer, PKG_VERSION } from "./server.js";
 import { createMcpToolState, type McpToolState } from "./tool-state.js";
@@ -136,7 +135,7 @@ export function createHttpApp(
       }
       next();
     });
-    app.use(express.json({ limit: MAX_DAEMON_BODY_BYTES }));
+    app.use(express.json({ limit: MAX_DAEMON_BODY_BYTES, type: () => true }));
   } else {
     app.use(express.json());
 
@@ -198,7 +197,7 @@ export function createHttpApp(
       // secrets); write a redacted line to stderr even when the response
       // already went out.
       if (daemon) daemon.onError?.(e);
-      else writeStderr("anysearch MCP server: request failed: " + redactSecrets(redactPaths(msg), { keepEnvNames: true }));
+      else writeStderr("anysearch MCP server: request failed: " + redactDiagnostic(msg));
       // A disconnected client cannot receive the 500; write it only when the
       // response is still open (the request-abort path lands here for encoding/
       // send faults after cancellation too).
@@ -231,10 +230,10 @@ export function createHttpApp(
     const onError = daemon.onError;
     // Body-parser failures (413 too large, 400 malformed JSON) and any escaped
     // route error answer JSON instead of Express's HTML error page.
-    app.use((error: unknown, _req: Request, res: Response, next: NextFunction) => {
+    app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
       if (res.headersSent) {
         onError?.(error);
-        next(error);
+        res.end();
         return;
       }
       const type = parserErrorType(error);

@@ -9,6 +9,7 @@ import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, 
 import { hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { ansHomeDir, ansMcpServerRegistryPath } from "./ans-paths.js";
+import { assertDomainName } from "./domain-name.js";
 import { loopbackUrl } from "./loopback.js";
 import { pidIsAlive } from "./process-liveness.js";
 import { ensureUserRootProtected } from "./user-root-permissions.js";
@@ -83,9 +84,10 @@ export function readMcpServerRegistry(
   domain = "default",
 ): McpServerRegistryEntry | null {
   try {
-    const path = ansMcpServerRegistryPath(env, domain);
+    const canonical = assertDomainName(domain);
+    const path = ansMcpServerRegistryPath(env, canonical);
     const raw: unknown = JSON.parse(readFileSync(path, "utf8"));
-    return parseMcpServerRegistry(raw, domain);
+    return parseMcpServerRegistry(raw, canonical);
   } catch {
     return null;
   }
@@ -95,7 +97,7 @@ function uniqueTempBeside(path: string): string {
   return join(dirname(path), "." + basename(path) + "." + process.pid + "." + randomBytes(6).toString("hex") + ".tmp");
 }
 
-function ensureDiscoveryDir(path: string, env: NodeJS.ProcessEnv): string {
+function ensureDiscoveryDir(path: string, env: NodeJS.ProcessEnv): void {
   const dir = dirname(path);
   const override = env.ANS_MCP_SERVER_REGISTRY?.trim();
   if (!override) {
@@ -104,7 +106,6 @@ function ensureDiscoveryDir(path: string, env: NodeJS.ProcessEnv): string {
     try { ensureUserRootProtected(env); } catch { /* best effort */ }
   }
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  return dir;
 }
 
 /**
@@ -117,11 +118,12 @@ function ensureDiscoveryDir(path: string, env: NodeJS.ProcessEnv): string {
 export function writeMcpServerRegistry(entry: McpServerRegistryEntry, env: NodeJS.ProcessEnv = process.env): string {
   const origin = loopbackUrl(entry.url);
   if (!origin) throw new Error("MCP server registry only accepts a loopback http(s) URL");
-  const path = ansMcpServerRegistryPath(env, entry.domain);
-  const dir = ensureDiscoveryDir(path, env);
+  const canonical = assertDomainName(entry.domain);
+  const path = ansMcpServerRegistryPath(env, canonical);
+  ensureDiscoveryDir(path, env);
   const tmp = uniqueTempBeside(path);
   try {
-    const record: McpServerRegistryEntry = { ...entry, version: MCP_SERVER_REGISTRY_VERSION, url: origin };
+    const record: McpServerRegistryEntry = { ...entry, version: MCP_SERVER_REGISTRY_VERSION, url: origin, domain: canonical };
     writeFileSync(tmp, JSON.stringify(record) + "\n", { encoding: "utf8", mode: 0o600, flag: "wx" });
     renameSync(tmp, path);
   } finally {
@@ -132,10 +134,12 @@ export function writeMcpServerRegistry(entry: McpServerRegistryEntry, env: NodeJ
 
 /** Remove this process's own record; a corrupt file or another pid's record stays. */
 export function clearMcpServerRegistry(env: NodeJS.ProcessEnv = process.env, domain = "default"): void {
-  const path = ansMcpServerRegistryPath(env, domain);
   try {
+    const canonical = assertDomainName(domain);
+    const path = ansMcpServerRegistryPath(env, canonical);
     const raw: unknown = JSON.parse(readFileSync(path, "utf8"));
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+    if (!("domain" in raw) || raw.domain !== canonical) return;
     if (!("pid" in raw)) return;
     const pid = raw.pid;
     if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) return;
@@ -186,6 +190,15 @@ function lockBlocksStarter(existing: McpServerLockRecord | null, opts: McpServer
   return true;
 }
 
+const HARD_LINK_UNSUPPORTED: Record<string, true> = {
+  EPERM: true,
+  ENOTSUP: true,
+  EOPNOTSUPP: true,
+  ENOSYS: true,
+  EXDEV: true,
+  EINVAL: true,
+};
+
 /** Atomic exclusive publish: hard-link a full temp file, else exclusive create. */
 function createExclusiveRecord(path: string, record: McpServerLockRecord): "created" | "exists" {
   const tmp = uniqueTempBeside(path);
@@ -195,7 +208,9 @@ function createExclusiveRecord(path: string, record: McpServerLockRecord): "crea
       linkSync(tmp, path);
       return "created";
     } catch (error) {
-      if (errorCode(error) === "EEXIST") return "exists";
+      const code = errorCode(error);
+      if (code === "EEXIST") return "exists";
+      if (!code || HARD_LINK_UNSUPPORTED[code] !== true) throw error;
     }
     // Filesystems without hard links: fall back to exclusive create.
     try {
@@ -254,7 +269,11 @@ export function acquireMcpServerLock(
   for (let attempt = 0; attempt < 3; attempt++) {
     if (createExclusiveRecord(path, record) === "created") {
       const verify = readLockRecord(path);
-      return verify?.instanceId === record.instanceId;
+      if (verify?.instanceId === record.instanceId) return true;
+      // Lost a verify race: remove only this process's own record, if it is
+      // still ours, before reporting failure.
+      releaseMcpServerLock(record, env, domain);
+      return false;
     }
     if (lockBlocksStarter(readLockRecord(path), opts)) return false;
     if (!acquireLockReaper(path, record)) return false;

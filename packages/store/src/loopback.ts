@@ -29,7 +29,9 @@ export function hostIsLoopback(host: string | undefined): boolean {
 export function originIsLoopback(origin: string | undefined): boolean {
   if (origin === undefined || origin === "") return true;
   try {
-    return LOOPBACK_HOSTNAMES[new URL(origin).hostname.toLowerCase()] === true;
+    const url = new URL(origin);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+    return LOOPBACK_HOSTNAMES[url.hostname.toLowerCase()] === true;
   } catch {
     return false;
   }

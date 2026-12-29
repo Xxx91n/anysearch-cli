@@ -8,6 +8,8 @@
     "./eval/corpus-files": "./src/eval/corpus-files.ts",
     "./limits": "./src/limits.ts",
     "./local-service": "./src/local-service.ts",
+    "./loopback": "./src/loopback.ts",
+    "./mcp-server-registry": "./src/mcp-server-registry.ts",
     "./paths": "./src/ans-paths.ts",
     "./process-liveness": "./src/process-liveness.ts"
   },

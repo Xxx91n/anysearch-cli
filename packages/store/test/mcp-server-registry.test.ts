@@ -14,12 +14,11 @@ import {
   clearMcpServerRegistry,
   readMcpServerRegistry,
   releaseMcpServerLock,
-  resolveMcpDaemonToken,
-  serverTokenPath,
   writeMcpServerRegistry,
   type McpServerLockRecord,
   type McpServerRegistryEntry,
-} from "../src/local-service.js";
+} from "../src/mcp-server-registry.js";
+import { resolveMcpDaemonToken, serverTokenPath } from "../src/local-service.js";
 
 function tempHome(tag: string): { home: string; env: NodeJS.ProcessEnv } {
   const home = mkdtempSync(join(tmpdir(), "ans-mcp-registry-" + tag + "-"));
@@ -82,6 +81,10 @@ test("write/read round-trip: normalized origin, 0600 on POSIX, no temp file, unk
     // The URL in the file is normalized to an origin even when a path was passed.
     writeMcpServerRegistry(sampleEntry("docs", { url: "http://127.0.0.1:4567/some/path" }), env);
     assert.equal(readMcpServerRegistry(env, "docs")?.url, "http://127.0.0.1:4567");
+    // The domain is trimmed the same way the path helper trims it.
+    const spacedPath = writeMcpServerRegistry(sampleEntry(" docs "), env);
+    assert.equal(spacedPath, join(home, ".ans", "mcp", "docs.json"));
+    assert.equal(readMcpServerRegistry(env, " docs ")?.domain, "docs");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -191,6 +194,12 @@ test("clear removes only this process's own record and leaves corrupt files alon
 
     clearMcpServerRegistry(env, "missing");
     assert.equal(existsSync(path), true);
+
+    const shared = join(home, "custom", "shared.json");
+    const sharedEnv = { ...env, ANS_MCP_SERVER_REGISTRY: shared };
+    writeMcpServerRegistry(sampleEntry("docs"), sharedEnv);
+    clearMcpServerRegistry(sharedEnv, "default");
+    assert.equal(existsSync(shared), true, "a shared override file for another domain is not deleted");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -210,6 +219,8 @@ test("loopback helpers accept bare ::1 and reject non-loopback hosts/origins", (
   assert.equal(originIsLoopback("http://127.0.0.1:1"), true);
   assert.equal(originIsLoopback("http://evil.example"), false);
   assert.equal(originIsLoopback("null"), false);
+  assert.equal(originIsLoopback("file://127.0.0.1"), false);
+  assert.equal(originIsLoopback("ftp://localhost"), false);
   assert.equal(loopbackUrl("http://127.0.0.1:4567/some/path"), "http://127.0.0.1:4567");
   assert.equal(loopbackUrl("http://[::1]:4567"), "http://[::1]:4567");
   assert.equal(loopbackUrl("http://example.com:4567"), null);
@@ -225,6 +236,7 @@ test("daemon token priority: ANS_MCP_KEY strict override, blanks fall back, neve
     });
     assert.equal(withKey.token, "mcp-key");
     assert.equal(withKey.generated, false);
+    assert.equal(withKey.path, null);
     assert.equal(existsSync(serverTokenPath(env)), false, "strict override does not mint the install token");
 
     const blankKey = resolveMcpDaemonToken({
@@ -234,9 +246,11 @@ test("daemon token priority: ANS_MCP_KEY strict override, blanks fall back, neve
     });
     assert.equal(blankKey.token, "server-key");
     assert.equal(blankKey.generated, false);
+    assert.equal(blankKey.path, null);
 
     const fileToken = resolveMcpDaemonToken({ ...env, ANS_MCP_KEY: "  ", ANS_SERVER_TOKEN: "  " });
     assert.equal(fileToken.generated, true);
+    assert.equal(fileToken.path, serverTokenPath(env));
     assert.match(fileToken.token, /^[0-9a-f]{64}$/, "256-bit hex install token");
     assert.equal(readFileSync(serverTokenPath(env), "utf8").trim(), fileToken.token);
     if (process.platform !== "win32") {
@@ -303,6 +317,7 @@ test("singleton lock: atomic acquire, held refusal, own-only release, stale take
 
     writeFileSync(lockPath, JSON.stringify({ ...record, pid: 2147483646 }) + "\n", "utf8");
     assert.equal(acquireMcpServerLock(record, env, "docs"), true, "a dead-owner lock is taken over");
+    assert.equal(existsSync(lockPath + ".reap"), false, "the stale-lock reaper claim is cleaned up");
     releaseMcpServerLock(record, env, "docs");
 
     writeFileSync(lockPath, "{ broken", "utf8");

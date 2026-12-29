@@ -21,29 +21,15 @@ import { dirname, join } from "node:path";
 import {
   ansConfigEnvPath,
   ansHomeDir,
-  ansMcpServerRegistryPath,
   ansProjectIndexDbPath,
   ansServerRegistryPath,
   ansServerTokenPath,
   isPathInside,
 } from "./ans-paths.js";
-import { hostIsLoopback, loopbackUrl, originIsLoopback } from "./loopback.js";
+import { loopbackUrl } from "./loopback.js";
 import { applyOwnerOnly, currentUserSid, errorText, verifyOwnerOnly, warnOwnerOnlyOnce } from "./file-protection.js";
 import { pidIsAlive } from "./process-liveness.js";
 import { ensureUserRootProtected, permissionsRecordUsable, readPermissionsRecord } from "./user-root-permissions.js";
-
-export { ansMcpServerRegistryPath };
-export { hostIsLoopback, loopbackUrl, originIsLoopback };
-export {
-  acquireMcpServerLock,
-  clearMcpServerRegistry,
-  readMcpServerRegistry,
-  releaseMcpServerLock,
-  writeMcpServerRegistry,
-  type McpServerLockOptions,
-  type McpServerLockRecord,
-  type McpServerRegistryEntry,
-} from "./mcp-server-registry.js";
 
 export const DEFAULT_SERVER_URL = "http://127.0.0.1:33333";
 
@@ -305,7 +291,8 @@ export function resolveServerToken(env: NodeJS.ProcessEnv = process.env): Resolv
 export interface McpDaemonToken {
   token: string;
   generated: boolean;
-  path: string;
+  /** Install-token file path, only when the token came from (or was just written to) that file. */
+  path: string | null;
 }
 
 /**
@@ -317,12 +304,12 @@ export interface McpDaemonToken {
  * a daemon never runs unauthenticated.
  */
 export function resolveMcpDaemonToken(env: NodeJS.ProcessEnv = process.env): McpDaemonToken {
-  const path = serverTokenPath(env);
   const mcpKey = env.ANS_MCP_KEY?.trim();
-  if (mcpKey) return { token: mcpKey, generated: false, path };
+  if (mcpKey) return { token: mcpKey, generated: false, path: null };
   const fromEnv = env.ANS_SERVER_TOKEN?.trim();
-  if (fromEnv) return { token: fromEnv, generated: false, path };
-  return resolveServerToken(env);
+  if (fromEnv) return { token: fromEnv, generated: false, path: null };
+  const resolved = resolveServerToken(env);
+  return { token: resolved.token, generated: resolved.generated, path: resolved.path };
 }
 
 export interface ServerRegistryEntry {

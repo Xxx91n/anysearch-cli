@@ -11,22 +11,21 @@ import type { Server } from "node:http";
 import { hostname } from "node:os";
 import type { Express } from "express";
 import type { CompositionResult } from "@anysearch-cli/kernel";
-import { redactPaths, redactSecrets } from "@anysearch-cli/retriever";
 import { buildId, registerTeardown, type BuildInfo } from "@anysearch-cli/store";
 import {
   acquireMcpServerLock,
   clearMcpServerRegistry,
   readMcpServerRegistry,
   releaseMcpServerLock,
-  resolveActiveDomain,
-  resolveMcpDaemonToken,
   writeMcpServerRegistry,
   type McpServerLockRecord,
   type McpServerRegistryEntry,
-} from "@anysearch-cli/store/local-service";
+} from "@anysearch-cli/store/mcp-server-registry";
+import { resolveActiveDomain, resolveMcpDaemonToken } from "@anysearch-cli/store/local-service";
 import { createHttpApp } from "./http.js";
 import { mcpBuildInfo } from "./mcp-process.js";
 import { PKG_VERSION } from "./server.js";
+import { redactDiagnostic } from "./stderr.js";
 import type { McpToolState } from "./tool-state.js";
 
 export interface DaemonHealth {
@@ -58,16 +57,15 @@ export interface DaemonHandle {
   server: Server;
   entry: McpServerRegistryEntry;
   health: DaemonHealth;
-  /** Synchronous cleanup used by the exit drain and on shutdown. */
-  clearDiscovery(): void;
   /** Stop listening and clear our discovery record; idempotent. */
   close(): Promise<void>;
 }
 
+const DAEMON_PROBE_TIMEOUT_MS = 2000;
+
 /** Redacted diagnostic for a daemon request failure (stderr, never the wire). */
 export function daemonFailureLine(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
-  return redactSecrets(redactPaths(message), { keepEnvNames: true });
+  return redactDiagnostic(error);
 }
 
 interface HealthProbe {
@@ -83,7 +81,7 @@ type HealthProbeOutcome =
   | { kind: "unauthorized" }
   | { kind: "unhealthy" };
 
-async function probeDaemonHealth(url: string, token: string, timeoutMs = 2000): Promise<HealthProbeOutcome> {
+async function probeDaemonHealth(url: string, token: string, timeoutMs = DAEMON_PROBE_TIMEOUT_MS): Promise<HealthProbeOutcome> {
   try {
     const response = await fetch(url.replace(/\/+$/, "") + "/health", {
       headers: { Authorization: "Bearer " + token },
@@ -144,7 +142,7 @@ function listenDaemon(
       const active = server;
       active.on("error", (error) => {
         if (opts.fatal) opts.fatal(error);
-        else opts.warn("HTTP server error: " + (error instanceof Error ? error.message : String(error)));
+        else opts.warn("HTTP server error: " + daemonFailureLine(error));
       });
       const address = active.address();
       const port = typeof address === "object" && address ? address.port : opts.port;
@@ -196,10 +194,8 @@ export async function startDaemon(
   const buildInfo: BuildInfo | null = mcpBuildInfo();
   const buildLabel = buildInfo ? buildId(buildInfo) : null;
   const auth = resolveMcpDaemonToken(env);
-  if (auth.generated) {
-    process.stderr.write(
-      "anysearch MCP server: generated a 256-bit server token at " + auth.path + " (set ANS_SERVER_TOKEN to pin it)\n",
-    );
+  if (auth.generated && auth.path) {
+    warn("generated a 256-bit server token at " + auth.path + " (set ANS_SERVER_TOKEN to pin it)");
   }
 
   // One daemon per domain: a record whose owner answers /health with the same
@@ -209,7 +205,10 @@ export async function startDaemon(
   const existing = readMcpServerRegistry(env, domain);
   let stalePid: number | undefined;
   if (existing) {
-    const outcome = await probeDaemonHealth(existing.url, auth.token);
+    let outcome = await probeDaemonHealth(existing.url, auth.token);
+    if (outcome.kind === "unhealthy") {
+      outcome = await probeDaemonHealth(existing.url, auth.token);
+    }
     if (outcome.kind === "healthy") {
       const healthProbe = outcome.health;
       const matches = healthProbe.instanceId === existing.instanceId &&
@@ -310,16 +309,18 @@ export async function startDaemon(
       server,
       entry,
       health,
-      clearDiscovery,
       close: async () => {
         if (closed) return;
         closed = true;
-        disposeTeardown();
-        try { server.closeIdleConnections?.(); } catch { /* optional on older Node */ }
-        // ES2022 libs (apps/mcp) have no Promise.withResolvers; keep the executor form.
-        await new Promise<void>((resolve) => { server.close(() => resolve()); });
-        clearDiscovery();
-        releaseLock();
+        try {
+          try { server.closeIdleConnections?.(); } catch { /* optional on older Node */ }
+          // ES2022 libs (apps/mcp) have no Promise.withResolvers; keep the executor form.
+          await new Promise<void>((resolve) => { server.close(() => resolve()); });
+        } finally {
+          clearDiscovery();
+          releaseLock();
+          disposeTeardown();
+        }
       },
     };
   } catch (error) {

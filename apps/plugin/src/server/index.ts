@@ -32,12 +32,13 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { ProjectIndexStore } from "../store/project-index-store.js";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { clearServerRegistry, hostIsLoopback, originIsLoopback, projectIndexDbPath, resolveServerToken, writeServerRegistry } from "./token.js";
+import { clearServerRegistry, projectIndexDbPath, resolveServerToken, writeServerRegistry } from "./token.js";
 import { createPostWorkTracker, openPostWorkRegistry, type PostWorkOutcome } from "./post-work.js";
 import { parseDrainMs, runShutdown } from "./shutdown.js";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { hostIsLoopback, originIsLoopback } from "@anysearch-cli/store/loopback";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import { RECALL_MAX_PROJECT_PATHS } from "@anysearch-cli/store/limits";
 import { ansDurableDbPath, ansProjectPolicyPath, buildId, defaultDomainsDirs, domainTomlPath, domainSourceVersions, emitConfigChangeAudit, ensureOwnerOnlyDb, isInvalidDomainNameError, loadPolicyFromToml, policyCacheApplies, readBuildInfo, resolveProjectContext, resolveUrlPolicy, writePolicyCache, readPolicyCacheEnvelope, type PolicySourceVersion, type UrlPolicy } from "@anysearch-cli/store";
@@ -162,9 +163,9 @@ function authed(req: IncomingMessage): boolean {
   return timingSafeEqual(presented, expected);
 }
 
-// a browser page on any origin can reach 127.0.0.1, so the server refuses a
-// non-loopback Host (DNS-rebinding) or a non-loopback Origin (cross-site). A native client sends
-// no Origin - those stay allowed. The shared helper also handles a bare `::1`.
+// A browser page on any origin can reach 127.0.0.1, so the server refuses a
+// non-loopback Host (DNS-rebinding) or Origin (cross-site); no Origin means a
+// native client and stays allowed. The shared helper also accepts bare `::1`.
 
 // hard body cap - refuse rather than buffer an unbounded body.
 function readBody(req: IncomingMessage): Promise<string> {
