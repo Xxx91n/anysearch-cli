@@ -12,6 +12,8 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
+import { captureHostEnv } from "@anysearch-cli/kernel";
+import { enterDaemonNeutralCwd } from "../src/daemon.js";
 
 const MCP_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const ENTRY = join(MCP_DIR, "src", "index.ts");
@@ -72,9 +74,13 @@ function freePort(): Promise<number> {
   return promise;
 }
 
-function spawnDaemon(args: string[], env: NodeJS.ProcessEnv): { child: ChildProcess; stderr: () => string } {
+function spawnDaemon(
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  cwd: string = MCP_DIR,
+): { child: ChildProcess; stderr: () => string } {
   const child = spawn(process.execPath, ["--import", "tsx", ENTRY, "--transport", "http", "--daemon", ...args], {
-    cwd: MCP_DIR,
+    cwd,
     env,
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -598,5 +604,71 @@ test("multi-domain daemons publish separate discovery files and honor ANS_MCP_SE
     assert.equal(rows.filter((row) => row.entry === "mcp" && row.endedAt === null).length, 2, JSON.stringify(rows));
   } finally {
     await Promise.all([stopDaemon(first.child), stopDaemon(second.child)]);
+  }
+});
+
+test("enterDaemonNeutralCwd creates ~/.ans/mcp-neutral owner-only and moves process cwd", { timeout: 60000 }, () => {
+  const { home, cleanup } = tempHome("neutral-unit");
+  const previous = process.cwd();
+  try {
+    const env = sandboxEnv(home, join(home, "ans.db"));
+    const dir = enterDaemonNeutralCwd(env, () => {});
+    assert.equal(dir, join(home, ".ans", "mcp-neutral"));
+    assert.equal(existsSync(dir), true);
+    assert.equal(process.cwd(), dir, "process.cwd() is the neutral dir");
+    assert.equal(captureHostEnv().cwd, dir, "a HostEnv captured after the switch sees the neutral dir");
+    if (process.platform !== "win32") {
+      assert.equal(statSync(dir).mode & 0o777, 0o700, "the neutral dir is owner-only");
+    }
+  } finally {
+    process.chdir(previous);
+    cleanup();
+  }
+});
+
+test("daemon runs in ~/.ans/mcp-neutral, so a project config in its launch cwd is ignored", { timeout: 90000 }, async (t) => {
+  const { home, dbPath, cleanup } = tempHome("neutral");
+  t.after(cleanup);
+  const project = join(home, "launch-project");
+  mkdirSync(join(project, ".ans"), { recursive: true });
+  // If the daemon kept the launch cwd, this project config would supply a
+  // provider/model and ans_chat would not report "LLM not configured".
+  writeFileSync(join(project, ".ans", "config.toml"), '[llm]\nprovider = "openai"\nmodel = "gpt-5"\n', "utf8");
+  const env = sandboxEnv(home, dbPath);
+  const port = await freePort();
+  const daemon = spawnDaemon(["--port", String(port)], env, project);
+  t.after(() => { if (daemon.child.exitCode === null) daemon.child.kill(); });
+  try {
+    await waitForDaemonReady(daemon.child, daemon.stderr);
+    const neutral = join(home, ".ans", "mcp-neutral");
+    assert.equal(existsSync(neutral), true, "daemon startup created the neutral dir");
+    if (process.platform !== "win32") {
+      assert.equal(statSync(neutral).mode & 0o777, 0o700, "the neutral dir is owner-only");
+    }
+
+    const token = fileToken(home);
+    const response = await fetch("http://127.0.0.1:" + port + "/mcp", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + token,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "ans_chat", arguments: { message: "hi" } },
+      }),
+    });
+    const body = await response.text();
+    assert.equal(response.status, 200, body);
+    assert.match(body, /LLM not configured/,
+      "the daemon read its neutral cwd (no model), not the launch project's config: " + body.slice(0, 400));
+    assert.match(body, /~\/\.ans\/config\.toml \(user\)/, "missing-config hint names the user file");
+    assert.doesNotMatch(body, /\.ans\/config\.toml \(project\)/,
+      "the shared daemon hint does not mention a project config");
+  } finally {
+    await stopDaemon(daemon.child);
   }
 });

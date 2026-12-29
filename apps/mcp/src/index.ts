@@ -5,7 +5,7 @@
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { buildServer, createDefaultEngine } from "./server.js";
 import { createHttpApp } from "./http.js";
-import { startDaemon } from "./daemon.js";
+import { enterDaemonNeutralCwd, startDaemon } from "./daemon.js";
 import { createMcpToolState } from "./tool-state.js";
 import { markHttpTransport } from "./transport-mode.js";
 import { ansDurableDbPath } from "@anysearch-cli/store";
@@ -50,6 +50,10 @@ async function main(transport: McpTransport, port: number, daemon: boolean, port
     // better-sqlite3 handles, so connections grew with request count.
     // This process serves many callers, so its cwd is not their project (S3).
     markHttpTransport();
+    // #1123: shared daemon runs in ~/.ans/mcp-neutral, switched in before the
+    // engine snapshot so host.cwd and memory-pipeline see the neutral dir;
+    // standalone HTTP keeps its launch cwd.
+    if (daemon) enterDaemonNeutralCwd();
     const engine = createDefaultEngine();
     if (daemon) {
       // #1122: shared daemon for the Active Domain. It owns discovery, the

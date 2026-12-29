@@ -50,6 +50,21 @@ export function samePath(left: string, right: string): boolean {
   return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
+/**
+ * Drop repeat entries from a directory chain, keeping the first spelling.
+ * Compares through `samePath`, so a symlink, a Windows short name and a
+ * different drive-letter case count as one directory.
+ */
+export function dedupeDirs(dirs: readonly string[]): string[] {
+  const kept: string[] = [];
+  for (const dir of dirs) {
+    if (!dir) continue;
+    if (kept.some((seen) => samePath(seen, dir))) continue;
+    kept.push(dir);
+  }
+  return kept;
+}
+
 function canonicalPath(target: string): string {
   const resolved = resolve(target);
   const missing: string[] = [];
@@ -170,6 +185,15 @@ export function ansMcpServerRegistryPath(env: NodeJS.ProcessEnv = process.env, d
   return override ? override : join(ansMcpDir(env), name + ".json");
 }
 
+/**
+ * Neutral working directory of the shared MCP daemon: `~/.ans/mcp-neutral`.
+ * The daemon serves every project in the account, so it runs here instead of
+ * in whichever checkout launched it.
+ */
+export function ansMcpNeutralDir(env: NodeJS.ProcessEnv = process.env): string {
+  return join(ansHomeDir(env), "mcp-neutral");
+}
+
 export function ansSessionPath(env: NodeJS.ProcessEnv = process.env): string {
   return join(ansHomeDir(env), "session");
 }
@@ -283,6 +307,11 @@ export function isPathInside(child: string, parent: string): boolean {
 
 export function ansProjectDomainsDir(cwd: string = process.cwd()): string {
   return join(ansProjectDir(cwd), ANS_DOMAINS_DIR_NAME);
+}
+
+/** User-level custom domain TOMLs shared by every project: `~/.ans/domains`. */
+export function ansUserDomainsDir(env: NodeJS.ProcessEnv = process.env): string {
+  return join(ansHomeDir(env), ANS_DOMAINS_DIR_NAME);
 }
 
 /** The project-level `[llm]` config, and the marker that makes a directory a project. */

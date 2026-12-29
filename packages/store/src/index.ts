@@ -82,6 +82,9 @@ export * from "./observation";
 // The on-disk layout; every resolver returns the current `.ans` path.
 export * from "./ans-paths";
 
+// Shared MCP daemon neutral cwd (#1123).
+export * from "./mcp-neutral";
+
 // session_id persistence (.ans/session file + env override).
 export * from "./session-id";
 

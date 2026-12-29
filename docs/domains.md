@@ -8,7 +8,10 @@ Every entry point (CLI and MCP) searches the same directory chain in order, and 
 
 1. `ANS_DOMAINS_DIR` — an explicit directory of `<name>.toml` files, if set.
 2. `<project>/.ans/domains/` — project-local domain files.
-3. Built-in domains shipped with AnySearch (`default`, `docs`, `research`). Inside a source checkout, the repository root `domains/` takes precedence over the built package copy so edits take effect immediately.
+3. `~/.ans/domains/` — user-level domain files shared by every project.
+4. Built-in domains shipped with AnySearch (`default`, `docs`, `research`). Inside a source checkout, the repository root `domains/` takes precedence over the built package copy so edits take effect immediately.
+
+Repeated paths are collapsed, so running from the home directory lists `~/.ans/domains/` once. The shared MCP daemon (`ans-mcp --transport http --daemon`) runs in its neutral cwd `~/.ans/mcp-neutral`, whose chain has no project `.ans/domains/`: `ans domain` prints a stderr warning (exit code stays 0) for domains that exist only in the project directory, and a daemon pinned to one of those domains fails at startup. Put domains used by the shared daemon in `ANS_DOMAINS_DIR` or `~/.ans/domains/`.
 
 ## Selecting and Switching Domains
 
@@ -26,6 +29,7 @@ Resolution rules (`resolveActiveDomain` in `packages/store/src/local-service.ts`
 - An explicitly empty `ANS_DOMAIN=""` means "no domain selected" and does **not** fall back to `~/.ans/config.env`.
 - `ans domain <name>` validates the name, inheritance chain, and TOML schema before writing anything. If validation fails, the previous selection stays untouched and the command exits nonzero.
 - `ans-mcp` reads the same resolution chain at startup (process `ANS_DOMAIN` first, then `~/.ans/config.env`) and snapshots the domain for the lifetime of the server process.
+- `ans domain` warns on stderr about domains that exist only in `<project>/.ans/domains/` (the CLI can load them, but the shared daemon's neutral cwd cannot) and still exits 0.
 
 ## Strict Failure on Declared Domains (`DomainConstraintError`)
 

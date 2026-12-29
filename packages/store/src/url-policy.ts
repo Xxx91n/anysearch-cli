@@ -8,7 +8,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync, renameSync, mkdirSync, statSync, existsSync, realpathSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { ansProjectDomainsDir } from "./ans-paths.js";
+import { ansProjectDomainsDir, ansUserDomainsDir, dedupeDirs } from "./ans-paths.js";
 import { loadDomain, loadRawDomain, tryLoadRawDomain } from "./domain-loader";
 import { assertDomainName, tryDomainName } from "./domain-name";
 import { resolveActiveDomain } from "./local-service";
@@ -137,7 +137,15 @@ export function domainTomlPath(
     const candidate = join(dir, domainName + ".toml");
     if (existsSync(candidate)) return candidate;
   }
-  return join(ansProjectDomainsDir(cwd), domainName + ".toml");
+  const projectCandidate = join(ansProjectDomainsDir(cwd), domainName + ".toml");
+  // No caller chain: the default chain continues project -> user (#1123), then
+  // falls back to the project convention path for the reloader.
+  if (!extraDomainsDirs || extraDomainsDirs.length === 0) {
+    if (existsSync(projectCandidate)) return projectCandidate;
+    const userCandidate = join(ansUserDomainsDir(env), domainName + ".toml");
+    if (existsSync(userCandidate)) return userCandidate;
+  }
+  return projectCandidate;
 }
 
 /**
@@ -189,17 +197,19 @@ export interface PolicySourceVersion {
 
 // The dirs a chain walk probes when the caller handed no list of its own:
 // the ANS_DOMAINS_DIR override first, then the TOML's own dir, then the cwd
-// convention. One definition, because the reloader and the cache envelope must
-// watch exactly the same list — a `base` living only in ANS_DOMAINS_DIR was
-// invisible to the envelope while the reloader re-read it, which is the stale
-// cache this check exists to prevent.
+// convention, then the user-level `~/.ans/domains` (#1123). One definition,
+// because the reloader and the cache envelope must watch exactly the same list
+// — a `base` living only in ANS_DOMAINS_DIR was invisible to the envelope while
+// the reloader re-read it, which is the stale cache this check exists to
+// prevent.
 function defaultChainDirs(tomlPath: string, env: NodeJS.ProcessEnv, cwd: string): string[] {
   const dirs: string[] = [];
   const envDir = env.ANS_DOMAINS_DIR?.trim();
   if (envDir) dirs.push(envDir);
   dirs.push(dirname(tomlPath));
   dirs.push(ansProjectDomainsDir(cwd));
-  return dirs;
+  dirs.push(ansUserDomainsDir(env));
+  return dedupeDirs(dirs);
 }
 
 export interface DomainChainWalk {

@@ -189,7 +189,23 @@ async function main() {
       const res = await h.call();
       assert(res?.isError === true, "missing config: isError true");
       assert(textOf(res).includes("LLM not configured"), "missing config: actionable report kept");
+      // #1123: no project file exists (as in the shared daemon's neutral cwd),
+      // so the hint never names `.ans/config.toml`.
+      assert(textOf(res) ===
+        "ans_chat: LLM not configured. Set ANS_LLM_PROVIDER and ANS_LLM_MODEL env vars, " +
+        "or write provider/model in ~/.ans/config.toml (user).",
+        "missing config: hint stays on env and the user file: " + textOf(res));
+      assert(!textOf(res).includes(".ans/config.toml (project)"), "missing config: no absent project file is named");
       assert(h.seen.length === 0, "missing config: no LLM session was built");
+    }
+
+    // 4b. a project config file that does exist is still named in the hint.
+    {
+      const fix = fixture(undefined, "\n");
+      const h = harness(fix);
+      const res = await h.call();
+      assert(textOf(res).includes("~/.ans/config.toml (user) or .ans/config.toml (project)"),
+        "existing project file: both config files are named: " + textOf(res));
     }
 
     // 5. a malformed TOML is reported, never treated as "model connected"

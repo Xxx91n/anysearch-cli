@@ -16,6 +16,7 @@
 
 ### Added
 
+- **共享 daemon 的项目配置与领域链（#1123）**：共享 daemon 启动时创建并切换到 `~/.ans/mcp-neutral`（`0700` / owner-only），`memory-pipeline` 偏好读取和项目配置都落在中性目录；`defaultDomainsDirs` 与 url-policy 链在项目 `.ans/domains` 之后加入 `~/.ans/domains`（同一路径去重）；`resolveLlmConfig({ home, cwd: home })` 不再把用户 `config.toml` 当项目文件重复读，不刷项目白名单 warning、`sources` 不误报 `project`；`ans domain` 对只在项目 `.ans/domains` 的领域给 stderr 警告（退出码仍 0）；`ans_chat` 缺配置提示在没有项目配置时不再提项目 `.ans/config.toml`。同步更新 `docs/domains.md`、`docs/ans-layout.md`、`docs/mcp-server.md`、`docs/chat-sessions.md`。
 - **共享 MCP daemon 基础（#1122）**：`ans-mcp --transport http --daemon` 和 `ans mcp --daemon` 按当前领域启动只绑 `127.0.0.1` 的共享 daemon，写 `~/.ans/mcp/<domain>.json` 发现文件（`ANS_MCP_SERVER_REGISTRY` 可覆盖测试路径），用发现文件旁的原子单例锁拦住并发/重复启动，按 `ANS_MCP_KEY > ANS_SERVER_TOKEN > ~/.ans/server-token` 鉴权（`ANS_MCP_KEY` 非空严格覆盖，空/空白视为未设置，永不无鉴权）；Host/Origin 403 在 401 之前，CORS 只反射 loopback，1 MiB body 返回 JSON 413、坏 JSON 返回 JSON 400、500 脱敏；`/health` 返回构建字段、`pid`、`startedAt`、`instanceId`、`domain`；同一领域已有健康 daemon 时拒绝第二个，显式端口占用退出 1，默认 3001 占用回落临时端口；登记 1 条 `entry=mcp`；standalone HTTP 保持原行为。
 
 ### Changed

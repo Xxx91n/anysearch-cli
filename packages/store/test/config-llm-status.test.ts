@@ -254,6 +254,45 @@ test("displayPath 来自 resolver 的 home/cwd", () => {
   assert.equal(cfg.configFiles.project.displayPath, ".ans/config.toml");
 });
 
+test("cwd == home: the user config is not read again as the project layer", () => {
+  const home = mkdtempSync(join(tmpdir(), "ans-status-home-cwd-"));
+  try {
+    const configPath = join(home, ".ans", "config.toml");
+    writeToml(configPath, [
+      "[llm]",
+      'provider = "openai"',
+      'model = "gpt-5"',
+      'base_url = "https://gw.example/v1"',
+      'api = "chat"',
+      'env_key = "MY_MODEL_KEY"',
+      "",
+    ].join("\n"));
+    const warnings: string[] = [];
+    const cfg = resolveLlmConfig({
+      home,
+      cwd: home,
+      env: { MY_MODEL_KEY: "sk-cwd-home" },
+      credentials: false,
+      warn: (m: string) => warnings.push(m),
+    });
+    assert.equal(cfg.provider, "openai");
+    assert.equal(cfg.model, "gpt-5");
+    assert.equal(cfg.baseUrl, "https://gw.example/v1");
+    assert.equal(cfg.api, "chat");
+    assert.equal(cfg.apiKey, "sk-cwd-home");
+    assert.deepEqual(cfg.sources, {
+      provider: "user", model: "user", baseUrl: "user", api: "user", apiKey: "user",
+    }, "sources never report 'project' when cwd is the home dir");
+    assert.equal(cfg.configFiles.user.status, "ok");
+    assert.equal(cfg.configFiles.project.status, "missing", "the project layer is absent, not a reread");
+    assert.deepEqual(cfg.configFiles.project.present, []);
+    assert.deepEqual(cfg.configFiles.project.diagnostics, []);
+    assert.deepEqual(warnings, [], "no project-whitelist warning and no duplicate parse");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 // ── #580: five value-level diagnostic kinds ─────────────────────────────
 
 test("值级诊断：api 值非法，只带提供值的层", () => {

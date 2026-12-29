@@ -69,6 +69,16 @@ resolution of the Active Domain. It implies `--transport http`, binds
   shutdown removes only this process's own record. A healthy daemon already
   serving the same domain refuses a second start, and a per-domain lock beside
   the discovery file refuses concurrent starts.
+- **Neutral cwd** — at startup the daemon creates `~/.ans/mcp-neutral` (mode
+  `0700` on POSIX, owner-only ACL on Windows) and switches the process into it
+  before building the engine. `memory-pipeline` preference lookup
+  (`process.cwd()`) and project-scoped config therefore see the neutral
+  directory, not the launching checkout: the project `.ans/config.toml` is
+  skipped, and MCP `ans_chat` sessions started there have `projectRoot = null`
+  (see [chat-sessions.md](chat-sessions.md)). Domains for the daemon must live
+  on the global chain (`ANS_DOMAINS_DIR` or `~/.ans/domains/`); `ans domain`
+  warns about project-only domains. Under the neutral cwd, the `ans_chat`
+  missing-config hint names only the env vars and `~/.ans/config.toml`.
 - **Port** — default `3001`. An explicit `--port <n>` whose port is taken fails
   with exit 1; when the default port is taken and no `--port` was given, the
   daemon binds an ephemeral port and publishes the actual address. Invalid

@@ -11,7 +11,7 @@ import type { Server } from "node:http";
 import { hostname } from "node:os";
 import type { Express } from "express";
 import type { CompositionResult } from "@anysearch-cli/kernel";
-import { buildId, registerTeardown, type BuildInfo } from "@anysearch-cli/store";
+import { buildId, ensureMcpNeutralDir, registerTeardown, type BuildInfo } from "@anysearch-cli/store";
 import {
   acquireMcpServerLock,
   clearMcpServerRegistry,
@@ -59,6 +59,20 @@ export interface DaemonHandle {
   health: DaemonHealth;
   /** Stop listening and clear our discovery record; idempotent. */
   close(): Promise<void>;
+}
+
+/**
+ * Create the daemon's neutral cwd and switch this process into it. Must run
+ * BEFORE the engine is built so `captureHostEnv().cwd` and every later
+ * `process.cwd()` read (memory-pipeline preferences) see the neutral dir.
+ */
+export function enterDaemonNeutralCwd(
+  env: NodeJS.ProcessEnv = process.env,
+  warn: (message: string) => void = (message) => process.stderr.write(message),
+): string {
+  const dir = ensureMcpNeutralDir(env, warn);
+  process.chdir(dir);
+  return dir;
 }
 
 const DAEMON_PROBE_TIMEOUT_MS = 2000;

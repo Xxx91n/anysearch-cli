@@ -9,6 +9,7 @@ import {
   ansCredentialsPathFor,
   ansDbPath,
   ansHomeDir,
+  ansMcpNeutralDir,
   ansPiSessionsDir,
   ansProjectConfigPath,
   ansProjectDir,
@@ -23,8 +24,10 @@ import {
   ansServerTokenPath,
   ansSessionPath,
   ansUserConfigPathFor,
+  ansUserDomainsDir,
   ansUserSkillsDirFor,
   ansUserWiringDirFor,
+  dedupeDirs,
   isPathInside,
 } from "../src/ans-paths";
 
@@ -53,6 +56,8 @@ function assertLegacyFallbackResolversUnderAns(box: Sandbox): void {
   assert.equal(ansCredentialsPathFor(box.home), join(box.home, ".ans", "credentials.json"));
   assert.equal(ansServerTokenPath(box.env), join(box.home, ".ans", "server-token"));
   assert.equal(ansServerRegistryPath(box.env), join(box.home, ".ans", "server.json"));
+  assert.equal(ansMcpNeutralDir(box.env), join(box.home, ".ans", "mcp-neutral"));
+  assert.equal(ansUserDomainsDir(box.env), join(box.home, ".ans", "domains"));
   assert.equal(ansSessionPath(box.env), join(box.home, ".ans", "session"));
   assert.equal(ansUserSkillsDirFor(box.home), join(box.home, ".ans", "skills"));
   assert.equal(ansUserWiringDirFor(box.home), join(box.home, ".ans", "host-wiring"));
@@ -130,5 +135,19 @@ test("a project domains/ directory does not replace .ans/domains", () => {
   try {
     mkdirSync(join(box.cwd, "domains"), { recursive: true });
     assert.equal(ansProjectDomainsDir(box.cwd), join(box.cwd, ".ans", "domains"));
+  } finally { box.done(); }
+});
+
+test("dedupeDirs keeps the first spelling and drops the same directory twice", () => {
+  const box = sandbox();
+  try {
+    const userDomains = join(box.home, ".ans", "domains");
+    const dirs = dedupeDirs([
+      join(box.cwd, ".ans", "domains"),
+      userDomains,
+      join(box.cwd, ".ans", "domains"),
+      userDomains,
+    ]);
+    assert.deepEqual(dirs, [join(box.cwd, ".ans", "domains"), userDomains]);
   } finally { box.done(); }
 });

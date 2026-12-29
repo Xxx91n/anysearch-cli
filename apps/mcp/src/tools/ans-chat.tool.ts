@@ -473,9 +473,16 @@ export function registerAnsChat(
           const userLabel = cfg.configFiles.user.displayPath;
           const projectLabel = cfg.configFiles.project.displayPath;
           const gap = formatLlmConfigGap(cfg);
+          // Design (#1123): the shared daemon runs in ~/.ans/mcp-neutral, where
+          // no project config exists. Only name the project file when one is
+          // there; otherwise the hint stays on env and the user-level file
+          // (a stored key is named by `gap` when credentials.json has one).
+          const projectHint = cfg.configFiles.project.status === "missing"
+            ? ""
+            : " or " + projectLabel + " (project)";
           const missing = needsLlmSetupHint(cfg)
             ? "LLM not configured. Set ANS_LLM_PROVIDER and ANS_LLM_MODEL env vars, " +
-              "or write provider/model in " + userLabel + " (user) or " + projectLabel + " (project)."
+              "or write provider/model in " + userLabel + " (user)" + projectHint + "."
             : undefined;
           return toolFailure("ans_chat: " + [gap, missing].filter(Boolean).join(" "));
         }

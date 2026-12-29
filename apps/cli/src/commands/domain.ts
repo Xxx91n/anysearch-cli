@@ -18,7 +18,14 @@ import {
   resolveDomainConstraint,
   type DomainConstraint,
 } from "@anysearch-cli/kernel";
-import { assertDomainName, isInvalidDomainNameError, listDomainTomls } from "@anysearch-cli/store";
+import {
+  ansProjectDomainsDir,
+  ansUserDomainsDir,
+  assertDomainName,
+  isInvalidDomainNameError,
+  listDomainTomls,
+  samePath,
+} from "@anysearch-cli/store";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 
 // Domain names discoverable on the resolution chain (shared lister; one
@@ -30,6 +37,35 @@ function listDomains(dirs: string[]): Set<string> {
 function printAvailable(dirs: string[]): void {
   const names = listDomains(dirs);
   if (names.size > 0) console.log("可选：" + [...names].join(", "));
+}
+
+// Domains that exist only in the project's `.ans/domains`. The CLI (cwd =
+// project) can load them, but the shared MCP daemon runs in `~/.ans/mcp-neutral`
+// and its chain has no project dir, so a daemon pinned to one of these fails
+// at startup (#1123).
+function projectOnlyDomains(dirs: string[], env: NodeJS.ProcessEnv, cwd: string): string[] {
+  const projectDir = ansProjectDomainsDir(cwd);
+  const envDir = env.ANS_DOMAINS_DIR?.trim();
+  // cwd == home (or ANS_DOMAINS_DIR points at the project dir): the "project"
+  // dir IS a user-level chain link, so nothing there is project-only.
+  if (samePath(projectDir, ansUserDomainsDir(env)) || (envDir !== undefined && samePath(projectDir, envDir))) {
+    return [];
+  }
+  const projectFiles = listDomainTomls([projectDir]);
+  if (projectFiles.size === 0) return [];
+  const globalFiles = listDomainTomls(dirs.filter((dir) => !samePath(dir, projectDir)));
+  return [...projectFiles.keys()]
+    .filter((file) => !globalFiles.has(file))
+    .map((file) => file.replace(/\.toml$/, ""))
+    .sort();
+}
+
+function warnProjectOnlyDomains(names: string[]): void {
+  if (names.length === 0) return;
+  process.stderr.write(
+    "警告：领域 " + names.join("、") + " 只在项目 .ans/domains 里，共享 MCP daemon（中性 cwd）看不到它们，启动会失败；" +
+    "共享 daemon 使用的领域请放到 ANS_DOMAINS_DIR 或 ~/.ans/domains。\n",
+  );
 }
 
 function printResolved(constraint: Extract<DomainConstraint, { state: "established" }>): void {
@@ -49,6 +85,7 @@ export async function runDomain(args: string[]): Promise<number> {
   const dirs = domainSearchDirs(host.env, host.cwd);
   const active = resolveActiveDomain(host.env);
   const current = active.name;
+  const projectOnly = projectOnlyDomains(dirs, host.env, host.cwd);
 
   if (args.length === 0) {
     const constraint = resolveDomainConstraint({
@@ -72,6 +109,7 @@ export async function runDomain(args: string[]): Promise<number> {
       process.stderr.write(describeDomainFallback(constraint) + "\n");
     }
     if (constraint.state === "established") printResolved(constraint);
+    warnProjectOnlyDomains(projectOnly);
     printAvailable(dirs);
     console.log("换领域：ans domain <名字>");
     return 0;
@@ -120,6 +158,7 @@ export async function runDomain(args: string[]): Promise<number> {
     console.log("领域已换成：" + newDomain);
     console.log("  记在 " + configPath(host.env) + " 里，下次也用它");
     printResolved(constraint);
+    if (projectOnly.includes(newDomain)) warnProjectOnlyDomains([newDomain]);
     return 0;
   }
   process.stderr.write("没换成 " + newDomain + "：没有可用的领域配置。\n");
