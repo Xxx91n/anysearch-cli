@@ -8,6 +8,8 @@
 // resolve changes nothing: the previous selection stays, and the exit code says
 // the switch did not happen.
 
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { errorText } from "../error-text.js";
 import { configPath, readConfig, writeConfig } from "../config-env";
 import { domainSearchDirs } from "../db";
@@ -39,22 +41,37 @@ function printAvailable(dirs: string[]): void {
   if (names.size > 0) console.log("可选：" + [...names].join(", "));
 }
 
-// Design: 只在项目 .ans/domains 且不在全局来源里的领域才警告 — CLI 能加载，
-// 共享 daemon 在 ~/.ans/mcp-neutral 看不到；项目目录不在链上或就是 ~/.ans/domains 时不用警告。
-function projectOnlyDomains(dirs: string[], env: NodeJS.ProcessEnv, cwd: string, home: string): string[] {
-  const projectDir = ansProjectDomainsDirFor(cwd, env, home);
-  // 中性 cwd 没有项目目录；cwd 是 home 时项目目录就是 ~/.ans/domains，都不用警告。
+// Design: 只警告只在项目 .ans/domains 里的领域 — CLI 能加载，共享 daemon 在 ~/.ans/mcp-neutral 看不到。
+function projectOnlyScope(
+  dirs: string[],
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+): { projectDir: string; globalDirs: string[] } | undefined {
+  const projectDir = ansProjectDomainsDirFor(cwd, env);
+  // 中性目录没有项目；cwd 是 home 时项目目录就是 ~/.ans/domains，都不用检查。
   if (projectDir === undefined || !dirs.some((dir) => samePath(dir, projectDir)) ||
       samePath(projectDir, ansUserDomainsDir(env))) {
-    return [];
+    return undefined;
   }
-  const projectFiles = listDomainTomls([projectDir]);
+  return { projectDir, globalDirs: dirs.filter((dir) => !samePath(dir, projectDir)) };
+}
+
+function projectOnlyDomains(dirs: string[], env: NodeJS.ProcessEnv, cwd: string): string[] {
+  const scope = projectOnlyScope(dirs, env, cwd);
+  if (!scope) return [];
+  const projectFiles = listDomainTomls([scope.projectDir]);
   if (projectFiles.size === 0) return [];
-  const globalFiles = listDomainTomls(dirs.filter((dir) => !samePath(dir, projectDir)));
+  const globalFiles = listDomainTomls(scope.globalDirs);
   return [...projectFiles.keys()]
     .filter((file) => !globalFiles.has(file))
     .map((file) => file.replace(/\.toml$/, ""))
     .sort();
+}
+
+function isProjectOnlyDomain(name: string, dirs: string[], env: NodeJS.ProcessEnv, cwd: string): boolean {
+  const scope = projectOnlyScope(dirs, env, cwd);
+  if (!scope || !existsSync(join(scope.projectDir, name + ".toml"))) return false;
+  return !scope.globalDirs.some((dir) => existsSync(join(dir, name + ".toml")));
 }
 
 function warnProjectOnlyDomains(names: string[]): void {
@@ -82,9 +99,9 @@ export async function runDomain(args: string[]): Promise<number> {
   const dirs = domainSearchDirs(host.env, host.cwd);
   const active = resolveActiveDomain(host.env);
   const current = active.name;
-  const projectOnly = projectOnlyDomains(dirs, host.env, host.cwd, host.home);
 
   if (args.length === 0) {
+    const projectOnly = projectOnlyDomains(dirs, host.env, host.cwd);
     const constraint = resolveDomainConstraint({
       name: active.name,
       declared: active.declared,
@@ -156,7 +173,7 @@ export async function runDomain(args: string[]): Promise<number> {
     console.log("领域已换成：" + newDomain);
     console.log("  记在 " + configPath(host.env) + " 里，下次也用它");
     printResolved(constraint);
-    if (projectOnly.includes(newDomain)) warnProjectOnlyDomains([newDomain]);
+    if (isProjectOnlyDomain(newDomain, dirs, host.env, host.cwd)) warnProjectOnlyDomains([newDomain]);
     return 0;
   }
   process.stderr.write("没换成 " + newDomain + "：没有可用的领域配置。\n");

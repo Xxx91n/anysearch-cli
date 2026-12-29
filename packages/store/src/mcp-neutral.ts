@@ -1,5 +1,5 @@
 // Design: daemon 服务所有项目，启动后 cwd 换成 ~/.ans/mcp-neutral —
-// 目录没设成 0700/owner-only 就直接报启动失败。
+// 目录权限设不好就不启动。
 import { chmodSync, mkdirSync } from "node:fs";
 import { ansMcpNeutralDir } from "./ans-paths.js";
 import { applyOwnerOnly, currentUserSid, errorText, verifyOwnerOnly } from "./file-protection.js";
@@ -16,7 +16,7 @@ export function ensureMcpNeutralDir(
     if (process.platform === "win32") {
       const subject = currentUserSid();
       const root = ensureUserRootProtected(env, warn);
-      const rootNote = root.reason ? "; user root: " + root.reason : "";
+      const rootNote = root.ok ? "" : "; user root: " + (root.reason ?? "unknown");
       // ~/.ans 带可继承的 owner-only DACL，校验中性目录是否继承到了。
       let verified = verifyOwnerOnly(dir, subject, { allowInherited: true }, "win32");
       if (!verified.ok) {
