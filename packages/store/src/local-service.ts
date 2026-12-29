@@ -290,18 +290,16 @@ export function resolveServerToken(env: NodeJS.ProcessEnv = process.env): Resolv
 
 export interface McpDaemonToken {
   token: string;
+  /** True only when this call minted the install token. */
   generated: boolean;
-  /** Install-token file path, only when the token came from (or was just written to) that file. */
+  /** Install-token file path; null when an env override supplied the token. */
   path: string | null;
 }
 
 /**
  * Bearer token for a shared MCP daemon.
- *
- * Design: `ANS_MCP_KEY` (trimmed, non-empty) strictly overrides the install
- * token — blank counts as unset; then `ANS_SERVER_TOKEN` (trimmed), then the
- * installation token created/repaired by `resolveServerToken`. Never empty, so
- * a daemon never runs unauthenticated.
+ * Design: `ANS_MCP_KEY` (trimmed non-empty) overrides everything; blank is
+ * unset. Otherwise `ANS_SERVER_TOKEN` (trimmed), then `resolveServerToken`.
  */
 export function resolveMcpDaemonToken(env: NodeJS.ProcessEnv = process.env): McpDaemonToken {
   const mcpKey = env.ANS_MCP_KEY?.trim();

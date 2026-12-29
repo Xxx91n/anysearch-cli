@@ -184,6 +184,10 @@ test("clear removes only this process's own record and leaves corrupt files alon
     clearMcpServerRegistry(env, "docs");
     assert.equal(existsSync(path), true, "another pid's record stays");
 
+    writeMcpServerRegistry(sampleEntry("docs", { host: "another-machine" }), env);
+    clearMcpServerRegistry(env, "docs");
+    assert.equal(existsSync(path), true, "another host's record stays");
+
     writeFileSync(path, "{ broken", "utf8");
     clearMcpServerRegistry(env, "docs");
     assert.equal(existsSync(path), true, "corrupt file stays");
@@ -221,6 +225,8 @@ test("loopback helpers accept bare ::1 and reject non-loopback hosts/origins", (
   assert.equal(originIsLoopback("null"), false);
   assert.equal(originIsLoopback("file://127.0.0.1"), false);
   assert.equal(originIsLoopback("ftp://localhost"), false);
+  assert.equal(originIsLoopback("about:blank"), false);
+  assert.equal(originIsLoopback("javascript://127.0.0.1"), false);
   assert.equal(loopbackUrl("http://127.0.0.1:4567/some/path"), "http://127.0.0.1:4567");
   assert.equal(loopbackUrl("http://[::1]:4567"), "http://[::1]:4567");
   assert.equal(loopbackUrl("http://example.com:4567"), null);
@@ -318,6 +324,24 @@ test("singleton lock: atomic acquire, held refusal, own-only release, stale take
     writeFileSync(lockPath, JSON.stringify({ ...record, pid: 2147483646 }) + "\n", "utf8");
     assert.equal(acquireMcpServerLock(record, env, "docs"), true, "a dead-owner lock is taken over");
     assert.equal(existsSync(lockPath + ".reap"), false, "the stale-lock reaper claim is cleaned up");
+    releaseMcpServerLock(record, env, "docs");
+
+    const reaperPath = lockPath + ".reap";
+    writeFileSync(lockPath, JSON.stringify({ ...record, pid: 2147483646 }) + "\n", "utf8");
+    writeFileSync(reaperPath, JSON.stringify({ ...record, instanceId: randomUUID() }) + "\n", "utf8");
+    assert.equal(acquireMcpServerLock(record, env, "docs"), false, "a fresh live reaper blocks stale takeover");
+    writeFileSync(
+      reaperPath,
+      JSON.stringify({ ...record, instanceId: randomUUID(), startedAt: new Date(Date.now() - 60_000).toISOString() }) + "\n",
+      "utf8",
+    );
+    assert.equal(acquireMcpServerLock(record, env, "docs"), true, "an old reaper claim is replaced");
+    assert.equal(existsSync(reaperPath), false, "the reaper claim is removed after takeover");
+    releaseMcpServerLock(record, env, "docs");
+
+    writeFileSync(lockPath, JSON.stringify({ ...record, pid: 2147483646 }) + "\n", "utf8");
+    writeFileSync(reaperPath, JSON.stringify({ ...record, pid: 2147483646, instanceId: randomUUID() }) + "\n", "utf8");
+    assert.equal(acquireMcpServerLock(record, env, "docs"), true, "a dead reaper claim is cleared");
     releaseMcpServerLock(record, env, "docs");
 
     writeFileSync(lockPath, "{ broken", "utf8");

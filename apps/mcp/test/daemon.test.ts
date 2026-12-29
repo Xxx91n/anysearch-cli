@@ -408,6 +408,60 @@ test("a healthy responder with another instanceId is treated as a stale record",
   }
 });
 
+test("one unhealthy /health probe is retried before a live discovery record is taken over", { timeout: 120000 }, async (t) => {
+  const { home, dbPath, cleanup } = tempHome("health-retry");
+  t.after(cleanup);
+  const env = sandboxEnv(home, dbPath);
+  const fakePort = await freePort();
+  const existingInstance = randomUUID();
+  let probes = 0;
+  const fake = createHttpServer((_req, res) => {
+    probes++;
+    if (probes === 1) {
+      res.writeHead(503, { "content-type": "application/json" });
+      res.end(JSON.stringify({ status: "unhealthy" }));
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({
+      status: "ok",
+      server: "anysearch-mcp",
+      version: "0.0.0",
+      buildId: null,
+      commit: null,
+      builtAt: null,
+      pid: process.pid,
+      startedAt: new Date().toISOString(),
+      instanceId: existingInstance,
+      domain: "default",
+    }));
+  });
+  await new Promise<void>((resolve, reject) => {
+    fake.once("error", reject);
+    fake.listen(fakePort, "127.0.0.1", () => resolve());
+  });
+  t.after(() => new Promise<void>((resolve) => fake.close(() => resolve())));
+  const staleDiscovery = discoveryPath(home);
+  mkdirSync(dirname(staleDiscovery), { recursive: true });
+  const record = {
+    version: 1,
+    url: "http://127.0.0.1:" + fakePort,
+    pid: process.pid,
+    startedAt: new Date().toISOString(),
+    buildId: null,
+    domain: "default",
+    host: hostname(),
+    instanceId: existingInstance,
+  };
+  writeFileSync(staleDiscovery, JSON.stringify(record) + "\n", "utf8");
+  const before = readFileSync(staleDiscovery, "utf8");
+  const second = await runDaemonToExit(["--port", String(await freePort())], env);
+  assert.equal(probes, 2, "the daemon retries one failed health probe");
+  assert.equal(second.code, 1, second.stderr);
+  assert.match(second.stderr, /shared MCP daemon|already running/i);
+  assert.equal(readFileSync(staleDiscovery, "utf8"), before, "the live record is left untouched");
+});
+
 test("a different bearer refuses without stealing the healthy daemon's lock or discovery", { timeout: 120000 }, async (t) => {
   const { home, dbPath, cleanup } = tempHome("token-mismatch");
   t.after(cleanup);

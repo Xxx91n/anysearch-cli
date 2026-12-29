@@ -29,6 +29,11 @@ import { readClientInfoName, runWithMcpIdentity } from "./mcp-context.js";
 
 const MAX_DAEMON_BODY_BYTES = 1024 * 1024;
 
+function isJsonContentType(value: string | string[] | undefined): boolean {
+  const raw = Array.isArray(value) ? value[0] : value;
+  return typeof raw === "string" && /^application\/(?:[^;+\s]*\+)?json(?:\s*;|$)/i.test(raw.trim());
+}
+
 // minimal shape of an MCP request body — only clientInfo.name is read here.
 interface McpRequestBody {
   method?: string;
@@ -135,7 +140,19 @@ export function createHttpApp(
       }
       next();
     });
-    app.use(express.json({ limit: MAX_DAEMON_BODY_BYTES, type: () => true }));
+    // Reject non-JSON bodies before parsing and only route JSON media types
+    // through the 1 MiB parser.
+    app.use((req, res, next) => {
+      if (req.method === "POST" && req.path === "/mcp" && !isJsonContentType(req.headers["content-type"])) {
+        res.status(400).json({ error: { code: -32700, message: "Invalid JSON" } });
+        return;
+      }
+      next();
+    });
+    app.use(express.json({
+      limit: MAX_DAEMON_BODY_BYTES,
+      type: (req) => isJsonContentType(req.headers["content-type"]),
+    }));
   } else {
     app.use(express.json());
 
@@ -192,12 +209,11 @@ export function createHttpApp(
         projectHeader: req.headers[ANS_PROJECT_HEADER],
       }, () => t.handleRequest(req, res, req.body));
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
       // #1122: never echo the internal message (it can carry paths or
       // secrets); write a redacted line to stderr even when the response
       // already went out.
       if (daemon) daemon.onError?.(e);
-      else writeStderr("anysearch MCP server: request failed: " + redactDiagnostic(msg));
+      else writeStderr("anysearch MCP server: request failed: " + redactDiagnostic(e));
       // A disconnected client cannot receive the 500; write it only when the
       // response is still open (the request-abort path lands here for encoding/
       // send faults after cancellation too).
@@ -230,10 +246,10 @@ export function createHttpApp(
     const onError = daemon.onError;
     // Body-parser failures (413 too large, 400 malformed JSON) and any escaped
     // route error answer JSON instead of Express's HTML error page.
-    app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    app.use((error: unknown, _req: Request, res: Response, next: NextFunction) => {
       if (res.headersSent) {
         onError?.(error);
-        res.end();
+        next(error);
         return;
       }
       const type = parserErrorType(error);

@@ -12,7 +12,8 @@ import { join } from "node:path";
 import test from "node:test";
 import type { Express } from "express";
 import { createHttpApp } from "../src/http.js";
-import { daemonFailureLine, startDaemon } from "../src/daemon.js";
+import { startDaemon } from "../src/daemon.js";
+import { redactDiagnostic } from "../src/stderr.js";
 import { createMcpToolState } from "../src/tool-state.js";
 import { createMockEngine } from "./helpers/mock-engine.js";
 
@@ -233,7 +234,8 @@ test("daemon body cap: auth before parsing, JSON 413 and 400 instead of Express 
       Authorization: "Bearer " + TOKEN,
       "content-type": "application/octet-stream",
     });
-    assert.equal(otherType.status, 413, "non-JSON content types still go through the 1 MiB parser cap");
+    assert.equal(otherType.status, 400, "non-JSON content types are rejected before body parsing");
+    assert.match(otherType.headers.get("content-type") ?? "", /application\/json/);
 
     const malformed = await post(port, "{ broken", { Authorization: "Bearer " + TOKEN });
     assert.equal(malformed.status, 400);
@@ -290,7 +292,7 @@ test("daemon 500: generic body on the wire, redacted detail for stderr", { timeo
     assert.match(body, /Internal error/);
     assert.doesNotMatch(body, /boom|\/home\/alice|SECRET123456|credentials\.json/);
     assert.equal(errors.length, 1);
-    const logged = daemonFailureLine(errors[0]);
+    const logged = redactDiagnostic(errors[0]);
     assert.doesNotMatch(logged, /\/home\/alice|SECRET123456/);
     assert.match(logged, /\[path\]|\[redacted\]/);
   } finally {

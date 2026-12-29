@@ -1,9 +1,8 @@
 // Discovery record for a shared MCP HTTP daemon, one per Active Domain (#1122).
 //
-// Design: `~/.ans/mcp/<domain>.json` is the only discovery path — a record is
-// usable only when it names this host, a loopback URL, the requested domain,
-// and a pid that is not proven dead (`pidIsAlive` keeps an unconfirmable pid).
-// Builtins only: entries can read discovery without loading SQLite.
+// Design: `~/.ans/mcp/<domain>.json` is the only discovery path; a record is
+// usable only for this host, a loopback URL, the requested domain, and a pid
+// not proven dead. Builtins only so callers avoid loading SQLite.
 import { randomBytes } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
@@ -140,10 +139,9 @@ export function clearMcpServerRegistry(env: NodeJS.ProcessEnv = process.env, dom
     const raw: unknown = JSON.parse(readFileSync(path, "utf8"));
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
     if (!("domain" in raw) || raw.domain !== canonical) return;
-    if (!("pid" in raw)) return;
-    const pid = raw.pid;
-    if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) return;
-    if (pid !== process.pid) return;
+    if (!("host" in raw) || raw.host !== hostname()) return;
+    const identity = parseLockRecord(raw);
+    if (!identity || identity.pid !== process.pid) return;
     unlinkSync(path);
   } catch {
     /* already gone or unreadable: nothing to clean up */
@@ -229,13 +227,17 @@ function reaperPathFor(path: string): string {
   return path + ".reap";
 }
 
+const REAPER_MAX_AGE_MS = 10_000;
+
 /** Serialize stale-lock removal so two starters cannot both think they won. */
 function acquireLockReaper(path: string, record: McpServerLockRecord): boolean {
   const reaper = reaperPathFor(path);
   for (let attempt = 0; attempt < 2; attempt++) {
     if (createExclusiveRecord(reaper, record) === "created") return true;
     const existing = readLockRecord(reaper);
-    if (existing && existing.host === hostname() && pidIsAlive(existing.pid)) return false;
+    const fresh = existing && existing.host === hostname() && pidIsAlive(existing.pid) &&
+      Date.now() - Date.parse(existing.startedAt) < REAPER_MAX_AGE_MS;
+    if (fresh) return false;
     try { unlinkSync(reaper); } catch { /* raced with another starter */ }
   }
   return false;
@@ -252,11 +254,9 @@ function releaseLockReaper(path: string, record: McpServerLockRecord): void {
 /**
  * Acquire the per-domain singleton lock beside the discovery file.
  *
- * Design: an atomic hard link of a fully written temp file (falling back to
- * exclusive create) leaves exactly one holder on concurrent starts — a lock
- * whose pid is not proven dead on this host is held; a dead, other-host or
- * corrupt lock is replaced under a short-lived `.reap` claim so two starters
- * cannot both unlink and both win. Returns false when another holder won.
+ * Design: publish with an exclusive hard link (or `wx` create). A live lock on
+ * this host blocks a starter; a dead, other-host or corrupt lock is replaced
+ * under a short-lived `.reap` claim so only one starter replaces it.
  */
 export function acquireMcpServerLock(
   record: McpServerLockRecord,

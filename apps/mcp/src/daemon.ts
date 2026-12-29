@@ -25,7 +25,7 @@ import { resolveActiveDomain, resolveMcpDaemonToken } from "@anysearch-cli/store
 import { createHttpApp } from "./http.js";
 import { mcpBuildInfo } from "./mcp-process.js";
 import { PKG_VERSION } from "./server.js";
-import { redactDiagnostic } from "./stderr.js";
+import { redactDiagnostic, writeStderr } from "./stderr.js";
 import type { McpToolState } from "./tool-state.js";
 
 export interface DaemonHealth {
@@ -62,11 +62,6 @@ export interface DaemonHandle {
 }
 
 const DAEMON_PROBE_TIMEOUT_MS = 2000;
-
-/** Redacted diagnostic for a daemon request failure (stderr, never the wire). */
-export function daemonFailureLine(error: unknown): string {
-  return redactDiagnostic(error);
-}
 
 interface HealthProbe {
   status: "ok";
@@ -142,7 +137,7 @@ function listenDaemon(
       const active = server;
       active.on("error", (error) => {
         if (opts.fatal) opts.fatal(error);
-        else opts.warn("HTTP server error: " + daemonFailureLine(error));
+        else opts.warn("HTTP server error: " + redactDiagnostic(error));
       });
       const address = active.address();
       const port = typeof address === "object" && address ? address.port : opts.port;
@@ -195,7 +190,9 @@ export async function startDaemon(
   const buildLabel = buildInfo ? buildId(buildInfo) : null;
   const auth = resolveMcpDaemonToken(env);
   if (auth.generated && auth.path) {
-    warn("generated a 256-bit server token at " + auth.path + " (set ANS_SERVER_TOKEN to pin it)");
+    const message = "generated a 256-bit server token at " + auth.path + " (set ANS_SERVER_TOKEN to pin it)";
+    if (opts.warn) opts.warn(message);
+    else writeStderr("anysearch MCP server: " + message);
   }
 
   // One daemon per domain: a record whose owner answers /health with the same
@@ -207,6 +204,7 @@ export async function startDaemon(
   if (existing) {
     let outcome = await probeDaemonHealth(existing.url, auth.token);
     if (outcome.kind === "unhealthy") {
+      // One transient timeout must not turn a live daemon into a stale record.
       outcome = await probeDaemonHealth(existing.url, auth.token);
     }
     if (outcome.kind === "healthy") {
@@ -253,8 +251,7 @@ export async function startDaemon(
   };
   const disposeTeardown = registerTeardown(() => {
     closeHttp();
-    clearDiscovery();
-    releaseLock();
+    try { clearDiscovery(); } finally { releaseLock(); }
   });
 
   try {
@@ -274,7 +271,7 @@ export async function startDaemon(
     const app = createHttpApp(engine, toolState, {
       token: auth.token,
       health: () => ({ ...health }),
-      onError: (error) => { warn("daemon request failed: " + daemonFailureLine(error)); },
+      onError: (error) => { warn("daemon request failed: " + redactDiagnostic(error)); },
     });
     const listener = await listenDaemon(app, {
       port: opts.port,
@@ -299,7 +296,7 @@ export async function startDaemon(
     try {
       writeMcpServerRegistry(entry, env);
     } catch (error) {
-      warn("could not publish MCP daemon discovery (" + daemonFailureLine(error) + ") — the daemon keeps serving");
+      warn("could not publish MCP daemon discovery (" + redactDiagnostic(error) + ") — the daemon keeps serving");
     }
 
     let closed = false;
@@ -317,17 +314,15 @@ export async function startDaemon(
           // ES2022 libs (apps/mcp) have no Promise.withResolvers; keep the executor form.
           await new Promise<void>((resolve) => { server.close(() => resolve()); });
         } finally {
-          clearDiscovery();
-          releaseLock();
           disposeTeardown();
+          try { clearDiscovery(); } finally { releaseLock(); }
         }
       },
     };
   } catch (error) {
     disposeTeardown();
     closeHttp();
-    clearDiscovery();
-    releaseLock();
+    try { clearDiscovery(); } finally { releaseLock(); }
     throw error;
   }
 }
