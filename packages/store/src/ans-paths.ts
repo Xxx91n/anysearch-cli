@@ -52,8 +52,8 @@ export function samePath(left: string, right: string): boolean {
 
 /**
  * Drop repeat entries from a directory chain, keeping the first spelling.
- * Compares through `samePath` (case, and links on the nearest existing
- * ancestor, count as the same directory).
+ * Compare with `samePath`: it handles case differences and links on existing
+ * parent directories.
  */
 export function dedupeDirs(dirs: readonly string[]): string[] {
   const kept: string[] = [];
@@ -187,7 +187,7 @@ export function ansMcpServerRegistryPath(env: NodeJS.ProcessEnv = process.env, d
 
 /** Neutral working directory of the shared MCP daemon for one home: `<home>/.ans/mcp-neutral`. */
 export function ansMcpNeutralDirFor(home: string): string {
-  return join(home, ANS_DIR_NAME, "mcp-neutral");
+  return join(ansHomeDirFor(home), "mcp-neutral");
 }
 
 /** Neutral working directory of the shared MCP daemon: `~/.ans/mcp-neutral`. */

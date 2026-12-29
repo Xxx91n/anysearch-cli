@@ -620,6 +620,8 @@ test("anchorDaemonPathEnv resolves relative path env vars against the launch dir
     ANS_MODEL_CACHE: "models",
     ANS_MCP_SERVER_REGISTRY: "mcp.json",
     ANS_SERVER_REGISTRY: "server.json",
+    ANS_PROJECT_DB: "project-index.db",
+    ANS_ATTRIBUTION_GOLD_REVISION_ROOT: "attr-gold",
     ANS_DOMAIN: "docs",
     ANS_LLM_PROVIDER: "openai",
   };
@@ -630,16 +632,20 @@ test("anchorDaemonPathEnv resolves relative path env vars against the launch dir
   assert.equal(rel.ANS_MODEL_CACHE, join(base, "models"));
   assert.equal(rel.ANS_MCP_SERVER_REGISTRY, join(base, "mcp.json"));
   assert.equal(rel.ANS_SERVER_REGISTRY, join(base, "server.json"));
+  assert.equal(rel.ANS_PROJECT_DB, join(base, "project-index.db"));
+  assert.equal(rel.ANS_ATTRIBUTION_GOLD_REVISION_ROOT, join(base, "attr-gold"));
   assert.equal(rel.ANS_DOMAIN, "docs", "non-path env is untouched");
   assert.equal(rel.ANS_LLM_PROVIDER, "openai", "non-path env is untouched");
 
   const untouched: NodeJS.ProcessEnv = {
     ANS_DB_PATH: join(base, "abs.db"),
     ANS_DOMAINS_DIR: "   ",
+    ANS_PROJECT_DB: ":memory:",
   };
   anchorDaemonPathEnv(untouched, base);
   assert.equal(untouched.ANS_DB_PATH, join(base, "abs.db"), "absolute paths stay as given");
   assert.equal(untouched.ANS_DOMAINS_DIR, "   ", "blank values stay blank");
+  assert.equal(untouched.ANS_PROJECT_DB, ":memory:", ":memory: stays in-memory");
 });
 
 test("enterDaemonNeutralCwd creates ~/.ans/mcp-neutral owner-only and moves process cwd", { timeout: 60000 }, () => {

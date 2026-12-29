@@ -473,8 +473,7 @@ export function registerAnsChat(
           const userLabel = cfg.configFiles.user.displayPath;
           const projectLabel = cfg.configFiles.project.displayPath;
           const gap = formatLlmConfigGap(cfg);
-          // A missing/neutral-cwd project layer or a broken file is already
-          // handled elsewhere; only name a usable project file in the hint.
+          // 项目配置不存在或坏了就不列进提示；坏文件的原因前面已经报过。
           const projectStatus = cfg.configFiles.project.status;
           const projectHint = projectStatus === "missing" || projectStatus === "broken"
             ? ""

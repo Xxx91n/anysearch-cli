@@ -69,24 +69,22 @@ const DAEMON_PATH_ENV_KEYS = [
   "ANS_MODEL_CACHE",
   "ANS_MCP_SERVER_REGISTRY",
   "ANS_SERVER_REGISTRY",
+  "ANS_PROJECT_DB",
+  "ANS_ATTRIBUTION_GOLD_REVISION_ROOT",
 ] as const;
 
-/**
- * Resolve relative path env values against the launch directory. The daemon
- * switches cwd to ~/.ans/mcp-neutral, so a relative ANS_DB_PATH would
- * otherwise split the process record and the engine across two databases.
- */
+// daemon 会切到 ~/.ans/mcp-neutral，先把相对路径环境变量按启动目录转成绝对路径，免得数据库和进程记录分家。
 export function anchorDaemonPathEnv(
   env: NodeJS.ProcessEnv = process.env,
   base: string = process.cwd(),
 ): void {
   for (const key of DAEMON_PATH_ENV_KEYS) {
     const value = env[key]?.trim();
-    if (value && !isAbsolute(value)) env[key] = resolve(base, value);
+    if (value && value !== ":memory:" && !isAbsolute(value)) env[key] = resolve(base, value);
   }
 }
 
-/** Create ~/.ans/mcp-neutral and switch the process into it before the engine is built. */
+// 共享 daemon 待在 ~/.ans/mcp-neutral，目录建好后必须是 0700，否则直接启动失败。
 export function enterDaemonNeutralCwd(
   env: NodeJS.ProcessEnv = process.env,
   warn: (message: string) => void = (message) => process.stderr.write(message),

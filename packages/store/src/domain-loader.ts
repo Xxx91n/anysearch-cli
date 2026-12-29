@@ -187,14 +187,11 @@ export function loadDomainByNameIn(
   throw domainNotFound(domainName, domainsDirs);
 }
 
-// Default domains-dir chain head: ANS_DOMAINS_DIR, the project convention dir
-// and ~/.ans/domains. Callers with package-shipped or repo-root fallback dirs
-// append them after this list (see hostDomainsDirs).
+// 找领域的目录顺序：ANS_DOMAINS_DIR → 项目 .ans/domains → ~/.ans/domains；内置目录由调用方接在后面。
 export function defaultDomainsDirs(env: NodeJS.ProcessEnv, cwd: string): string[] {
   const dirs: string[] = [];
   if (env.ANS_DOMAINS_DIR?.trim()) dirs.push(env.ANS_DOMAINS_DIR.trim());
-  // The shared daemon's neutral cwd has no project layer; its .ans dir holds
-  // daemon state (hitl.pending etc.), not project domains.
+  // 共享 daemon 在中性目录里，没有项目，别把 ~/.ans/mcp-neutral/.ans/domains 当项目目录。
   if (!samePath(cwd, ansMcpNeutralDir(env))) dirs.push(ansProjectDomainsDir(cwd));
   dirs.push(ansUserDomainsDir(env));
   return dedupeDirs(dirs);

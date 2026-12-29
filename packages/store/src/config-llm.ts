@@ -546,10 +546,8 @@ export function resolveLlmConfig(opts: ResolveLlmOpts = {}): ResolvedLlmConfig {
   const userConfigFile = userConfigPath(home);
   const projectConfigFile = projectConfigPath(cwd);
   const userFile = loadFile(userConfigFile, "user", warn);
-  // Design: the project layer is skipped when it would read the user's own
-  // config.toml (cwd == home) or when the shared daemon runs in its neutral
-  // cwd. Reading the user file twice used to fire project-whitelist warnings
-  // and label its values "project".
+  // 项目层指向用户自己的 config.toml，或者 cwd 是 daemon 的中性目录时，不读项目层：
+  // 否则同一个文件会被当成两层，误报项目配置警告并把来源标成 project。
   const skipProject = samePath(projectConfigFile, userConfigFile) ||
     samePath(cwd, ansMcpNeutralDirFor(home));
   const projectFile: LoadedLlmFile = skipProject

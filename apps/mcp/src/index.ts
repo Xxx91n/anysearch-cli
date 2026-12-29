@@ -26,9 +26,7 @@ function failStartup(error: unknown): never {
 }
 
 async function main(transport: McpTransport, port: number, daemon: boolean, portSpecified: boolean) {
-  // The shared daemon moves into ~/.ans/mcp-neutral. Anchor relative path env
-  // values to the launch dir first, and switch before the process record and
-  // engine resolve the database, so both open the same file.
+  // 先按启动目录把相对路径环境变量转成绝对路径，再切到中性 cwd，进程记录和引擎才会用同一个库。
   if (daemon) {
     anchorDaemonPathEnv(process.env);
     enterDaemonNeutralCwd();

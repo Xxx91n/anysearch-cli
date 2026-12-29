@@ -39,14 +39,14 @@ function printAvailable(dirs: string[]): void {
   if (names.size > 0) console.log("可选：" + [...names].join(", "));
 }
 
-// Domains that exist only in the project's `.ans/domains`: the CLI sees them,
-// but the shared daemon runs in ~/.ans/mcp-neutral and cannot.
+// 只在项目 `.ans/domains` 里的领域：CLI 能看到，共享 daemon 在 ~/.ans/mcp-neutral 看不到。
 function projectOnlyDomains(dirs: string[], env: NodeJS.ProcessEnv, cwd: string): string[] {
   const projectDir = ansProjectDomainsDir(cwd);
   const envDir = env.ANS_DOMAINS_DIR?.trim();
-  // When the project dir IS a global chain link (cwd == home, or
-  // ANS_DOMAINS_DIR points at it), the daemon sees those domains too.
-  if (samePath(projectDir, ansUserDomainsDir(env)) || (envDir !== undefined && samePath(projectDir, envDir))) {
+  // 项目目录不在链上（比如中性 cwd），或它本身就在全局目录里（cwd 是 home、ANS_DOMAINS_DIR 指向它），都不用警告。
+  if (!dirs.some((dir) => samePath(dir, projectDir)) ||
+      samePath(projectDir, ansUserDomainsDir(env)) ||
+      (envDir !== undefined && samePath(projectDir, envDir))) {
     return [];
   }
   const projectFiles = listDomainTomls([projectDir]);

@@ -147,5 +147,10 @@ test("domainTomlPath falls back to ~/.ans/domains when no chain is passed", () =
     writeFileSync(join(userDir, "both.toml"), 'name = "both-user"\n', "utf8");
     assert.equal(domainTomlPath(f.cwd, "both", [], f.env), projectToml,
       "project wins over user when both exist");
+
+    const neutral = ansMcpNeutralDir(f.env);
+    assert.equal(domainTomlPath(neutral, "missing", [], f.env),
+      join(ansUserDomainsDir(f.env), "missing.toml"),
+      "neutral cwd falls back to the user dir, never neutral/.ans/domains");
   } finally { f.done(); }
 });
