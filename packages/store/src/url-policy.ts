@@ -9,11 +9,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync, renameSync, mkdirSync, statSync, existsSync, realpathSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
-  ansProjectDomainsDir,
+  ansProjectDomainsDirFor,
   ansUserDomainsDir,
   dedupeDirs,
-  isMcpNeutralCwd,
-  resolveConfigHome,
 } from "./ans-paths.js";
 import { defaultDomainsDirs, loadDomain, loadRawDomain, tryLoadRawDomain } from "./domain-loader";
 import { assertDomainName, tryDomainName } from "./domain-name";
@@ -113,8 +111,7 @@ export function loadPolicyFromToml(tomlPath: string, env?: NodeJS.ProcessEnv): U
 }
 
 // Design: 领域 TOML 路径约定，CLI/MCP/plugin server 共用 —
-// 先看 ANS_DOMAINS_DIR，再看传入的目录链（没传就用默认顺序）；
-// 都没有就返回一个默认路径，让调用方加载时报错。
+// 先看 ANS_DOMAINS_DIR，再看传入的目录链（没传就用默认顺序）；都没有就返回一个默认路径，让调用方加载时报错。
 export function domainTomlPath(
   cwd: string,
   name: string | undefined,
@@ -142,10 +139,7 @@ export function domainTomlPath(
     const candidate = join(dir, domainName + ".toml");
     if (existsSync(candidate)) return candidate;
   }
-  const fallbackDir = isMcpNeutralCwd(cwd, resolveConfigHome(undefined, env))
-    ? ansUserDomainsDir(env)
-    : ansProjectDomainsDir(cwd);
-  return join(fallbackDir, domainName + ".toml");
+  return join(ansProjectDomainsDirFor(cwd, env) ?? ansUserDomainsDir(env), domainName + ".toml");
 }
 
 /**

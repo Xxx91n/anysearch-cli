@@ -3,7 +3,7 @@
 // refusal, port failure/fallback, one entry=mcp process row, and exit cleanup.
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, mkdirSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createServer } from "node:net";
@@ -672,8 +672,9 @@ test("enterDaemonNeutralCwd creates ~/.ans/mcp-neutral owner-only and moves proc
     if (process.platform !== "win32") chmodSync(dir, 0o755);
     assert.equal(enterDaemonNeutralCwd(env, () => {}), dir);
     assert.equal(existsSync(dir), true);
-    assert.equal(process.cwd(), dir, "process.cwd() is the neutral dir");
-    assert.equal(captureHostEnv().cwd, dir, "a HostEnv captured after the switch sees the neutral dir");
+    assert.equal(realpathSync(process.cwd()), realpathSync(dir), "process.cwd() is the neutral dir");
+    assert.equal(realpathSync(captureHostEnv().cwd), realpathSync(dir),
+      "a HostEnv captured after the switch sees the neutral dir");
     if (process.platform !== "win32") {
       assert.equal(statSync(dir).mode & 0o777, 0o700, "the neutral dir is owner-only");
     }

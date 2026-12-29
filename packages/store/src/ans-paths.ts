@@ -314,6 +314,12 @@ export function ansProjectDomainsDir(cwd: string = process.cwd()): string {
   return join(ansProjectDir(cwd), ANS_DOMAINS_DIR_NAME);
 }
 
+/** Project domains dir for a cwd, or undefined when cwd is the shared daemon's neutral dir. */
+export function ansProjectDomainsDirFor(cwd: string, env: NodeJS.ProcessEnv): string | undefined {
+  if (isMcpNeutralCwd(cwd, resolveConfigHome(undefined, env))) return undefined;
+  return ansProjectDomainsDir(cwd);
+}
+
 /** User-level custom domain TOMLs shared by every project: `~/.ans/domains`. */
 export function ansUserDomainsDir(env: NodeJS.ProcessEnv = process.env): string {
   return join(ansHomeDir(env), ANS_DOMAINS_DIR_NAME);

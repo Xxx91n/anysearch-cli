@@ -473,11 +473,11 @@ export function registerAnsChat(
           const userLabel = cfg.configFiles.user.displayPath;
           const projectLabel = cfg.configFiles.project.displayPath;
           const gap = formatLlmConfigGap(cfg);
-          // 缺失或损坏的项目配置不列进提示。
+          // Design: 项目层被跳过（中性 cwd 或 cwd == home）或项目配置损坏时不列项目文件 —
+          // 中性目录没有项目层，cwd == home 时项目文件就是用户文件，损坏文件不能写 [llm]。
           const projectStatus = cfg.configFiles.project.status;
-          const projectHint = projectStatus === "missing" || projectStatus === "broken"
-            ? ""
-            : " or " + projectLabel + " (project)";
+          const hideProjectHint = cfg.projectLayerSkipped === true || projectStatus === "broken";
+          const projectHint = hideProjectHint ? "" : " or " + projectLabel + " (project)";
           const missing = needsLlmSetupHint(cfg)
             ? "LLM not configured. Set ANS_LLM_PROVIDER and ANS_LLM_MODEL env vars, " +
               "or write provider/model in " + userLabel + " (user)" + projectHint + "."

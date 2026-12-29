@@ -19,7 +19,7 @@ import {
   type DomainConstraint,
 } from "@anysearch-cli/kernel";
 import {
-  ansProjectDomainsDir,
+  ansProjectDomainsDirFor,
   ansUserDomainsDir,
   assertDomainName,
   isInvalidDomainNameError,
@@ -42,9 +42,9 @@ function printAvailable(dirs: string[]): void {
 // Design: 只在项目 .ans/domains 且不在全局来源里的领域才警告 — CLI 能加载，
 // 共享 daemon 在 ~/.ans/mcp-neutral 看不到；项目目录不在链上或就是 ~/.ans/domains 时不用警告。
 function projectOnlyDomains(dirs: string[], env: NodeJS.ProcessEnv, cwd: string): string[] {
-  const projectDir = ansProjectDomainsDir(cwd);
-  // 项目目录不在链上（比如中性 cwd），或它本身就是 ~/.ans/domains（cwd 是 home），都不用警告。
-  if (!dirs.some((dir) => samePath(dir, projectDir)) ||
+  const projectDir = ansProjectDomainsDirFor(cwd, env);
+  // 中性 cwd 没有项目目录；cwd 是 home 时项目目录就是 ~/.ans/domains，都不用警告。
+  if (projectDir === undefined || !dirs.some((dir) => samePath(dir, projectDir)) ||
       samePath(projectDir, ansUserDomainsDir(env))) {
     return [];
   }

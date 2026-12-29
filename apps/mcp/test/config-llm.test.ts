@@ -189,13 +189,14 @@ async function main() {
       const res = await h.call();
       assert(res?.isError === true, "missing config: isError true");
       assert(textOf(res).includes("LLM not configured"), "missing config: actionable report kept");
-      // #1123: no project file exists (as in the shared daemon's neutral cwd),
-      // so the hint never names `.ans/config.toml`.
+      // A standalone project without a project file still gets the baseline
+      // #300 hint naming both layers; only daemon-neutral / cwd==home / broken
+      // project cases drop the project label (covered in daemon.test.ts and
+      // failure-semantics.test.ts).
       assert(textOf(res) ===
         "ans_chat: LLM not configured. Set ANS_LLM_PROVIDER and ANS_LLM_MODEL env vars, " +
-        "or write provider/model in ~/.ans/config.toml (user).",
-        "missing config: hint stays on env and the user file: " + textOf(res));
-      assert(!textOf(res).includes(".ans/config.toml (project)"), "missing config: no absent project file is named");
+        "or write provider/model in ~/.ans/config.toml (user) or .ans/config.toml (project).",
+        "missing config: hint names env and both config layers: " + textOf(res));
       assert(h.seen.length === 0, "missing config: no LLM session was built");
     }
 

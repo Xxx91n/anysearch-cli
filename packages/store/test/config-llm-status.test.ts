@@ -311,6 +311,7 @@ test("neutral daemon cwd: the project layer is skipped even if a file is there",
       warn: (m: string) => warnings.push(m),
     });
     assert.equal(cfg.provider, undefined, "neutral dir config is not a project layer");
+    assert.equal(cfg.projectLayerSkipped, true, "neutral cwd reports the project layer as skipped");
     assert.equal(cfg.model, undefined);
     assert.equal(cfg.configFiles.project.status, "missing");
     assert.deepEqual(cfg.configFiles.project.present, []);

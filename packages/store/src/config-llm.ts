@@ -231,6 +231,8 @@ export interface ResolvedLlmConfig {
    * and diagnostics here; `warn` stays the human sentence.
    */
   configFiles: Record<"user" | "project", LlmConfigFileState>;
+  /** True when the project layer was skipped (cwd == home or the daemon's neutral dir). */
+  projectLayerSkipped?: boolean;
   /**
    * Value-level diagnostics: why a value or key is not in effect.
    * Separate from configFiles because a binding can live in credentials or env,
@@ -572,6 +574,7 @@ export function resolveLlmConfig(opts: ResolveLlmOpts = {}): ResolvedLlmConfig {
   const resolved: ResolvedLlmConfig = {
     sources: {},
     valueDiagnostics: [],
+    projectLayerSkipped: skipProject,
     configFiles: {
       user: {
         layer: userFile.layer, status: userFile.status,

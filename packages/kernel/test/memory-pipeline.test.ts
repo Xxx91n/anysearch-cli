@@ -1094,6 +1094,7 @@ console.log("consolidateState pure function tests: " + passed + " assertions pas
   const scopes: Array<string | undefined> = [];
   try {
     process.chdir(neutral);
+    const cwd = process.cwd();
     const mock = fakePipelineStore();
     mock.listPreferences = async (scope?: string) => {
       scopes.push(scope);
@@ -1104,7 +1105,7 @@ console.log("consolidateState pure function tests: " + passed + " assertions pas
       model: TEST_MODEL_DESCRIPTOR, streamFn: mockStreamFn("compress"), sessionId: "sess-neutral",
     });
     await pipeline.inject([{ role: "user", content: "hello" }]);
-    assert(scopes.length === 1 && scopes[0] === neutral,
+    assert(scopes.length === 1 && scopes[0] === cwd,
       "T0 inject reads process.cwd(); in the daemon that is ~/.ans/mcp-neutral");
   } finally {
     process.chdir(previous);
