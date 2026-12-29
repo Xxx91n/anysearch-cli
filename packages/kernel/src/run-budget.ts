@@ -88,11 +88,11 @@ interface BillingScope {
  * (#1124). The MCP daemon treats it as a short grace before idle exit: one
  * idle cycle to let the write land, then the daemon exits anyway.
  */
-const booksWithPendingLate = new Set<RunBudgetCycle>();
+const cyclesWithPendingLateSettlement = new Set<RunBudgetCycle>();
 
 /** Runs in this process with a late settlement write still pending (#1124 idle activity). */
 export function pendingLateSettlements(): number {
-  return booksWithPendingLate.size;
+  return cyclesWithPendingLateSettlement.size;
 }
 
 /**
@@ -141,8 +141,8 @@ export class RunBudgetCycle {
   /** Keep this run in the process-wide pending set in step with its flag. */
   private setLatePending(value: boolean): void {
     this.latePending = value;
-    if (value) booksWithPendingLate.add(this);
-    else booksWithPendingLate.delete(this);
+    if (value) cyclesWithPendingLateSettlement.add(this);
+    else cyclesWithPendingLateSettlement.delete(this);
   }
 
   /** The exit path settles once; a second call must not book the same spend. */

@@ -95,14 +95,14 @@ interface ActiveWatch {
   touch(): void;
 }
 
-let current: ActiveWatch | undefined;
+let activeIdleWatch: ActiveWatch | undefined;
 
 /**
  * Restart the active daemon's countdown from modules without the watch
  * instance (the MCP task wrapper). No-op in stdio or when idle exit is disabled.
  */
 export function notifyIdleActivity(): void {
-  current?.touch();
+  activeIdleWatch?.touch();
 }
 
 /**
@@ -138,7 +138,7 @@ export function startIdleExit(opts: IdleExitOptions): IdleExitWatch {
     stop(): void {
       stopped = true;
       clear();
-      if (current === watch) current = undefined;
+      if (activeIdleWatch === watch) activeIdleWatch = undefined;
     },
   };
 
@@ -175,7 +175,7 @@ export function startIdleExit(opts: IdleExitOptions): IdleExitWatch {
   }
 
   if (opts.idleMs > 0) {
-    current = watch;
+    activeIdleWatch = watch;
     schedule();
   }
   return watch;
