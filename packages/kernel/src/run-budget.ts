@@ -355,6 +355,7 @@ export class RunBudgetCycle {
     const clearIfStillOurs = (): void => {
       if (this.lateSettlement !== pending) return;
       this.lateSettlement = undefined;
+      this.clearPendingIfNoWrites();
       // The failure was reported by the call that got here; a second drain must
       // not repeat it, or the book would never be pruned.
       this.lateWriteFailed = false;
@@ -412,6 +413,10 @@ export class RunBudgetCycle {
   /** 一个晚结算写完；同一 run 还有别的在写就继续算 pending。 */
   private finishLateWrite(write: Promise<void>): void {
     this.lateWrites.delete(write);
+    this.clearPendingIfNoWrites();
+  }
+
+  private clearPendingIfNoWrites(): void {
     if (this.lateWrites.size > 0) return;
     this.latePending = false;
     cyclesWithPendingLateSettlement.delete(this);
