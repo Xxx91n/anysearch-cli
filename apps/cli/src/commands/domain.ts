@@ -64,12 +64,14 @@ function projectOnlyDomains(
 ): string[] {
   const scope = projectOnlyScope(dirs, env, cwd);
   if (!scope) return [];
-  const names = onlyName !== undefined
-    ? [onlyName]
-    : [...listDomainTomls([scope.projectDir]).keys()].map((file) => file.replace(/\.toml$/, ""));
-  return names
-    .filter((name) => existsSync(join(scope.projectDir, name + ".toml")))
-    .filter((name) => !scope.globalDirs.some((dir) => existsSync(join(dir, name + ".toml"))))
+  const projectFiles = onlyName !== undefined
+    ? (existsSync(join(scope.projectDir, onlyName + ".toml")) ? [onlyName + ".toml"] : [])
+    : [...listDomainTomls([scope.projectDir]).keys()];
+  if (projectFiles.length === 0) return [];
+  const globalFiles = listDomainTomls(scope.globalDirs);
+  return projectFiles
+    .filter((file) => !globalFiles.has(file))
+    .map((file) => file.replace(/\.toml$/, ""))
     .sort();
 }
 
