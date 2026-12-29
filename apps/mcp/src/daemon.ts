@@ -34,6 +34,7 @@ import {
   parseIdleMs,
   runIdleShutdown,
   startIdleExit,
+  waitForActiveZero,
   type IdleExitWatch,
 } from "./idle-exit.js";
 
@@ -408,13 +409,9 @@ export async function startDaemon(
           clearDiscovery,
           activeCount,
           waitForIdle: async () => {
-            const deadline = Date.now() + 5000;
-            while (Date.now() < deadline) {
-              let active = 1;
-              try { active = activeCount(); } catch { /* 读不到就按还有活等 */ }
-              if (active === 0) return;
-              await new Promise<void>((resolve) => setTimeout(resolve, 25));
-            }
+            await waitForActiveZero(activeCount, {
+              onUnreadable: () => warn("idle exit: active count unreadable for 5s; continuing shutdown"),
+            });
           },
           endProcessRecord: () => idleExit.endProcessRecord(),
           runTeardown: () => runTeardown(),
