@@ -179,12 +179,59 @@ function readLockRecord(path: string): McpServerLockRecord | null {
 
 // Design: a live holder on this host blocks a starter — only the pid from a
 // failed /health discovery probe is stale enough to pass the live-pid check.
-function lockBlocksStarter(path: string, opts: McpServerLockOptions): boolean {
-  const existing = readLockRecord(path);
+function lockBlocksStarter(existing: McpServerLockRecord | null, opts: McpServerLockOptions): boolean {
   if (!existing) return false;
   if (existing.host !== hostname() || !pidIsAlive(existing.pid)) return false;
   if (opts.stalePid !== undefined && existing.pid === opts.stalePid) return false;
   return true;
+}
+
+/** Atomic exclusive publish: hard-link a full temp file, else exclusive create. */
+function createExclusiveRecord(path: string, record: McpServerLockRecord): "created" | "exists" {
+  const tmp = uniqueTempBeside(path);
+  try {
+    writeFileSync(tmp, JSON.stringify(record) + "\n", { encoding: "utf8", mode: 0o600, flag: "wx" });
+    try {
+      linkSync(tmp, path);
+      return "created";
+    } catch (error) {
+      if (errorCode(error) === "EEXIST") return "exists";
+    }
+    // Filesystems without hard links: fall back to exclusive create.
+    try {
+      writeFileSync(path, JSON.stringify(record) + "\n", { encoding: "utf8", mode: 0o600, flag: "wx" });
+      return "created";
+    } catch (fallbackError) {
+      if (errorCode(fallbackError) === "EEXIST") return "exists";
+      throw fallbackError;
+    }
+  } finally {
+    try { unlinkSync(tmp); } catch { /* linked or never created */ }
+  }
+}
+
+function reaperPathFor(path: string): string {
+  return path + ".reap";
+}
+
+/** Serialize stale-lock removal so two starters cannot both think they won. */
+function acquireLockReaper(path: string, record: McpServerLockRecord): boolean {
+  const reaper = reaperPathFor(path);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (createExclusiveRecord(reaper, record) === "created") return true;
+    const existing = readLockRecord(reaper);
+    if (existing && existing.host === hostname() && pidIsAlive(existing.pid)) return false;
+    try { unlinkSync(reaper); } catch { /* raced with another starter */ }
+  }
+  return false;
+}
+
+function releaseLockReaper(path: string, record: McpServerLockRecord): void {
+  const reaper = reaperPathFor(path);
+  const existing = readLockRecord(reaper);
+  if (!existing) return;
+  if (existing.pid !== record.pid || existing.instanceId !== record.instanceId) return;
+  try { unlinkSync(reaper); } catch { /* already gone */ }
 }
 
 /**
@@ -193,8 +240,8 @@ function lockBlocksStarter(path: string, opts: McpServerLockOptions): boolean {
  * Design: an atomic hard link of a fully written temp file (falling back to
  * exclusive create) leaves exactly one holder on concurrent starts — a lock
  * whose pid is not proven dead on this host is held; a dead, other-host or
- * corrupt lock is replaced. Returns false when another holder (or a takeover
- * race) won.
+ * corrupt lock is replaced under a short-lived `.reap` claim so two starters
+ * cannot both unlink and both win. Returns false when another holder won.
  */
 export function acquireMcpServerLock(
   record: McpServerLockRecord,
@@ -205,36 +252,19 @@ export function acquireMcpServerLock(
   const path = lockPathFor(env, domain);
   ensureDiscoveryDir(path, env);
   for (let attempt = 0; attempt < 3; attempt++) {
-    const tmp = uniqueTempBeside(path);
-    let won = false;
-    try {
-      writeFileSync(tmp, JSON.stringify(record) + "\n", { encoding: "utf8", mode: 0o600, flag: "wx" });
-      try {
-        linkSync(tmp, path);
-        won = true;
-      } catch (error) {
-        if (errorCode(error) === "EEXIST") {
-          if (lockBlocksStarter(path, opts)) return false;
-          try { unlinkSync(path); } catch { /* raced with another starter */ }
-          continue;
-        }
-        // Filesystems without hard links: fall back to exclusive create.
-        try {
-          writeFileSync(path, JSON.stringify(record) + "\n", { encoding: "utf8", mode: 0o600, flag: "wx" });
-          won = true;
-        } catch (fallbackError) {
-          if (errorCode(fallbackError) !== "EEXIST") throw fallbackError;
-          if (lockBlocksStarter(path, opts)) return false;
-          try { unlinkSync(path); } catch { /* raced with another starter */ }
-          continue;
-        }
-      }
-    } finally {
-      try { unlinkSync(tmp); } catch { /* linked or never created */ }
-    }
-    if (won) {
+    if (createExclusiveRecord(path, record) === "created") {
       const verify = readLockRecord(path);
       return verify?.instanceId === record.instanceId;
+    }
+    if (lockBlocksStarter(readLockRecord(path), opts)) return false;
+    if (!acquireLockReaper(path, record)) return false;
+    try {
+      // Re-check under the reaper claim: another starter may have replaced
+      // the stale lock with a live one while we were waiting.
+      if (lockBlocksStarter(readLockRecord(path), opts)) return false;
+      try { unlinkSync(path); } catch { /* already removed */ }
+    } finally {
+      releaseLockReaper(path, record);
     }
   }
   return false;
