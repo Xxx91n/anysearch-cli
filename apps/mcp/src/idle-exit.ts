@@ -1,13 +1,12 @@
 // 共享 MCP daemon 的空闲退出：默认关闭，设置 ANS_MCP_IDLE_MS 才开启。
 // 进程内计时器在 Windows 上比信号可靠；只有真实活动才重置倒计时，/health 不算。
 // 升级没结束时不退。退出按固定顺序走 runIdleShutdown。
-import { performance } from "node:perf_hooks";
 import { readUpgradePauseRecord } from "@anysearch-cli/store/upgrade-pause";
 
 /** 默认关闭，设置 ANS_MCP_IDLE_MS 才开启空闲退出。 */
 export const DEFAULT_MCP_IDLE_MS = 0;
 
-/** 等在途归零的总上限；不短于后台总结/记忆写入的 90 秒预算。 */
+/** 等在途归零的总上限；后台记忆写入已计入 activeCount，留 120 秒让它们写完。 */
 export const DEFAULT_ACTIVE_WAIT_MS = 120_000;
 
 /** Largest delay setTimeout accepts without collapsing to 1 ms. */
@@ -162,12 +161,12 @@ export async function waitForActiveZero(
 ): Promise<void> {
   const pollMs = opts.pollMs ?? 25;
   const waitMs = opts.waitMs ?? DEFAULT_ACTIVE_WAIT_MS;
-  const started = performance.now();
+  const deadline = Date.now() + waitMs;
   for (;;) {
     let active: number;
     try { active = activeCount(); } catch { active = 1; }
     if (active <= 0) return;
-    if (performance.now() - started >= waitMs) {
+    if (Date.now() >= deadline) {
       opts.onTimeout?.();
       return;
     }
