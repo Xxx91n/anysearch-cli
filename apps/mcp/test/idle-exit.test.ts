@@ -281,6 +281,16 @@ test("waitForActiveZero waits out real activity and bounds the total wait with a
   });
   assert.equal(timeouts, 1, "a stuck count warns once before continuing");
   assert.ok(Date.now() - started >= 10, "it waited before giving up on stuck activity");
+
+  timeouts = 0;
+  const throwStarted = Date.now();
+  await waitForActiveZero(() => { throw new Error("counter broke"); }, {
+    pollMs: 2,
+    waitMs: 20,
+    onTimeout: () => { timeouts += 1; },
+  });
+  assert.equal(timeouts, 1, "an unreadable counter is treated as active and warns once on timeout");
+  assert.ok(Date.now() - throwStarted >= 10, "it waited before giving up on the unreadable counter");
 });
 
 test("runIdleShutdown keeps the spec §2.7 order", async () => {

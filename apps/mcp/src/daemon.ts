@@ -29,6 +29,7 @@ import { redactDiagnostic, writeStderr } from "./stderr.js";
 import type { McpToolState } from "./tool-state.js";
 import { inFlightMcpTaskCount } from "./mcp-task.js";
 import {
+  DEFAULT_ACTIVE_WAIT_MS,
   DEFAULT_MCP_IDLE_MS,
   hasUpgradePauseRecord,
   parseIdleMs,
@@ -198,7 +199,6 @@ export async function startDaemon(
     writeStderr("[warn] " + message);
   });
   const idleMs = parseIdleMs(env.ANS_MCP_IDLE_MS, DEFAULT_MCP_IDLE_MS, (line) => warn(line));
-  const activeWaitMs = 30_000;
   const idleExit = {
     endProcessRecord: opts.idleExit?.endProcessRecord ?? (() => { /* no process record wired */ }),
     exit: opts.idleExit?.exit ?? ((code: number) => process.exit(code)),
@@ -410,9 +410,9 @@ export async function startDaemon(
           clearDiscovery,
           activeCount,
           waitForIdle: () => waitForActiveZero(activeCount, {
-            waitMs: activeWaitMs,
+            waitMs: DEFAULT_ACTIVE_WAIT_MS,
             onTimeout: () => warn(
-              "idle exit: active work still running after " + Math.round(activeWaitMs / 1000) + "s; continuing shutdown",
+              "idle exit: active work still running after " + Math.round(DEFAULT_ACTIVE_WAIT_MS / 1000) + "s; continuing shutdown",
             ),
           }),
           endProcessRecord: () => idleExit.endProcessRecord(),

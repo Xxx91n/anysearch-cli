@@ -1,10 +1,14 @@
 // 共享 MCP daemon 的空闲退出：默认关闭，设置 ANS_MCP_IDLE_MS 才开启。
 // 进程内计时器在 Windows 上比信号可靠；只有真实活动才重置倒计时，/health 不算。
 // 升级没结束时不退。退出按固定顺序走 runIdleShutdown。
+import { performance } from "node:perf_hooks";
 import { readUpgradePauseRecord } from "@anysearch-cli/store/upgrade-pause";
 
 /** 默认关闭，设置 ANS_MCP_IDLE_MS 才开启空闲退出。 */
 export const DEFAULT_MCP_IDLE_MS = 0;
+
+/** 等在途归零的总上限；不短于后台总结/记忆写入的 90 秒预算。 */
+export const DEFAULT_ACTIVE_WAIT_MS = 120_000;
 
 /** Largest delay setTimeout accepts without collapsing to 1 ms. */
 const MAX_TIMEOUT_MS = 2_147_483_647;
@@ -157,11 +161,13 @@ export async function waitForActiveZero(
   opts: { pollMs?: number; waitMs?: number; onTimeout?: () => void } = {},
 ): Promise<void> {
   const pollMs = opts.pollMs ?? 25;
-  const waitMs = opts.waitMs ?? 30000;
-  const deadline = Date.now() + waitMs;
+  const waitMs = opts.waitMs ?? DEFAULT_ACTIVE_WAIT_MS;
+  const started = performance.now();
   for (;;) {
-    if (activeCount() <= 0) return;
-    if (Date.now() >= deadline) {
+    let active: number;
+    try { active = activeCount(); } catch { active = 1; }
+    if (active <= 0) return;
+    if (performance.now() - started >= waitMs) {
       opts.onTimeout?.();
       return;
     }
@@ -174,7 +180,7 @@ export interface IdleShutdownSteps {
   closeServer(): Promise<void>;
   clearDiscovery(): void;
   activeCount(): number;
-  /** 等到 `activeCount()` 归零。 */
+  /** 等到 `activeCount()` 归零，超时就放行收尾。 */
   waitForIdle(): Promise<void>;
   endProcessRecord(): void;
   runTeardown(): void;
@@ -185,7 +191,7 @@ export interface IdleShutdownSteps {
 /**
  * 退出按这个顺序来：
  *   停 timer → server.close() + closeIdleConnections → 清自己的发现记录 →
- *   确认 active=0 → processRecord.end() → runTeardown() → 释放单例锁 → exit 0。
+ *   等到 active=0（超时放行） → processRecord.end() → runTeardown() → 释放单例锁 → exit 0。
  * 某一步报错也继续往下走。
  */
 export async function runIdleShutdown(steps: IdleShutdownSteps): Promise<void> {
