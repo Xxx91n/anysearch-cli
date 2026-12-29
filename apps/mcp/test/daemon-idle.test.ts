@@ -15,10 +15,10 @@ import { createServer } from "node:net";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
-import { openTaskRegistry, pendingTeardowns } from "@anysearch-cli/store";
+import { AdmissionClosedError, openTaskRegistry, pendingTeardowns } from "@anysearch-cli/store";
 import { MemoryPipeline, pendingMemoryWrites } from "@anysearch-cli/kernel";
 import { startDaemon } from "../src/daemon.js";
-import { withMcpTask } from "../src/mcp-task.js";
+import { inFlightMcpTaskCount, withMcpTask } from "../src/mcp-task.js";
 import { createMcpToolState } from "../src/tool-state.js";
 import { createMockEngine } from "./helpers/mock-engine.js";
 
@@ -432,6 +432,49 @@ test("in-process idle exit ends the process record, runs teardown to zero and re
   } finally {
     await handle.close();
   }
+});
+
+test("withMcpTask keeps the in-flight count balanced on normal, refused, throwing and unreadable calls", { timeout: 30000 }, async () => {
+  assert.equal(inFlightMcpTaskCount(), 0, "baseline");
+  let inside = -1;
+  const ok = await withMcpTask(createMockEngine(), "probe_tool", async () => {
+    inside = inFlightMcpTaskCount();
+    return { isError: false };
+  });
+  assert.equal(inside, 1, "the handler runs while the call counts as in flight");
+  assert.equal(ok.isError, false);
+  assert.equal(inFlightMcpTaskCount(), 0, "a normal call releases its count");
+
+  const refused = await withMcpTask({
+    store: {
+      createTaskRegistry: () => ({
+        registerTask: () => {
+          throw new AdmissionClosedError({
+            gateId: "g1",
+            openedAt: new Date().toISOString(),
+            openedByPid: process.pid,
+            openedByHost: "test-host",
+            note: null,
+          });
+        },
+      }),
+    },
+  } as never, "probe_tool", async (): Promise<{ isError?: boolean }> => {
+    throw new Error("the handler must not run for a refused call");
+  });
+  assert.equal(refused.isError, true);
+  assert.equal(inFlightMcpTaskCount(), 0, "a refused call never counts");
+
+  await assert.rejects(
+    withMcpTask(createMockEngine(), "probe_tool", async () => { throw new Error("handler boom"); }),
+    /handler boom/,
+  );
+  assert.equal(inFlightMcpTaskCount(), 0, "a throwing handler still releases its count");
+
+  const hostile = { get isError(): boolean { throw new Error("unreadable result"); } };
+  const passed = await withMcpTask(createMockEngine(), "probe_tool", async () => hostile);
+  assert.equal(passed, hostile);
+  assert.equal(inFlightMcpTaskCount(), 0, "an unreadable result still releases its count");
 });
 
 test("a pending background memory write blocks idle exit until it lands", { timeout: 30000 }, async (t) => {

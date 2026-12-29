@@ -11,6 +11,7 @@ import test from "node:test";
 import {
   DEFAULT_MCP_IDLE_MS,
   hasUpgradePauseRecord,
+  notifyIdleActivity,
   parseIdleMs,
   runIdleShutdown,
   startIdleExit,
@@ -27,7 +28,7 @@ test("parseIdleMs: 0 disables, blank is unset, bad values fall back and warn onc
   assert.equal(parseIdleMs("250", DEFAULT_MCP_IDLE_MS, write), 250);
   assert.deepEqual(lines, [], "unset, blank and valid values are silent");
 
-  for (const bad of ["abc", "-1", "-0.5", "NaN", "Infinity", "-Infinity", "1e309", "2147483648"]) {
+  for (const bad of ["abc", "-1", "-0.5", "0.5", "1.5", "NaN", "Infinity", "-Infinity", "1e309", "2147483648"]) {
     lines.length = 0;
     assert.equal(parseIdleMs(bad, DEFAULT_MCP_IDLE_MS, write), 0, bad + " falls back to the default");
     assert.equal(lines.length, 1, bad + " warns once");
@@ -92,6 +93,59 @@ test("startIdleExit fires once the idle window elapses", (t) => {
   t.mock.timers.tick(5000);
   assert.equal(fired, 1, "shutdown runs once");
   watch.stop();
+});
+
+test("a throwing guard does not crash the timer and keeps polling", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let activeCalls = 0;
+  let upgradedCalls = 0;
+  let fired = 0;
+  let activeShouldThrow = true;
+  const watch = startIdleExit(idleOptions({
+    activeCount: () => {
+      activeCalls += 1;
+      if (activeShouldThrow) throw new Error("counter broke");
+      return 0;
+    },
+    upgradePaused: () => {
+      upgradedCalls += 1;
+      if (upgradedCalls === 1) throw new Error("gate unreadable");
+      return false;
+    },
+    shutdown: () => { fired += 1; },
+  }));
+  t.mock.timers.tick(100);
+  assert.equal(fired, 0, "a throwing activeCount fails safe and reschedules");
+  assert.equal(activeCalls, 1);
+  activeShouldThrow = false;
+  t.mock.timers.tick(100);
+  assert.equal(fired, 0, "a throwing upgradePaused also fails safe and reschedules");
+  assert.equal(activeCalls, 2);
+  t.mock.timers.tick(100);
+  assert.equal(fired, 1, "shutdown runs once the guards stop throwing");
+  watch.stop();
+});
+
+test("activity notifications reach every live watch, and a stopped watch is dropped", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let first = 0;
+  let second = 0;
+  const one = startIdleExit(idleOptions({ shutdown: () => { first += 1; } }));
+  const two = startIdleExit(idleOptions({ shutdown: () => { second += 1; } }));
+  t.mock.timers.tick(60);
+  notifyIdleActivity();
+  t.mock.timers.tick(60);
+  assert.equal(first, 0, "the first watch was touched");
+  assert.equal(second, 0, "the second watch was touched too");
+  one.stop();
+  t.mock.timers.tick(41);
+  assert.equal(first, 0, "a stopped watch never fires");
+  assert.equal(second, 1, "the other watch still fires on its own timer");
+  notifyIdleActivity();
+  t.mock.timers.tick(100);
+  assert.equal(first, 0);
+  assert.equal(second, 1);
+  two.stop();
 });
 
 test("startIdleExit with idleMs 0 is inert", (t) => {

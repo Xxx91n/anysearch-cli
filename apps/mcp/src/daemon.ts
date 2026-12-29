@@ -11,7 +11,7 @@ import type { Server } from "node:http";
 import { hostname } from "node:os";
 import type { Express } from "express";
 import { pendingLateSettlements, pendingMemoryWrites, type CompositionResult } from "@anysearch-cli/kernel";
-import { buildId, registerTeardown, runTeardown, type BuildInfo } from "@anysearch-cli/store";
+import { buildId, registerTeardown, runTeardown, type BuildInfo, type TaskRegistry } from "@anysearch-cli/store";
 import {
   acquireMcpServerLock,
   clearMcpServerRegistry,
@@ -58,11 +58,7 @@ export interface StartDaemonOptions {
   warn?: (message: string) => void;
   /** Post-listen server errors take the same startup-failure exit path. */
   fatal?: (error: unknown) => void;
-  /**
-   * Idle-exit hooks (#1124): end this process's record after the server has
-   * closed and activity reached 0, then exit the process last. Production wires
-   * the MCP entry's process record and `process.exit(0)`.
-   */
+  /** 空闲退出钩子：服务关闭、在途归零后先结束进程记录，最后再退出进程。 */
   idleExit?: {
     endProcessRecord(): void;
     exit(code: number): void;
@@ -200,7 +196,7 @@ export async function startDaemon(
   const warn = opts.warn ?? ((message: string) => {
     writeStderr("[warn] " + message);
   });
-  const idleMs = parseIdleMs(env.ANS_MCP_IDLE_MS, DEFAULT_MCP_IDLE_MS, (line) => writeStderr(line));
+  const idleMs = parseIdleMs(env.ANS_MCP_IDLE_MS, DEFAULT_MCP_IDLE_MS, (line) => warn(line));
   const idleExit = {
     endProcessRecord: opts.idleExit?.endProcessRecord ?? (() => { /* no process record wired */ }),
     exit: opts.idleExit?.exit ?? ((code: number) => process.exit(code)),
@@ -274,18 +270,16 @@ export async function startDaemon(
     closeHttp();
     try { clearDiscovery(); } finally { releaseLock(); }
   };
-  // Three separate teardowns keep the spec order on every exit path: close the
-  // server, clear our discovery record, release the singleton lock.
+  // 三条 teardown 分开登记，任何退出路径都按序关服务、清自己的发现、放锁。
   const disposeClose = registerTeardown(closeHttp);
   const disposeDiscovery = registerTeardown(clearDiscovery);
   const disposeLock = registerTeardown(releaseLock);
   const disposeTeardown = (): void => {
-    disposeClose();
-    disposeDiscovery();
-    disposeLock();
+    try { disposeClose(); } finally {
+      try { disposeDiscovery(); } finally { disposeLock(); }
+    }
   };
-  // #1124: idle-exit activity. A POST /mcp request counts from before body
-  // parsing to the handler's finally; /health never touches the countdown.
+  // 空闲判定的活动：POST /mcp 从解析 body 前算到 handler finally，/health 不算。
   let idleWatch: IdleExitWatch | undefined;
   let inFlightHttpRequests = 0;
   const requestActivity = {
@@ -305,18 +299,15 @@ export async function startDaemon(
     inFlightHttpRequests + inFlightMcpTaskCount() + pendingMemoryWrites();
   const upgradePaused = (): boolean => {
     try {
-      const store = engine?.store as
-        | { createTaskRegistry?: () => { gateState?: () => unknown } }
-        | undefined;
+      const store = engine?.store as { createTaskRegistry?: () => TaskRegistry } | undefined;
       if (store?.createTaskRegistry?.()?.gateState?.()) return true;
     } catch {
-      // An unreadable gate is treated as still closed: never exit on a question
-      // we could not answer.
+      // 读不到 gate 就按升级还没结束处理，避免误退出。
       return true;
     }
     return hasUpgradePauseRecord(env);
   };
-  // Close the listener, then idle keep-alive sockets, and wait for close().
+  // 先关监听并断开空闲 keep-alive；有残留连接时 1 秒后再强制断开，避免 close() 一直挂着。
   const closeServer = async (): Promise<void> => {
     const activeServer = httpServer;
     if (!activeServer || !activeServer.listening) return;
@@ -328,7 +319,14 @@ export async function startDaemon(
       }
     });
     try { activeServer.closeIdleConnections?.(); } catch { /* optional on older Node */ }
-    await closed;
+    const force = setTimeout(() => {
+      try { activeServer.closeAllConnections?.(); } catch { /* optional on older Node */ }
+    }, 1000);
+    try {
+      await closed;
+    } finally {
+      clearTimeout(force);
+    }
   };
 
   try {
@@ -409,7 +407,10 @@ export async function startDaemon(
           clearDiscovery,
           activeCount,
           waitForIdle: async () => {
-            while (activeCount() > 0) await new Promise<void>((resolve) => setTimeout(resolve, 25));
+            const deadline = Date.now() + 5000;
+            while (activeCount() > 0 && Date.now() < deadline) {
+              await new Promise<void>((resolve) => setTimeout(resolve, 25));
+            }
           },
           endProcessRecord: () => idleExit.endProcessRecord(),
           runTeardown: () => runTeardown(),

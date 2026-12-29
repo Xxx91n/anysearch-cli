@@ -83,14 +83,10 @@ interface BillingScope {
   id: string;
 }
 
-/**
- * Process-wide count of runs whose late settlement write is still pending
- * (#1124). The MCP daemon treats it as a short grace before idle exit: one
- * idle cycle to let the write land, then the daemon exits anyway.
- */
+/** 晚结算还在写的 run 集合；daemon 给它留一个空闲周期再退。 */
 const cyclesWithPendingLateSettlement = new Set<RunBudgetCycle>();
 
-/** Runs in this process with a late settlement write still pending (#1124 idle activity). */
+/** 本进程还在等晚结算的 run 数。 */
 export function pendingLateSettlements(): number {
   return cyclesWithPendingLateSettlement.size;
 }
@@ -137,13 +133,8 @@ export class RunBudgetCycle {
   private lateSettlement?: Promise<void>;
   private latePending = false;
   private lateWriteFailed = false;
-
-  /** Keep this run in the process-wide pending set in step with its flag. */
-  private setLatePending(value: boolean): void {
-    this.latePending = value;
-    if (value) cyclesWithPendingLateSettlement.add(this);
-    else cyclesWithPendingLateSettlement.delete(this);
-  }
+  /** 每个已排队的晚结算写；全部结束才把这个 run 从全局集合里移走。 */
+  private lateWrites = new Set<Promise<void>>();
 
   /** The exit path settles once; a second call must not book the same spend. */
   private finalized = false;
@@ -364,7 +355,6 @@ export class RunBudgetCycle {
     const clearIfStillOurs = (): void => {
       if (this.lateSettlement !== pending) return;
       this.lateSettlement = undefined;
-      this.setLatePending(false);
       // The failure was reported by the call that got here; a second drain must
       // not repeat it, or the book would never be pruned.
       this.lateWriteFailed = false;
@@ -394,7 +384,8 @@ export class RunBudgetCycle {
    */
   private scheduleLate(prompt: Promise<unknown>, readUsage: () => UsageBooks): void {
     this.lateWriteFailed = false;
-    this.setLatePending(true);
+    this.latePending = true;
+    cyclesWithPendingLateSettlement.add(this);
     const settleDelta = (): void => {
       const usage = readUsage();
       const tokensOk = this.settleTokenDelta(usage.run.totalTokens + usage.compaction.totalTokens);
@@ -405,14 +396,25 @@ export class RunBudgetCycle {
       // pruned while that spend was never written.
       this.lateWriteFailed = !tokensOk || !usdOk;
     };
-    this.lateSettlement = prompt.then(settleDelta, settleDelta).then(
+    let write: Promise<void>;
+    write = prompt.then(settleDelta, settleDelta).then(
       // The write landed: a host that never drains must still see it as done,
       // or this run's books would be kept forever.
-      () => { this.setLatePending(false); },
+      () => { this.finishLateWrite(write); },
       // settleDelta does not throw; this keeps a surprise rejection from becoming
       // an unhandled one in a host that never drains.
-      () => { this.lateWriteFailed = true; this.setLatePending(false); },
+      () => { this.lateWriteFailed = true; this.finishLateWrite(write); },
     );
+    this.lateWrites.add(write);
+    this.lateSettlement = write;
+  }
+
+  /** 一个晚结算写完；同一 run 还有别的在写就继续算 pending。 */
+  private finishLateWrite(write: Promise<void>): void {
+    this.lateWrites.delete(write);
+    if (this.lateWrites.size > 0) return;
+    this.latePending = false;
+    cyclesWithPendingLateSettlement.delete(this);
   }
 
   /**

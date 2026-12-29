@@ -11,6 +11,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { ansUpgradeHistoryPath, ansUpgradeHistoryPathFor, ansUpgradePausePath } from "@anysearch-cli/store/paths";
+import { isBuildStamp, readUpgradePauseRecord } from "@anysearch-cli/store/upgrade-pause";
 import { atomicRename } from "./fs-atomic";
 import type { BuildStamp } from "./build-identity";
 
@@ -73,16 +74,6 @@ function readJson(path: string): unknown {
   }
 }
 
-function isBuildStamp(value: unknown): value is BuildStamp {
-  if (typeof value !== "object" || value === null) return false;
-  const record = value as Record<string, unknown>;
-  if (record.buildId !== null && typeof record.buildId !== "string") return false;
-  for (const key of ["version", "commit", "builtAt"]) {
-    if (record[key] !== null && typeof record[key] !== "string") return false;
-  }
-  return true;
-}
-
 function isReconnectEntry(value: unknown): value is ReconnectEntry {
   if (typeof value !== "object" || value === null) return false;
   const entry = value as Record<string, unknown>;
@@ -99,24 +90,9 @@ function readEntries(value: unknown): ReconnectEntry[] | null {
   return value.every(isReconnectEntry) ? value : null;
 }
 
-/**
- * 读暂停记录。没有、坏了、形状不对，一律当作「没有」：读不出来的最坏结果是让人
- * 重走一遍 `ans upgrade wait`，比让 `ans upgrade status` 跟着挂掉好。
- */
+/** 读暂停记录。没有、坏了、形状不对都当「没有」。 */
 export function readPauseRecord(env: NodeJS.ProcessEnv = process.env): PauseRecord | undefined {
-  const parsed = readJson(ansUpgradePausePath(env));
-  if (typeof parsed !== "object" || parsed === null) return undefined;
-  const record = parsed as Record<string, unknown>;
-  if (record.version !== 1) return undefined;
-  if (typeof record.gateId !== "string" || typeof record.drainedAt !== "string") return undefined;
-  if (!isBuildStamp(record.from)) return undefined;
-  return {
-    version: 1,
-    gateId: record.gateId,
-    gateOpenedAt: typeof record.gateOpenedAt === "string" ? record.gateOpenedAt : null,
-    drainedAt: record.drainedAt,
-    from: record.from,
-  };
+  return readUpgradePauseRecord(env);
 }
 
 export function writePauseRecord(record: PauseRecord, env: NodeJS.ProcessEnv = process.env): void {

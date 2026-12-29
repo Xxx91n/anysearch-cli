@@ -381,12 +381,29 @@ test("daemon activity counts only authorized POST /mcp until the handler release
     await waitFor(() => ends === 1);
     assert.equal(ends, 1, "released after the handler's finally awaited server.close()");
 
+    // Express routes are case-insensitive and non-strict: /MCP/ reaches the
+    // same handler, so the activity counter must cover it too.
+    const upper = await fetch("http://127.0.0.1:" + port + "/MCP/", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        Authorization: "Bearer " + TOKEN,
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+    });
+    assert.equal(upper.status, 200);
+    await upper.json();
+    assert.equal(begins, 2, "the route-equivalent /MCP/ counts as activity");
+    await waitFor(() => ends === 2);
+    assert.equal(ends, 2);
+
     const bad = await post(port, "{not json", { Authorization: "Bearer " + TOKEN });
     assert.equal(bad.status, 400);
     await bad.body?.cancel();
-    assert.equal(begins, 2);
-    await waitFor(() => ends === 2);
-    assert.equal(ends, 2, "a body-parser rejection releases on finish");
+    assert.equal(begins, 3);
+    await waitFor(() => ends === 3);
+    assert.equal(ends, 3, "a body-parser rejection releases on finish");
   } finally {
     await close(server);
   }

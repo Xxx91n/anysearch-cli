@@ -1,28 +1,20 @@
-// Idle exit for the shared MCP daemon (#1124; spec #1120 §2.7).
-//
-// Design: idle exit is a process-internal timer — the only reliable graceful
-// exit on Windows, where signals do not run the drain path. The countdown
-// restarts on real activity and never counts `/health`; an upgrade gate or
-// pause record keeps the daemon alive. The exit order lives in one function
-// (`runIdleShutdown`) so server close, discovery cleanup, process record end,
-// teardown and lock release cannot drift apart.
-import { readFileSync } from "node:fs";
-import { ansUpgradePausePath } from "@anysearch-cli/store/paths";
+// 共享 MCP daemon 的空闲退出：进程内计时器，Windows 上信号不可靠，靠它优雅退出。
+// 只有真实活动才重置倒计时，`/health` 不算；升级准入关着或暂停记录还在时不退。
+// 退出顺序固定在 `runIdleShutdown` 一处，避免关闭服务、清发现、结束记录、teardown、放锁走偏。
+import { readUpgradePauseRecord } from "@anysearch-cli/store/upgrade-pause";
 
-/** Phase 2a (no bridge yet): idle exit is off by default. */
+/** Phase 2a 还没有 bridge：空闲退出默认关闭。 */
 export const DEFAULT_MCP_IDLE_MS = 0;
 
 /** Largest delay setTimeout accepts without collapsing to 1 ms. */
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
 /**
- * Parse `ANS_MCP_IDLE_MS`: 0 disables, blank means unset, anything else must be
- * a finite, non-negative number inside the timer range. Bad values fall back to
- * `defaultMs` and warn once on stderr.
+ * 解析 `ANS_MCP_IDLE_MS`：0 禁用，空串按未设置，其它值必须是 setTimeout 上限内的整数。
+ * 非法值回落到 `defaultMs` 并提示一次。
  *
- * Design: not the plugin server's `parseDrainMs` — that one treats 0 as invalid
- * and falls back to 10000 ms. Inside the timer range (rather than just
- * `Number.isFinite`) keeps a huge value from expiring in the next timer tick.
+ * 不复用 parseDrainMs：它把 0 当非法值回落到 10000ms。限制在 setTimeout 范围内、
+ * 而且要求整数，是为了避免超大数值或小数被截断后变成 1ms 立刻触发。
  */
 export function parseIdleMs(
   raw: string | undefined,
@@ -31,40 +23,16 @@ export function parseIdleMs(
 ): number {
   if (raw === undefined || raw.trim() === "") return defaultMs;
   const parsed = Number(raw);
-  if (!Number.isFinite(parsed) || parsed < 0 || parsed > MAX_TIMEOUT_MS) {
-    write("[anysearch] ANS_MCP_IDLE_MS=" + raw + " is not a non-negative number; using " + defaultMs + "ms");
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > MAX_TIMEOUT_MS) {
+    write("ANS_MCP_IDLE_MS=" + raw + " is not a non-negative integer; using " + defaultMs + "ms");
     return defaultMs;
   }
   return parsed;
 }
 
-function isBuildStamp(value: unknown): boolean {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const stamp = value as Record<string, unknown>;
-  if (stamp.buildId !== null && typeof stamp.buildId !== "string") return false;
-  for (const key of ["version", "commit", "builtAt"]) {
-    if (stamp[key] !== null && typeof stamp[key] !== "string") return false;
-  }
-  return true;
-}
-
-/**
- * True while `ans upgrade wait` has published its pause record. Mirrors the
- * CLI's `readPauseRecord` shape check without importing the CLI package
- * (version 1, gateId/drainedAt strings, BuildStamp `from`): a corrupt or
- * partial file reads as absent, never throws.
- */
+/** 升级暂停记录还在时为 true；文件损坏或形状不对按没有处理，不抛错。 */
 export function hasUpgradePauseRecord(env: NodeJS.ProcessEnv = process.env): boolean {
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(ansUpgradePausePath(env), "utf8"));
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
-    const record = parsed as Record<string, unknown>;
-    if (record.version !== 1) return false;
-    if (typeof record.gateId !== "string" || typeof record.drainedAt !== "string") return false;
-    return isBuildStamp(record.from);
-  } catch {
-    return false;
-  }
+  return readUpgradePauseRecord(env) !== undefined;
 }
 
 export interface IdleExitOptions {
@@ -95,14 +63,17 @@ interface ActiveWatch {
   touch(): void;
 }
 
-let activeIdleWatch: ActiveWatch | undefined;
+// 同进程可能跑多个 daemon（测试就会），活动通知和 stop 都按集合维护。
+const activeIdleWatches = new Set<ActiveWatch>();
 
 /**
- * Restart the active daemon's countdown from modules without the watch
- * instance (the MCP task wrapper). No-op in stdio or when idle exit is disabled.
+ * 给没有 watch 实例的模块（MCP task wrapper）用：通知所有在跑的 daemon 刷新倒计时。
+ * stdio 或空闲退出关闭时是空操作。
  */
 export function notifyIdleActivity(): void {
-  activeIdleWatch?.touch();
+  for (const watch of activeIdleWatches) {
+    try { watch.touch(); } catch { /* 一次刷新失败不该拦住其它 daemon */ }
+  }
 }
 
 /**
@@ -138,26 +109,28 @@ export function startIdleExit(opts: IdleExitOptions): IdleExitWatch {
     stop(): void {
       stopped = true;
       clear();
-      if (activeIdleWatch === watch) activeIdleWatch = undefined;
+      activeIdleWatches.delete(watch);
     },
+  };
+
+  const safe = <T,>(fn: () => T, fallback: T): T => {
+    try { return fn(); } catch { return fallback; }
   };
 
   function onTimer(): void {
     timer = undefined;
     if (stopped || shuttingDown) return;
-    if (opts.activeCount() > 0) {
+    if (safe(() => opts.activeCount(), 1) > 0) {
       schedule();
       return;
     }
-    if (opts.upgradePaused()) {
-      // The gate/pause clears later; keep polling on the idle cadence without
-      // spinning, then re-check the guards.
+    if (safe(() => opts.upgradePaused(), true)) {
+      // 准入稍后会放开；按空闲节奏再看，不空转。
       schedule();
       return;
     }
-    if (opts.lateSettlementPending() && !lateGraceUsed) {
-      // One idle cycle of grace for the late write; still pending after that
-      // and the daemon exits instead of waiting forever.
+    if (safe(() => opts.lateSettlementPending(), false) && !lateGraceUsed) {
+      // 晚结算给一个空闲周期的宽限；之后还没写完就照常退。
       lateGraceUsed = true;
       schedule();
       return;
@@ -175,7 +148,7 @@ export function startIdleExit(opts: IdleExitOptions): IdleExitWatch {
   }
 
   if (opts.idleMs > 0) {
-    activeIdleWatch = watch;
+    activeIdleWatches.add(watch);
     schedule();
   }
   return watch;
@@ -186,7 +159,7 @@ export interface IdleShutdownSteps {
   closeServer(): Promise<void>;
   clearDiscovery(): void;
   activeCount(): number;
-  /** Resolves once `activeCount()` reaches 0. */
+  /** 等到 `activeCount()` 归零。 */
   waitForIdle(): Promise<void>;
   endProcessRecord(): void;
   runTeardown(): void;
@@ -195,12 +168,11 @@ export interface IdleShutdownSteps {
 }
 
 /**
- * Spec #1120 §2.7 exit order, in one place:
- *   stop timer → server.close() + closeIdleConnections → clear discovery →
- *   confirm active=0 → processRecord.end() → runTeardown() → release lock → exit 0.
+ * 退出顺序只写在一处：
+ *   停 timer → server.close() + closeIdleConnections → 清自己的发现记录 →
+ *   确认 active=0 → processRecord.end() → runTeardown() → 释放单例锁 → exit 0。
  *
- * Every step is isolated: an error in one step must not skip the lock release
- * or the final exit.
+ * 每一步都单独兜错：某一步失败也不能跳过放锁或最后的退出。
  */
 export async function runIdleShutdown(steps: IdleShutdownSteps): Promise<void> {
   const run = (step: () => void): void => {

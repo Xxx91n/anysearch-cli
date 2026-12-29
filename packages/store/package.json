@@ -11,7 +11,8 @@
     "./loopback": "./src/loopback.ts",
     "./mcp-server-registry": "./src/mcp-server-registry.ts",
     "./paths": "./src/ans-paths.ts",
-    "./process-liveness": "./src/process-liveness.ts"
+    "./process-liveness": "./src/process-liveness.ts",
+    "./upgrade-pause": "./src/upgrade-pause.ts"
   },
   "scripts": {
     "test": "node --import tsx --import ./test/helpers/exit-teardown.mjs --test \"test/**/*.test.ts\" \"test/**/*.test.mjs\" --test-concurrency=1 --test-timeout=30000",

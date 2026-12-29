@@ -66,8 +66,8 @@ export interface DaemonHttpOptions {
   /** Receives unexpected request errors; the caller logs them with redaction. */
   onError?: (error: unknown) => void;
   /**
-   * Idle-exit activity seam (#1124): begin() runs for every POST /mcp before
-   * body parsing and returns the idempotent release.
+   * 空闲判定活动钩子：鉴权通过的 POST /mcp 在解析 body 前调用 begin()，
+   * 返回的 release 可重复调用。
    */
   activity?: {
     begin(): () => void;
@@ -112,11 +112,9 @@ export function createHttpApp(
   daemon?: DaemonHttpOptions,
 ): Express {
   const app = express();
-  // #1124: in-flight /mcp requests are daemon idle-exit activity. An authorized
-  // request counts from before body parsing until the handler's finally has
-  // awaited server.close(); authenticated responses that never reach the
-  // handler (400/413/404) release on finish/close. 403/401 never count.
-  const trackedRequests = new WeakMap<Response, { release: () => void; handled: boolean }>();
+  // 通过鉴权的 POST /mcp 从解析 body 前开始算活动，到 handler finally 里 await server.close() 结束；
+  // 没到 handler 的响应在 finish/close 时释放。403/401 从不计数。
+  const trackedRequests = new WeakMap<Response, { release: () => void; handled: boolean; released: boolean }>();
 
   if (daemon) {
     app.disable("x-powered-by");
@@ -153,16 +151,20 @@ export function createHttpApp(
       }
       next();
     });
-    // #1124: an authorized POST /mcp is idle activity from before body parsing
-    // until the handler's finally has awaited server.close(). Rejected
-    // 403/401 requests never reach here, so polling with a wrong bearer cannot
-    // keep the daemon alive.
+    // 鉴权通过的 POST /mcp 在解析 body 前就算活动，直到 handler finally 结束。
+    // 403/401 到不了这里，拿错 token 轮询不会拖住 daemon。
     if (activity) {
       app.use((req, res, next) => {
-        if (req.method === "POST" && req.path === "/mcp") {
-          const tracked = { release: activity.begin(), handled: false };
+        if (req.method === "POST" && /^\/mcp\/?$/i.test(req.path)) {
+          const tracked = { release: activity.begin(), handled: false, released: false };
           trackedRequests.set(res, tracked);
-          const releaseIfUnhandled = (): void => { if (!tracked.handled) tracked.release(); };
+          const releaseIfUnhandled = (): void => {
+            if (tracked.handled || tracked.released) return;
+            tracked.released = true;
+            res.off("finish", releaseIfUnhandled);
+            res.off("close", releaseIfUnhandled);
+            tracked.release();
+          };
           res.once("finish", releaseIfUnhandled);
           res.once("close", releaseIfUnhandled);
         }
@@ -200,8 +202,7 @@ export function createHttpApp(
   }
 
   app.post("/mcp", async (req, res) => {
-    // #1124: once the handler owns the request, only its finally releases the
-    // activity — after await server.close(), not on response finish.
+    // handler 接管后只在 finally 释放活动（await server.close() 之后），不在响应 finish 时释放。
     const tracked = trackedRequests.get(res);
     if (tracked) tracked.handled = true;
     // stateless factory pattern: a fresh server per request, sharing the

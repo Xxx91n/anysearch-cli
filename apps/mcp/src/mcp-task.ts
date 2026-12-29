@@ -56,14 +56,10 @@ interface Tracking {
 
 const storage = new AsyncLocalStorage<McpTaskIdentity>();
 
-/**
- * Process-wide count of tool calls whose task wrapper has not returned yet
- * (#1124). The shared daemon reads it as idle-exit activity; a refused call
- * never counts because it did no work.
- */
+/** 进程级在途 MCP 工具调用数，daemon 用它判断是否空闲。 */
 let inFlightTasks = 0;
 
-/** In-flight MCP tool calls in this process (#1124 idle activity). */
+/** 本进程还在跑的 MCP 工具调用数。 */
 export function inFlightMcpTaskCount(): number {
   return inFlightTasks;
 }
@@ -283,10 +279,10 @@ export async function withMcpTask<R>(
   // open object), so the refusal result is cast the same way attachCloseout
   // casts its spread — the shape is ours, the generic is the caller's.
   if (tracking.refusal) return refusalResult(toolName, tracking.refusal) as unknown as R;
-  // #1124: while this wrapper is running the daemon must not idle-exit.
+  // 在途任务期间重置 daemon 的空闲倒计时。
   inFlightTasks += 1;
-  notifyIdleActivity();
   try {
+    try { notifyIdleActivity(); } catch { /* 通知失败不拦住工具调用 */ }
     const identity = tracking.identity;
     let result: R;
     try {
@@ -321,6 +317,6 @@ export async function withMcpTask<R>(
     }
   } finally {
     inFlightTasks -= 1;
-    notifyIdleActivity();
+    try { notifyIdleActivity(); } catch { /* 通知失败不拦住工具调用 */ }
   }
 }
