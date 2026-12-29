@@ -32,7 +32,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { ProjectIndexStore } from "../store/project-index-store.js";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { clearServerRegistry, projectIndexDbPath, resolveServerToken, writeServerRegistry } from "./token.js";
+import { clearServerRegistry, hostIsLoopback, originIsLoopback, projectIndexDbPath, resolveServerToken, writeServerRegistry } from "./token.js";
 import { createPostWorkTracker, openPostWorkRegistry, type PostWorkOutcome } from "./post-work.js";
 import { parseDrainMs, runShutdown } from "./shutdown.js";
 import { existsSync, mkdirSync } from "node:fs";
@@ -164,21 +164,7 @@ function authed(req: IncomingMessage): boolean {
 
 // a browser page on any origin can reach 127.0.0.1, so the server refuses a
 // non-loopback Host (DNS-rebinding) or a non-loopback Origin (cross-site). A native client sends
-// no Origin - those stay allowed.
-const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
-function hostIsLoopback(host: string | undefined): boolean {
-  if (!host) return false;
-  const bare = host.replace(/^\[/, "[").replace(/\]:\d+$/, "]").replace(/:\d+$/, "").toLowerCase();
-  return LOOPBACK_HOSTNAMES.has(bare);
-}
-function originIsLoopback(origin: string | undefined): boolean {
-  if (!origin) return true; // no Origin = native client (allow)
-  try {
-    return LOOPBACK_HOSTNAMES.has(new URL(origin).hostname.toLowerCase());
-  } catch {
-    return false;
-  }
-}
+// no Origin - those stay allowed. The shared helper also handles a bare `::1`.
 
 // hard body cap - refuse rather than buffer an unbounded body.
 function readBody(req: IncomingMessage): Promise<string> {

@@ -1,0 +1,295 @@
+// Shared MCP HTTP daemon startup (#1122): per-domain identity, discovery file,
+// bearer auth, single-instance guard, and default-port fallback.
+//
+// Design: the daemon listens on 127.0.0.1 only. It is one daemon per Active
+// Domain; a healthy daemon found for the same domain refuses a second start,
+// while a stale record (dead pid, wrong host, unreachable /health) is taken
+// over by publishing our own record after listen. Discovery cleanup removes
+// only this process's record, so a concurrent daemon's file is never deleted.
+import { randomUUID } from "node:crypto";
+import type { Server } from "node:http";
+import { hostname } from "node:os";
+import type { Express } from "express";
+import type { CompositionResult } from "@anysearch-cli/kernel";
+import { redactPaths, redactSecrets } from "@anysearch-cli/retriever";
+import { buildId, registerTeardown, type BuildInfo } from "@anysearch-cli/store";
+import {
+  clearMcpServerRegistry,
+  readMcpServerRegistry,
+  resolveActiveDomain,
+  resolveMcpDaemonToken,
+  writeMcpServerRegistry,
+  type McpServerRegistryEntry,
+} from "@anysearch-cli/store/local-service";
+import { createHttpApp } from "./http.js";
+import { mcpBuildInfo } from "./mcp-process.js";
+import { PKG_VERSION } from "./server.js";
+import type { McpToolState } from "./tool-state.js";
+
+export interface DaemonHealth {
+  status: "ok";
+  server: "anysearch-mcp";
+  version: string;
+  buildId: string | null;
+  commit: string | null;
+  builtAt: string | null;
+  pid: number;
+  startedAt: string;
+  instanceId: string;
+  domain: string;
+}
+
+export interface StartDaemonOptions {
+  port: number;
+  /** False when the port is the documented default and may fall back to an ephemeral one. */
+  portSpecified: boolean;
+  env?: NodeJS.ProcessEnv;
+  warn?: (message: string) => void;
+  /** Post-listen server errors take the same startup-failure exit path. */
+  fatal?: (error: unknown) => void;
+}
+
+export interface DaemonHandle {
+  url: string;
+  port: number;
+  server: Server;
+  entry: McpServerRegistryEntry;
+  health: DaemonHealth;
+  /** Synchronous cleanup used by the exit drain and on shutdown. */
+  clearDiscovery(): void;
+  /** Stop listening and clear our discovery record; idempotent. */
+  close(): Promise<void>;
+}
+
+/** Redacted diagnostic for a daemon request failure (stderr, never the wire). */
+export function daemonFailureLine(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return redactSecrets(redactPaths(message), { keepEnvNames: true });
+}
+
+interface HealthProbe {
+  status: "ok";
+  server: "anysearch-mcp";
+  pid?: number;
+  domain?: string;
+  instanceId?: string;
+}
+
+async function probeDaemonHealth(url: string, token: string, timeoutMs = 2000): Promise<HealthProbe | null> {
+  try {
+    const response = await fetch(url.replace(/\/+$/, "") + "/health", {
+      headers: { Authorization: "Bearer " + token },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!response.ok) {
+      try { await response.body?.cancel(); } catch { /* already consumed or closed */ }
+      return null;
+    }
+    const raw: unknown = await response.json();
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    if (!("status" in raw) || raw.status !== "ok") return null;
+    if (!("server" in raw) || raw.server !== "anysearch-mcp") return null;
+    const probe: HealthProbe = { status: "ok", server: "anysearch-mcp" };
+    if ("pid" in raw && typeof raw.pid === "number") probe.pid = raw.pid;
+    if ("domain" in raw && typeof raw.domain === "string") probe.domain = raw.domain;
+    if ("instanceId" in raw && typeof raw.instanceId === "string") probe.instanceId = raw.instanceId;
+    return probe;
+  } catch {
+    return null;
+  }
+}
+
+async function sameDomainDaemonOnPort(port: number, token: string, domain: string): Promise<boolean> {
+  const health = await probeDaemonHealth("http://127.0.0.1:" + port, token);
+  return health !== null && health.domain === domain && typeof health.instanceId === "string";
+}
+
+function listenDaemon(
+  app: Express,
+  opts: {
+    port: number;
+    portSpecified: boolean;
+    token: string;
+    domain: string;
+    warn: (message: string) => void;
+    fatal?: (error: unknown) => void;
+  },
+): Promise<{ server: Server; port: number }> {
+  // ES2022 libs (apps/mcp) have no Promise.withResolvers; keep the executor form.
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let handlingError = false;
+    let fallbackTried = false;
+    let server: Server | undefined;
+
+    const fail = (error: unknown): void => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    };
+
+    function onListening(): void {
+      if (settled || !server) return;
+      settled = true;
+      server.off("error", onError);
+      // Keep a persistent handler: a post-listen server error must not become
+      // an uncaught exception.
+      const active = server;
+      active.on("error", (error) => {
+        if (opts.fatal) opts.fatal(error);
+        else opts.warn("HTTP server error: " + (error instanceof Error ? error.message : String(error)));
+      });
+      const address = active.address();
+      const port = typeof address === "object" && address ? address.port : opts.port;
+      resolve({ server: active, port });
+    }
+
+    function onError(error: NodeJS.ErrnoException): void {
+      if (settled || handlingError) return;
+      if (!opts.portSpecified && error.code === "EADDRINUSE" && !fallbackTried) {
+        fallbackTried = true;
+        handlingError = true;
+        void (async () => {
+          const duplicate = await sameDomainDaemonOnPort(opts.port, opts.token, opts.domain);
+          handlingError = false;
+          if (duplicate) {
+            fail(new Error("a shared MCP daemon is already running for domain \"" + opts.domain + "\" on port " + opts.port));
+            return;
+          }
+          opts.warn("port " + opts.port + " is in use; falling back to an ephemeral port");
+          try {
+            server?.listen(0, "127.0.0.1");
+          } catch (retryError) {
+            fail(retryError);
+          }
+        })();
+        return;
+      }
+      fail(error);
+    }
+
+    try {
+      server = app.listen(opts.port, "127.0.0.1");
+      server.on("error", onError);
+      server.once("listening", onListening);
+    } catch (error) {
+      fail(error);
+    }
+  });
+}
+
+/**
+ * Start a shared daemon for the Active Domain. Throws on startup failure so
+ * the entry can run its exit drain and exit 1.
+ */
+export async function startDaemon(
+  engine: CompositionResult,
+  toolState: McpToolState,
+  opts: StartDaemonOptions,
+): Promise<DaemonHandle> {
+  const env = opts.env ?? process.env;
+  const warn = opts.warn ?? ((message: string) => {
+    process.stderr.write("[warn] " + message + "\n");
+  });
+  const active = resolveActiveDomain(env);
+  const domain = active.name;
+  const startedAt = new Date().toISOString();
+  const instanceId = randomUUID();
+  const buildInfo: BuildInfo | null = mcpBuildInfo();
+  const build = buildInfo ? buildId(buildInfo) : null;
+  const auth = resolveMcpDaemonToken(env);
+  if (auth.generated) {
+    process.stderr.write(
+      "anysearch MCP server: generated a 256-bit server token at " + auth.path + " (set ANS_SERVER_TOKEN to pin it)\n",
+    );
+  }
+
+  // One daemon per domain: a record whose owner answers /health with the same
+  // instanceId is healthy, so refuse a second start. Anything else (dead pid,
+  // wrong host, unreachable or mismatched /health) is stale and taken over.
+  const existing = readMcpServerRegistry(env, domain);
+  if (existing) {
+    const health = await probeDaemonHealth(existing.url, auth.token);
+    if (
+      health !== null &&
+      health.instanceId === existing.instanceId &&
+      health.domain === existing.domain &&
+      health.pid === existing.pid
+    ) {
+      throw new Error(
+        "a shared MCP daemon is already running for domain \"" + domain + "\" at " + existing.url +
+        " (pid " + existing.pid + ")",
+      );
+    }
+  }
+
+  const health: DaemonHealth = {
+    status: "ok",
+    server: "anysearch-mcp",
+    version: PKG_VERSION,
+    buildId: build,
+    commit: buildInfo ? buildInfo.commit : null,
+    builtAt: buildInfo ? buildInfo.builtAt : null,
+    pid: process.pid,
+    startedAt,
+    instanceId,
+    domain,
+  };
+
+  const app = createHttpApp(engine, toolState, {
+    token: auth.token,
+    health: () => ({ ...health }),
+    onError: (error) => { warn("daemon request failed: " + daemonFailureLine(error)); },
+  });
+  const listener = await listenDaemon(app, {
+    port: opts.port,
+    portSpecified: opts.portSpecified,
+    token: auth.token,
+    domain,
+    warn,
+    ...(opts.fatal ? { fatal: opts.fatal } : {}),
+  });
+  const { server, port } = listener;
+
+  const url = "http://127.0.0.1:" + port;
+  const entry: McpServerRegistryEntry = {
+    version: 1,
+    url: new URL(url).origin,
+    pid: process.pid,
+    startedAt,
+    buildId: build,
+    domain,
+    host: hostname(),
+    instanceId,
+  };
+  try {
+    writeMcpServerRegistry(entry, env);
+  } catch (error) {
+    warn("could not publish MCP daemon discovery (" + daemonFailureLine(error) + ") — the daemon keeps serving");
+  }
+
+  const clearDiscovery = (): void => {
+    clearMcpServerRegistry(env, domain);
+  };
+  // The exit drain runs this after ending the process record, on every path
+  // that runs drainExit (startup failure or signal).
+  const disposeTeardown = registerTeardown(() => { clearDiscovery(); });
+  let closed = false;
+  return {
+    url: entry.url,
+    port,
+    server,
+    entry,
+    health,
+    clearDiscovery,
+    close: async () => {
+      if (closed) return;
+      closed = true;
+      disposeTeardown();
+      try { server.closeIdleConnections?.(); } catch { /* optional on older Node */ }
+      // ES2022 libs (apps/mcp) have no Promise.withResolvers; keep the executor form.
+      await new Promise<void>((resolve) => { server.close(() => resolve()); });
+      clearDiscovery();
+    },
+  };
+}

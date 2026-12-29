@@ -15,6 +15,8 @@ export {
   clearServerRegistry,
   resolveServerEndpoint,
   resolveActiveDomain,
+  hostIsLoopback,
+  originIsLoopback,
   type ActiveDomain,
   type ResolvedToken,
   type ServerRegistryEntry,

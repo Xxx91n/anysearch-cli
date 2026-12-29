@@ -22,8 +22,9 @@ Layout environment variables use the `ANS_*` prefix, including `ANS_MODEL_CACHE`
 | `config.env` | Persisted active domain (`ANS_DOMAIN`) written by `ans domain` |
 | `config.toml` | User-level `[llm]` and `[recall]` configuration |
 | `credentials.json` | Plaintext, owner-only provider and model API keys managed by `ans auth` |
-| `server-token` | Bearer token for this machine's local plugin server installation |
+| `server-token` | Bearer token for this machine's local plugin server installation (also the shared MCP daemon fallback token) |
 | `server.json` | Active listen address published by the local plugin server |
+| `mcp/<domain>.json` | Shared MCP daemon discovery record for one Active Domain (`ANS_MCP_SERVER_REGISTRY` overrides the file path for tests) |
 | `session` | Observation session anchor (not used to auto-resume `ans chat`) |
 | `skills/` | User-scoped skills (`skills/synced/` managed by `ans skill`; sibling folders are user-authored) |
 | `MEMORY.md` | User-level memory projection (regenerated on update) |

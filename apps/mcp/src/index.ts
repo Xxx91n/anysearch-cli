@@ -5,6 +5,7 @@
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { buildServer, createDefaultEngine } from "./server.js";
 import { createHttpApp } from "./http.js";
+import { startDaemon } from "./daemon.js";
 import { createMcpToolState } from "./tool-state.js";
 import { markHttpTransport } from "./transport-mode.js";
 import { ansDurableDbPath } from "@anysearch-cli/store";
@@ -24,7 +25,7 @@ function failStartup(error: unknown): never {
   process.exit(1);
 }
 
-async function main(transport: McpTransport, port: number) {
+async function main(transport: McpTransport, port: number, daemon: boolean, portSpecified: boolean) {
   // #311: this entry's lifetime is a process record, so an upgrade can see that a
   // resident server is still executing the build it started on. Registration
   // failures only warn — a broken registry must not cost the host its MCP server.
@@ -50,6 +51,21 @@ async function main(transport: McpTransport, port: number) {
     // This process serves many callers, so its cwd is not their project (S3).
     markHttpTransport();
     const engine = createDefaultEngine();
+    if (daemon) {
+      // #1122: shared daemon for the Active Domain. It owns discovery, the
+      // strict bearer, Host/Origin/CORS, the 1 MiB body cap and /health
+      // build fields; startup failures still end the record via failStartup.
+      const handle = await startDaemon(engine, toolState, {
+        port,
+        portSpecified,
+        fatal: (error) => failStartup(error),
+      });
+      process.stderr.write(
+        "anysearch MCP server: HTTP daemon on port " + handle.port +
+        " (domain " + handle.entry.domain + ")\n",
+      );
+      return;
+    }
     const app = createHttpApp(engine, toolState);
 
     // SECURITY: localhost-only binding — no remote access (CWE-306).
@@ -94,7 +110,7 @@ async function entry(): Promise<void> {
       },
     });
 
-    await main(options.transport, options.port);
+    await main(options.transport, options.port, options.daemon, options.portSpecified);
   } catch (e) {
     failStartup(e);
   }

@@ -1,0 +1,126 @@
+// Discovery record for a shared MCP HTTP daemon, one per Active Domain (#1122).
+//
+// Design: `~/.ans/mcp/<domain>.json` is the only discovery path; a record is
+// usable only when it names this host, a loopback URL, the requested domain,
+// and a pid that is not proven dead (`pidIsAlive` keeps an unconfirmable pid).
+// Builtins only, so the future stdio bridge can read discovery without SQLite.
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { ansHomeDir, ansMcpServerRegistryPath } from "./ans-paths.js";
+import { loopbackUrl } from "./loopback.js";
+import { pidIsAlive } from "./process-liveness.js";
+import { ensureUserRootProtected } from "./user-root-permissions.js";
+
+export const MCP_SERVER_REGISTRY_VERSION = 1;
+
+export interface McpServerRegistryEntry {
+  version: 1;
+  url: string;
+  pid: number;
+  startedAt: string;
+  buildId: string | null;
+  domain: string;
+  host: string;
+  instanceId: string;
+}
+
+function asIsoString(value: unknown): string | null {
+  if (typeof value !== "string" || value.length === 0) return null;
+  return Number.isFinite(Date.parse(value)) ? value : null;
+}
+
+function parseMcpServerRegistry(raw: unknown, domain: string): McpServerRegistryEntry | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  if (record.version !== MCP_SERVER_REGISTRY_VERSION) return null;
+  const url = typeof record.url === "string" ? loopbackUrl(record.url) : null;
+  if (!url) return null;
+  const pid = record.pid;
+  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) return null;
+  const startedAt = asIsoString(record.startedAt);
+  if (startedAt === null) return null;
+  const buildIdValue = record.buildId;
+  if (!(buildIdValue === null || typeof buildIdValue === "string")) return null;
+  if (record.domain !== domain) return null;
+  const hostValue = record.host;
+  if (typeof hostValue !== "string" || hostValue !== hostname()) return null;
+  const instanceValue = record.instanceId;
+  if (typeof instanceValue !== "string" || instanceValue.length === 0) return null;
+  if (!pidIsAlive(pid)) return null;
+  return {
+    version: MCP_SERVER_REGISTRY_VERSION,
+    url,
+    pid,
+    startedAt,
+    buildId: buildIdValue,
+    domain,
+    host: hostValue,
+    instanceId: instanceValue,
+  };
+}
+
+/**
+ * Read one domain's discovery record without creating anything or contacting
+ * the daemon. Corrupt, mismatched-host, dead-owner or non-loopback records all
+ * read as null; only a pid probe that cannot classify the owner keeps it.
+ */
+export function readMcpServerRegistry(
+  env: NodeJS.ProcessEnv = process.env,
+  domain = "default",
+): McpServerRegistryEntry | null {
+  try {
+    const path = ansMcpServerRegistryPath(env, domain);
+    const raw: unknown = JSON.parse(readFileSync(path, "utf8"));
+    return parseMcpServerRegistry(raw, domain);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Write the discovery record atomically. Throws when the write fails; the
+ * daemon catches the error, warns once, and keeps serving.
+ *
+ * Design: a unique temp file (pid + random) renamed into place, mode 0600 on
+ * POSIX; Windows inherits the owner-only ACL from the protected `~/.ans` root.
+ */
+export function writeMcpServerRegistry(entry: McpServerRegistryEntry, env: NodeJS.ProcessEnv = process.env): string {
+  const origin = loopbackUrl(entry.url);
+  if (!origin) throw new Error("MCP server registry only accepts a loopback http(s) URL");
+  const path = ansMcpServerRegistryPath(env, entry.domain);
+  const dir = dirname(path);
+  const override = env.ANS_MCP_SERVER_REGISTRY?.trim();
+  if (!override) {
+    const home = ansHomeDir(env);
+    if (!existsSync(home)) mkdirSync(home, { recursive: true, mode: 0o700 });
+    try { ensureUserRootProtected(env); } catch { /* best effort */ }
+  }
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const tmp = join(dir, "." + basename(path) + "." + process.pid + "." + randomBytes(6).toString("hex") + ".tmp");
+  try {
+    const record: McpServerRegistryEntry = { ...entry, version: MCP_SERVER_REGISTRY_VERSION, url: origin };
+    writeFileSync(tmp, JSON.stringify(record) + "\n", { encoding: "utf8", mode: 0o600, flag: "wx" });
+    renameSync(tmp, path);
+  } finally {
+    try { unlinkSync(tmp); } catch { /* renamed or never created */ }
+  }
+  return path;
+}
+
+/** Remove this process's own record; a corrupt file or another pid's record stays. */
+export function clearMcpServerRegistry(env: NodeJS.ProcessEnv = process.env, domain = "default"): void {
+  const path = ansMcpServerRegistryPath(env, domain);
+  try {
+    const raw: unknown = JSON.parse(readFileSync(path, "utf8"));
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+    if (!("pid" in raw)) return;
+    const pid = raw.pid;
+    if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) return;
+    if (pid !== process.pid) return;
+    unlinkSync(path);
+  } catch {
+    /* already gone or unreadable: nothing to clean up */
+  }
+}

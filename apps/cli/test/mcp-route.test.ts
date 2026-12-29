@@ -7,11 +7,12 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
+import { buildId, readBuildInfo } from "@anysearch-cli/store";
 import { isRecord } from "../src/type-guards.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -321,6 +322,7 @@ test("ans mcp rejects invalid arguments with exit 2 and no process row", { timeo
     [["mcp", "--installation", "--bogus"], /unknown argument: --installation/],
     [["mcp", "--bridge", "--transport", "http"], /--bridge cannot be combined/],
     [["mcp", "--bridge", "--daemon"], /--bridge cannot be combined/],
+    [["mcp", "--daemon", "--transport", "stdio"], /--daemon implies --transport http/],
   ];
   for (const [args, pattern] of cases) {
     const result = runLauncher(args, env);
@@ -453,5 +455,81 @@ test("ans mcp --transport http serves /health and records one entry=mcp row", { 
     const ended = processRows(dbPath);
     assert.equal(ended.length, 1, JSON.stringify(ended));
     assert.ok(typeof ended[0]!.endedAt === "string" && ended[0]!.endedAt.length > 0, "SIGTERM ended the process record");
+  }
+});
+
+test("ans mcp --daemon routes to the shared daemon with discovery, /health build fields, and one row", { timeout: 90000 }, async (t) => {
+  const home = tempDir(t, "ans-1122-daemon-");
+  const work = tempDir(t, "ans-1122-daemon-cwd-");
+  const dbPath = join(home, "daemon.db");
+  const port = await freePort();
+  const child = spawn(process.execPath, [BIN, "mcp", "--daemon", "--port", String(port)], {
+    cwd: work,
+    env: sandboxEnv(home, dbPath),
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stderr = "";
+  const ready = Promise.withResolvers<void>();
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk.toString();
+    if (stderr.includes("HTTP daemon on port " + port)) ready.resolve();
+  });
+  child.once("exit", (code, signal) => {
+    ready.reject(new Error(
+      "MCP daemon exited before ready (code=" + String(code) + ", signal=" + String(signal) + "): " + stderr.slice(-400),
+    ));
+  });
+  try {
+    await ready.promise;
+    const info = readBuildInfo(BUILD_INFO_PATH);
+    assert.ok(info, "dist/build-info.json is readable after the product build");
+    const expectedBuild = buildId(info);
+    const discoveryPath = join(home, ".ans", "mcp", "default.json");
+    assert.equal(existsSync(discoveryPath), true, "daemon publishes ~/.ans/mcp/<domain>.json");
+    const discovery = parseJson(readFileSync(discoveryPath, "utf8"));
+    assert.equal(discovery.version, 1);
+    assert.equal(discovery.url, "http://127.0.0.1:" + port);
+    assert.equal(discovery.pid, child.pid);
+    assert.equal(discovery.domain, "default");
+    assert.equal(discovery.buildId, expectedBuild);
+    assert.equal(discovery.host, hostname());
+    assert.match(String(discovery.instanceId), /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+    assert.equal(Number.isFinite(Date.parse(String(discovery.startedAt))), true);
+
+    const token = readFileSync(join(home, ".ans", "server-token"), "utf8").trim();
+    const response = await fetch(discovery.url + "/health", {
+      headers: { Authorization: "Bearer " + token },
+    });
+    assert.equal(response.status, 200);
+    const health = parseJson(await response.text());
+    assert.equal(health.status, "ok");
+    assert.equal(health.server, "anysearch-mcp");
+    assert.equal(health.version, info.version);
+    assert.equal(health.buildId, expectedBuild);
+    assert.equal(health.commit, info.commit);
+    assert.equal(health.builtAt, info.builtAt);
+    assert.equal(health.pid, child.pid);
+    assert.equal(health.startedAt, discovery.startedAt);
+    assert.equal(health.instanceId, discovery.instanceId);
+    assert.equal(health.domain, "default");
+    assert.equal(health.dbPath, undefined);
+    assert.equal(health.configHome, undefined);
+
+    const open = processRows(dbPath);
+    assert.equal(open.length, 1, JSON.stringify(open));
+    assert.equal(open[0]!.entry, "mcp");
+    assert.equal(open[0]!.pid, child.pid);
+    assert.equal(open[0]!.endedAt, null);
+    assert.equal(open[0]!.build, expectedBuild);
+
+    await stopChild(child);
+    if (process.platform !== "win32") {
+      const ended = processRows(dbPath);
+      assert.equal(ended.length, 1, JSON.stringify(ended));
+      assert.ok(typeof ended[0]!.endedAt === "string" && ended[0]!.endedAt.length > 0, "SIGTERM ended the daemon row");
+      assert.equal(existsSync(discoveryPath), false, "SIGTERM clears this daemon's discovery record");
+    }
+  } finally {
+    await stopChild(child);
   }
 });

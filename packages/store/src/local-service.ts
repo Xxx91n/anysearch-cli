@@ -21,14 +21,27 @@ import { dirname, join } from "node:path";
 import {
   ansConfigEnvPath,
   ansHomeDir,
+  ansMcpDir,
+  ansMcpServerRegistryPath,
   ansProjectIndexDbPath,
   ansServerRegistryPath,
   ansServerTokenPath,
   isPathInside,
 } from "./ans-paths.js";
+import { hostIsLoopback, loopbackUrl, originIsLoopback } from "./loopback.js";
 import { applyOwnerOnly, currentUserSid, errorText, verifyOwnerOnly, warnOwnerOnlyOnce } from "./file-protection.js";
 import { pidIsAlive } from "./process-liveness.js";
 import { ensureUserRootProtected, permissionsRecordUsable, readPermissionsRecord } from "./user-root-permissions.js";
+
+export { ansMcpDir, ansMcpServerRegistryPath };
+export { hostIsLoopback, loopbackUrl, originIsLoopback };
+export {
+  clearMcpServerRegistry,
+  MCP_SERVER_REGISTRY_VERSION,
+  readMcpServerRegistry,
+  writeMcpServerRegistry,
+  type McpServerRegistryEntry,
+} from "./mcp-server-registry.js";
 
 export const DEFAULT_SERVER_URL = "http://127.0.0.1:33333";
 
@@ -287,23 +300,33 @@ export function resolveServerToken(env: NodeJS.ProcessEnv = process.env): Resolv
   }
 }
 
+export interface McpDaemonToken {
+  token: string;
+  generated: boolean;
+  path: string;
+  source: "mcp-key" | "env" | "file";
+}
+
+/**
+ * Bearer token for a shared MCP daemon: `ANS_MCP_KEY` (trimmed, non-empty)
+ * strictly overrides; blank counts as unset; then `ANS_SERVER_TOKEN` (trimmed),
+ * then the installation token created/repaired by `resolveServerToken`. Never
+ * empty, so a daemon never runs unauthenticated.
+ */
+export function resolveMcpDaemonToken(env: NodeJS.ProcessEnv = process.env): McpDaemonToken {
+  const path = serverTokenPath(env);
+  const mcpKey = env.ANS_MCP_KEY?.trim();
+  if (mcpKey) return { token: mcpKey, generated: false, path, source: "mcp-key" };
+  const fromEnv = env.ANS_SERVER_TOKEN?.trim();
+  if (fromEnv) return { token: fromEnv, generated: false, path, source: "env" };
+  const resolved = resolveServerToken(env);
+  return { ...resolved, source: "file" };
+}
+
 export interface ServerRegistryEntry {
   url: string;
   pid?: number;
   startedAt?: string;
-}
-
-const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
-
-function loopbackUrl(raw: string): string | null {
-  try {
-    const url = new URL(raw);
-    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-    if (!LOOPBACK_HOSTNAMES.has(url.hostname.toLowerCase())) return null;
-    return url.origin;
-  } catch {
-    return null;
-  }
 }
 
 /** Read the published address, ignoring a record whose process is gone. */

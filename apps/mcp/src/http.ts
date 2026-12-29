@@ -8,16 +8,25 @@
 // #210: the same holds for process-level tool state — the entry creates it once
 // and every per-request buildServer() receives it, so the ans_chat LLM client
 // cache survives across requests instead of rebuilding per request.
+// #1122: daemon mode adds the shared-service boundary — loopback-only Host and
+// Origin (403 before 401), loopback-only CORS reflection, bearer auth before
+// body parsing, a 1 MiB JSON cap, and a redacted 500 response. Standalone HTTP
+// keeps its existing contract (optional ANS_MCP_KEY, anonymous /health).
+import { timingSafeEqual } from "node:crypto";
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
+import type { McpServer } from "@modelcontextprotocol/server";
 import type { CompositionResult } from "@anysearch-cli/kernel";
 import { ANS_PROJECT_HEADER } from "@anysearch-cli/kernel/wire-headers";
-import express, { type Express } from "express";
+import { hostIsLoopback, originIsLoopback } from "@anysearch-cli/store/local-service";
+import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import { buildServer, PKG_VERSION } from "./server.js";
 import { createMcpToolState, type McpToolState } from "./tool-state.js";
 // Design: this body parser reads only the legacy initialize-time clientInfo;
 // the primary per-request source is mcp-context.ts requestClientInfoName, and
 // a stateless HTTP server cannot carry this fallback across requests (#213).
 import { readClientInfoName, runWithMcpIdentity } from "./mcp-context.js";
+
+const MAX_DAEMON_BODY_BYTES = 1024 * 1024;
 
 // minimal shape of an MCP request body — only clientInfo.name is read here.
 interface McpRequestBody {
@@ -43,9 +52,38 @@ export function extractClientInfoName(body: unknown): string | undefined {
   return readClientInfoName(((body || {}) as McpRequestBody).params?.clientInfo);
 }
 
-// Design: per-request stateless McpServer + transport over ONE shared startup
-// engine — each request needs its own transport (see above), but the
-// better-sqlite3 handles inside the engine open once per process (#112).
+export interface DaemonHttpOptions {
+  /** Bearer token required on every request (/mcp and /health). */
+  token: string;
+  /** Response body for GET /health in daemon mode. */
+  health: () => unknown;
+  /** Receives unexpected request errors; the caller logs them with redaction. */
+  onError?: (error: unknown) => void;
+}
+
+/** Constant-time bearer comparison; a length mismatch never walks the token bytes. */
+export function bearerMatches(authorization: string | undefined, token: string): boolean {
+  if (typeof authorization !== "string" || !authorization.startsWith("Bearer ")) return false;
+  const presented = Buffer.from(authorization.slice("Bearer ".length), "utf8");
+  const expected = Buffer.from(token, "utf8");
+  if (presented.length !== expected.length) return false;
+  return timingSafeEqual(presented, expected);
+}
+
+function parserErrorType(error: unknown): string | undefined {
+  if (error && typeof error === "object" && "type" in error && typeof error.type === "string") {
+    return error.type;
+  }
+  return undefined;
+}
+
+function parserErrorStatus(error: unknown): number | undefined {
+  if (error && typeof error === "object" && "status" in error && typeof error.status === "number") {
+    return error.status;
+  }
+  return undefined;
+}
+
 // createHttpApp: build the express app around ONE engine. The engine is captured
 // in the closure and reused by every request; nothing here constructs one.
 // The tool state is likewise captured once (#210) — one app means one process
@@ -53,27 +91,65 @@ export function extractClientInfoName(body: unknown): string | undefined {
 export function createHttpApp(
   engine: CompositionResult,
   state: McpToolState = createMcpToolState(),
+  daemon?: DaemonHttpOptions,
 ): Express {
   const app = express();
-  app.use(express.json());
 
-  // SECURITY: optional bearer token auth via ANS_MCP_KEY env var (CWE-306).
-  const mcpKey = process.env.ANS_MCP_KEY;
-  if (mcpKey) {
-    app.use((req, _res, next) => {
-      const auth = req.headers.authorization || "";
-      if (auth !== "Bearer " + mcpKey) {
-        _res.status(401).json({ error: { code: -32001, message: "Unauthorized" } });
+  if (daemon) {
+    app.disable("x-powered-by");
+    // 403-before-401: Host/Origin is a trust-boundary decision and runs before
+    // auth, so a cross-site caller never learns whether a token would pass.
+    // CORS reflects a loopback Origin only, never "*"; OPTIONS answers before
+    // auth so a browser preflight needs no credential.
+    app.use((req, res, next) => {
+      const host = typeof req.headers.host === "string" ? req.headers.host : undefined;
+      const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
+      if (!hostIsLoopback(host) || !originIsLoopback(origin)) {
+        res.status(403).json({ error: { code: -32000, message: "Forbidden" } });
+        return;
+      }
+      if (origin) {
+        res.setHeader("Access-Control-Allow-Origin", origin);
+        res.setHeader("Vary", "Origin");
+        res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, x-ans-project, MCP-Protocol-Version");
+        res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+      }
+      if (req.method === "OPTIONS") {
+        res.status(204).end();
         return;
       }
       next();
     });
+    // Auth before body parsing: an unauthenticated caller never gets a body buffered.
+    app.use((req, res, next) => {
+      const authorization = typeof req.headers.authorization === "string" ? req.headers.authorization : undefined;
+      if (!bearerMatches(authorization, daemon.token)) {
+        res.status(401).json({ error: { code: -32001, message: "Unauthorized" } });
+        return;
+      }
+      next();
+    });
+    app.use(express.json({ limit: MAX_DAEMON_BODY_BYTES }));
+  } else {
+    app.use(express.json());
+
+    // SECURITY: optional bearer token auth via ANS_MCP_KEY env var (CWE-306).
+    const mcpKey = process.env.ANS_MCP_KEY;
+    if (mcpKey) {
+      app.use((req, _res, next) => {
+        const auth = req.headers.authorization || "";
+        if (auth !== "Bearer " + mcpKey) {
+          _res.status(401).json({ error: { code: -32001, message: "Unauthorized" } });
+          return;
+        }
+        next();
+      });
+    }
   }
 
   app.post("/mcp", async (req, res) => {
     // stateless factory pattern: a fresh server per request, sharing the
     // startup engine and process-level tool state (#112, #210).
-    const server = buildServer(engine, state);
     // #209: stateless Streamable HTTP cancellation is signalled by closing the
     // response stream (the MCP spec's stateless cancellation mechanism). A fresh
     // server per POST has no same-connection notifications/cancelled channel,
@@ -87,7 +163,9 @@ export function createHttpApp(
     // A disconnect can land between app.post() and the listener registration;
     // check the already-destroyed response so that request never starts provider work.
     if (res.destroyed) requestAbort.abort("client disconnected");
+    let server: McpServer | undefined;
     try {
+      server = buildServer(engine, state);
       // stateless mode -- sessionIdGenerator: undefined, enableJsonResponse, keepAliveMs: 0
       const t = new NodeStreamableHTTPServerTransport({
         sessionIdGenerator: undefined,
@@ -113,21 +191,56 @@ export function createHttpApp(
       // response is still open (the request-abort path lands here for encoding/
       // send faults after cancellation too).
       if (!res.headersSent && !res.writableEnded) {
-        res.status(500).json({ error: { code: -32603, message: "Internal error: " + msg } });
+        if (daemon) {
+          // #1122: never echo the internal message (it can carry paths or
+          // secrets); the caller writes a redacted line to stderr instead.
+          daemon.onError?.(e);
+          res.status(500).json({ error: { code: -32603, message: "Internal error" } });
+        } else {
+          res.status(500).json({ error: { code: -32603, message: "Internal error: " + msg } });
+        }
       }
     } finally {
       req.off("aborted", abortIfDisconnected);
       res.off("close", abortIfDisconnected);
       // release the per-request server's listeners on EVERY path; the shared
       // engine stays open for the next request (#112 — no per-request growth).
-      await server.close();
+      if (server) await server.close();
     }
   });
 
   // Health check endpoint
   app.get("/health", (_req, res) => {
+    if (daemon) {
+      res.json(daemon.health());
+      return;
+    }
     res.json({ status: "ok", server: "anysearch-mcp", version: PKG_VERSION });
   });
+
+  if (daemon) {
+    const onError = daemon.onError;
+    // Body-parser failures (413 too large, 400 malformed JSON) and any escaped
+    // route error answer JSON instead of Express's HTML error page.
+    app.use((error: unknown, _req: Request, res: Response, next: NextFunction) => {
+      if (res.headersSent) {
+        next(error);
+        return;
+      }
+      const type = parserErrorType(error);
+      const status = parserErrorStatus(error);
+      if (type === "entity.too.large" || status === 413) {
+        res.status(413).json({ error: { code: -32000, message: "Payload too large" } });
+        return;
+      }
+      if (type === "entity.parse.failed" || (status !== undefined && status >= 400 && status < 500)) {
+        res.status(400).json({ error: { code: -32700, message: "Invalid JSON" } });
+        return;
+      }
+      onError?.(error);
+      res.status(500).json({ error: { code: -32603, message: "Internal error" } });
+    });
+  }
 
   return app;
 }

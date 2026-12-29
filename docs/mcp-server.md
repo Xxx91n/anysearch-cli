@@ -10,9 +10,11 @@ history live in [limitations.md](limitations.md).
 
 ```bash
 ans-mcp                                            # stdio transport (default)
-ans-mcp --transport http --port 3001               # Streamable HTTP
+ans-mcp --transport http --port 3001               # Streamable HTTP (standalone)
+ans-mcp --transport http --daemon                  # shared daemon for the Active Domain
 ans mcp                                            # same process, routed by the product launcher
 ans mcp --transport http --port 3001
+ans mcp --daemon                                   # same shared daemon through the launcher
 ```
 
 The complete product ships the MCP entry (`mcp/dist/index.js`). `ans mcp`
@@ -26,7 +28,7 @@ starting the server or registering a process row. Unknown arguments, invalid
 `--transport` / `--port` values and conflicting mode flags exit 2 with usage.
 
 From a source checkout, the same entry is
-`node apps/mcp/dist/index.js [--transport http] [--port <n>]`.
+`node apps/mcp/dist/index.js [--transport http] [--port <n>] [--daemon]`.
 
 The Active Domain is resolved the same way every other entry resolves it
 (`resolveActiveDomain`, `packages/store/src/local-service.ts`): `ANS_DOMAIN`
@@ -46,11 +48,55 @@ different selection needs a new process (see below).
   `anysearch MCP server: stdio transport ready`.
 - **Streamable HTTP** — `POST /mcp` only, stateless. Each request gets a
   fresh `McpServer`, with no `Mcp-Session-Id` and JSON responses
-  (`enableJsonResponse: true`, `keepAliveMs: 0`). `GET /health` returns
-  `{ "status": "ok", "server": "anysearch-mcp", "version": <pkg version> }`.
+  (`enableJsonResponse: true`, `keepAliveMs: 0`). Standalone `GET /health`
+  returns `{ "status": "ok", "server": "anysearch-mcp", "version": <pkg version> }`.
 - HTTP binds `127.0.0.1` only. Other hosts cannot reach it.
 - The server identity is name `anysearch`, and the version is the MCP
   package version.
+
+### Shared daemon (`--daemon`)
+
+`--daemon` (or `ans mcp --daemon`) starts one shared HTTP daemon for the
+resolution of the Active Domain. It implies `--transport http`, binds
+`127.0.0.1` only, and stays up until its process is stopped.
+
+- **Discovery** — the daemon writes `~/.ans/mcp/<domain>.json` with
+  `{ version: 1, url, pid, startedAt, buildId, domain, host, instanceId }`
+  (`buildId` is `null` when no stamped `build-info.json` is present). The file
+  is mode `0600` on POSIX and inherits the owner-only ACL from `~/.ans` on
+  Windows. `ANS_MCP_SERVER_REGISTRY` overrides the path for tests. Corrupt,
+  wrong-host, non-loopback, wrong-domain or dead-owner records read as absent;
+  shutdown removes only this process's own record. A healthy daemon already
+  serving the same domain refuses a second start.
+- **Port** — default `3001`. An explicit `--port <n>` whose port is taken fails
+  with exit 1; when the default port is taken and no `--port` was given, the
+  daemon binds an ephemeral port and publishes the actual address. Invalid
+  port values remain usage errors (exit 2).
+- **Auth** — the daemon always requires `Authorization: Bearer` on `/health`
+  and `/mcp`. Priority is `ANS_MCP_KEY` (trimmed, non-empty) >
+  `ANS_SERVER_TOKEN` (trimmed, non-empty) > `~/.ans/server-token`; a non-empty
+  `ANS_MCP_KEY` strictly overrides the install token, while an empty or
+  whitespace value counts as unset and falls back. Comparison is
+  constant-time; a 401 returns
+  `{ "error": { "code": -32001, "message": "Unauthorized" } }`. Standalone
+  HTTP keeps its previous rule (optional `ANS_MCP_KEY`; anonymous `/health`
+  when unset).
+- **Request boundary** — Host and Origin must be loopback (`127.0.0.1`,
+  `localhost`, `::1` / `[::1]`, with an optional port) and a non-loopback one
+  gets 403 before auth; a missing Origin is a native client and is allowed.
+  CORS reflects loopback Origins only (never `*`) and advertises
+  `Authorization, Content-Type, x-ans-project, MCP-Protocol-Version`;
+  `OPTIONS` returns 204 before auth. Auth runs before body parsing, the JSON
+  body cap is 1 MiB (over the cap returns JSON 413, malformed JSON JSON 400),
+  and a 500 returns a generic `Internal error` while the detailed, redacted
+  reason goes to stderr.
+- **Health** — daemon `GET /health` returns
+  `{ status, server, version, buildId, commit, builtAt, pid, startedAt, instanceId, domain }`
+  (the build fields come from `build-info.json`; unknown fields are `null`).
+  Standalone `/health` keeps the three-field shape.
+- **Process record** — the daemon registers one `entry=mcp` process row,
+  records its build when stamped, and ends the row on exit. Registration
+  failure only warns and the daemon keeps serving.
 
 The engine lives for the whole process. DB handles open once, and the
 current domain's provider set and `sources.weights` are fixed when the engine is
@@ -944,8 +990,9 @@ file's definition and protection, `docs/ans-layout.md` its position.
 | `ANS_DOMAINS_DIR` | engine construction | Extra directory of domain TOMLs, prepended to the default search chain. Snapshotted at startup. |
 | `EXA_API_KEY` / `TAVILY_API_KEY` / `ANYSEARCH_API_KEY` | provider adapters | Per-provider keys. All three search on the provider's free quota when one is absent; Exa then switches to its own MCP endpoint. An env key is a startup snapshot (a change needs a restart); a key in the user credential file is reread before every search (#715). |
 | `ANYSEARCH_ENDPOINT` | anysearch adapter | Upstream MCP endpoint override (default `https://api.anysearch.com/mcp`). A value ending in `/v1/search` is rewritten to `<base>/mcp` once per process with a stderr warning. Snapshotted at startup. |
-| `ANS_MCP_KEY` | HTTP transport only | When set, every HTTP request must send `Authorization: Bearer <key>`. Otherwise HTTP returns 401 with `{error:{code:-32001, message:"Unauthorized"}}` (an error object, not a full JSON-RPC response). Unset = no MCP-level auth; the listener is still bound to `127.0.0.1` (see Start the server). |
-| `ANS_SERVER_URL` / `ANS_SERVER_TOKEN` | `recall_memory` fallback | Address and bearer token of the local plugin server. When unset, MCP reads the address published in `~/.ans/server.json` and the token in `~/.ans/server-token` (`%USERPROFILE%` on Windows), then falls back to `http://127.0.0.1:33333`. No token means no server has run for this installation; the fallback then reports itself unavailable. |
+| `ANS_MCP_KEY` | HTTP transport | Standalone: when set, every HTTP request must send `Authorization: Bearer <key>`; unset leaves HTTP unauthenticated (still bound to `127.0.0.1`). Shared daemon: trimmed non-empty value is the only accepted bearer (strictly overrides the install token); blank counts as unset. Wrong/missing tokens return 401 with `{error:{code:-32001, message:"Unauthorized"}}` (an error object, not a full JSON-RPC response). |
+| `ANS_MCP_SERVER_REGISTRY` | shared daemon discovery | Test override naming the discovery file directly instead of `~/.ans/mcp/<domain>.json`. |
+| `ANS_SERVER_URL` / `ANS_SERVER_TOKEN` | plugin server client and daemon token | Address and bearer token of the local plugin server; `ANS_SERVER_TOKEN` is also the daemon token fallback between `ANS_MCP_KEY` and `~/.ans/server-token`. When unset, MCP reads the address published in `~/.ans/server.json` and the token in `~/.ans/server-token` (`%USERPROFILE%` on Windows), then falls back to `http://127.0.0.1:33333`. No token means no server has run for this installation; the fallback then reports itself unavailable. |
 | `ANS_URL_ALLOWLIST` + `ANS_ALLOW_ENV_OVERRIDE` | engine URL gate | Dev-only append-only allowlist override: a comma-separated host list, applied only when `ANS_ALLOW_ENV_OVERRIDE` is `1`/`true` (`0`/`false`/empty keeps it off; any other value makes the policy deny by default when it resolves). Domain TOML `urlAllowlist`/`urlDenylist` remain authoritative, and deny has no env override. Read once at engine construction; a changed value needs a restart. |
 | `ANS_LLM_PROVIDER` + `ANS_LLM_MODEL` | `ans_chat`, `research_web` next question | Required for `ans_chat`: missing either makes the call an error result. For `research_web` they are optional — without them (or a key) the call simply stops after round 1. |
 | `ANS_LLM_API_KEY` | `ans_chat`, `research_web` next question | Credential for the upstream; a rotation rebuilds the cached client. When it is unset the key comes from the `[llm].env_key` variable, then the provider's own env (`OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `GOOGLE_API_KEY`), then a key stored with `ans auth` in the user credential file — an exported key is never shadowed by the file. |
@@ -956,9 +1003,10 @@ file's definition and protection, `docs/ans-layout.md` its position.
 | `ANS_PI_COMPACTION_RESERVE_TOKENS` / `ANS_PI_COMPACTION_KEEP_RECENT_TOKENS` | `ans_chat` | Override PI's compaction thresholds (defaults 16384 / 20000). Meant for forcing compaction on a small context during a test run; an unparsable value keeps PI's default. |
 
 Auth layers are separate. Provider keys authenticate upstream calls.
-`ANS_MCP_KEY` guards the optional HTTP listener. The LLM trio configures
-`ans_chat` and the next-question call in `research_web`. stdio has no
-transport-level auth; it runs as the process that spawned it.
+`ANS_MCP_KEY` (and the daemon's install-token fallback) guards the HTTP
+listener. The LLM trio configures `ans_chat` and the next-question call in
+`research_web`. stdio has no transport-level auth; it runs as the process that
+spawned it.
 
 ## Upstream provider transport matrix
 

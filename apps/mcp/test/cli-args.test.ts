@@ -21,6 +21,8 @@ test("defaults to stdio on port 3001", () => {
   assert.deepEqual(ok([]), {
     transport: "stdio",
     port: 3001,
+    portSpecified: false,
+    daemon: false,
     help: false,
   });
 });
@@ -29,8 +31,25 @@ test("accepts both transports and valid port boundaries", () => {
   assert.equal(ok(["--transport", "http"]).transport, "http");
   assert.equal(ok(["--transport", "stdio"]).transport, "stdio");
   assert.equal(ok(["--port", "1"]).port, 1);
+  assert.equal(ok(["--port", "1"]).portSpecified, true);
   assert.equal(ok(["--port", "65535"]).port, 65535);
   assert.equal(ok(["--port", "3001", "--port", "4000"]).port, 4000);
+});
+
+test("--daemon implies http and keeps an explicit port marker", () => {
+  assert.deepEqual(ok(["--daemon"]), {
+    transport: "http",
+    port: 3001,
+    portSpecified: false,
+    daemon: true,
+    help: false,
+  });
+  const explicit = ok(["--daemon", "--transport", "http", "--port", "4000"]);
+  assert.equal(explicit.transport, "http");
+  assert.equal(explicit.daemon, true);
+  assert.equal(explicit.port, 4000);
+  assert.equal(explicit.portSpecified, true);
+  assert.equal(ok(["--daemon", "--help"]).help, true);
 });
 
 test("recognises help flags and still validates other arguments", () => {
@@ -75,8 +94,6 @@ test("rejects unknown flags and subcommands", () => {
 
 test("rejects reserved mode flags and conflicting combinations", () => {
   fails(["--bridge"], /--bridge is not available yet/);
-  fails(["--daemon"], /--daemon is not available yet/);
-  fails(["--daemon", "--transport", "http"], /--daemon is not available yet/);
   fails(["--bridge", "--port", "3001"], /--bridge is not available yet/);
 
   fails(["--bridge", "--transport", "http"], /--bridge cannot be combined/);

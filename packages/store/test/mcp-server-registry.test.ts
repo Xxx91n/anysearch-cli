@@ -1,0 +1,251 @@
+// #1122: per-domain MCP daemon discovery, shared loopback helpers, and the
+// daemon bearer priority (`ANS_MCP_KEY > ANS_SERVER_TOKEN > install token`).
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { hostname, tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { randomUUID } from "node:crypto";
+import { ansMcpServerRegistryPath } from "../src/ans-paths.js";
+import { hostIsLoopback, loopbackUrl, originIsLoopback } from "../src/loopback.js";
+import {
+  clearMcpServerRegistry,
+  readMcpServerRegistry,
+  resolveMcpDaemonToken,
+  serverTokenPath,
+  writeMcpServerRegistry,
+  type McpServerRegistryEntry,
+} from "../src/local-service.js";
+
+function tempHome(tag: string): { home: string; env: NodeJS.ProcessEnv } {
+  const home = mkdtempSync(join(tmpdir(), "ans-mcp-registry-" + tag + "-"));
+  return { home, env: { HOME: home, USERPROFILE: home } as NodeJS.ProcessEnv };
+}
+
+function sampleEntry(domain: string, overrides: Partial<McpServerRegistryEntry> = {}): McpServerRegistryEntry {
+  return {
+    version: 1,
+    url: "http://127.0.0.1:4567",
+    pid: process.pid,
+    startedAt: new Date().toISOString(),
+    buildId: "0.4.0+abcdef12",
+    domain,
+    host: hostname(),
+    instanceId: randomUUID(),
+    ...overrides,
+  };
+}
+
+test("discovery path: ~/.ans/mcp/<domain>.json plus ANS_MCP_SERVER_REGISTRY override", () => {
+  const { home, env } = tempHome("path");
+  try {
+    assert.equal(ansMcpServerRegistryPath(env, "default"), join(home, ".ans", "mcp", "default.json"));
+    assert.equal(ansMcpServerRegistryPath(env, "docs"), join(home, ".ans", "mcp", "docs.json"));
+    const override = join(home, "custom", "daemon.json");
+    assert.equal(
+      ansMcpServerRegistryPath({ ...env, ANS_MCP_SERVER_REGISTRY: "  " + override + "  " }, "docs"),
+      override,
+    );
+    assert.equal(
+      ansMcpServerRegistryPath({ ...env, ANS_MCP_SERVER_REGISTRY: "   " }, "docs"),
+      join(home, ".ans", "mcp", "docs.json"),
+    );
+    assert.throws(() => ansMcpServerRegistryPath(env, "../escape"), /名字不合法/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("write/read round-trip: normalized origin, 0600 on POSIX, no temp file, unknown fields ignored", () => {
+  const { home, env } = tempHome("roundtrip");
+  try {
+    const entry = sampleEntry("docs");
+    const path = writeMcpServerRegistry(entry, env);
+    assert.equal(path, join(home, ".ans", "mcp", "docs.json"));
+    assert.deepEqual(readMcpServerRegistry(env, "docs"), entry);
+    assert.equal(readMcpServerRegistry(env, "default"), null, "a record only answers for its own domain");
+    assert.equal(JSON.parse(readFileSync(path, "utf8")).url, "http://127.0.0.1:4567");
+    assert.equal(readdirSync(join(home, ".ans", "mcp")).some((name) => name.endsWith(".tmp")), false);
+    if (process.platform !== "win32") {
+      assert.equal(statSync(path).mode & 0o777, 0o600);
+    }
+    // Unknown fields stay out of the parsed record.
+    const withExtra = { ...entry, token: "must-not-leak", dbPath: "/tmp/x.db" };
+    writeFileSync(path, JSON.stringify(withExtra) + "\n", "utf8");
+    assert.deepEqual(readMcpServerRegistry(env, "docs"), entry);
+    // A non-loopback URL is refused by the writer.
+    assert.throws(() => writeMcpServerRegistry(sampleEntry("docs", { url: "http://example.com:4567" }), env), /loopback/);
+    // The URL in the file is normalized to an origin even when a path was passed.
+    writeMcpServerRegistry(sampleEntry("docs", { url: "http://127.0.0.1:4567/some/path" }), env);
+    assert.equal(readMcpServerRegistry(env, "docs")?.url, "http://127.0.0.1:4567");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test(
+  "discovery file inherits the owner-only ~/.ans ACL on Windows",
+  { skip: process.platform !== "win32" ? "Windows ACLs are only real on Windows" : false },
+  () => {
+    const { home, env } = tempHome("acl");
+    try {
+      const path = writeMcpServerRegistry(sampleEntry("default"), env);
+      const icacls = join(process.env.SystemRoot || "C:\\Windows", "System32", "icacls.exe");
+      const listed = execFileSync(icacls, [path], { encoding: "utf8", windowsHide: true });
+      assert.doesNotMatch(listed, /BUILTIN\\Users|Authenticated Users|Everyone/i, listed);
+      assert.match(listed, /SYSTEM/i, listed);
+      assert.match(listed, /Administrators/i, listed);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  },
+);
+
+test("read rejects corrupt, mismatched, non-loopback and dead-owner records", () => {
+  const { home, env } = tempHome("invalid");
+  try {
+    const path = ansMcpServerRegistryPath(env, "docs");
+    mkdirSync(join(home, ".ans", "mcp"), { recursive: true });
+    const writeRaw = (value: unknown): void => {
+      writeFileSync(path, typeof value === "string" ? value : JSON.stringify(value), "utf8");
+    };
+    const base = sampleEntry("docs");
+
+    writeRaw("{ not json");
+    assert.equal(readMcpServerRegistry(env, "docs"), null, "corrupt JSON");
+    writeRaw({ ...base, version: 2 });
+    assert.equal(readMcpServerRegistry(env, "docs"), null, "unknown version");
+    writeRaw({ ...base, url: "http://example.com:4567" });
+    assert.equal(readMcpServerRegistry(env, "docs"), null, "non-loopback URL");
+    writeRaw({ ...base, url: "file:///tmp/socket" });
+    assert.equal(readMcpServerRegistry(env, "docs"), null, "non-http URL");
+    writeRaw({ ...base, pid: 0 });
+    assert.equal(readMcpServerRegistry(env, "docs"), null, "non-positive pid");
+    writeRaw({ ...base, pid: -3 });
+    assert.equal(readMcpServerRegistry(env, "docs"), null, "negative pid");
+    writeRaw({ ...base, pid: "123" });
+    assert.equal(readMcpServerRegistry(env, "docs"), null, "string pid");
+    writeRaw({ ...base, pid: 1.5 });
+    assert.equal(readMcpServerRegistry(env, "docs"), null, "fractional pid");
+    writeRaw({ ...base, startedAt: "not-a-date" });
+    assert.equal(readMcpServerRegistry(env, "docs"), null, "bad ISO timestamp");
+    writeRaw({ ...base, buildId: 42 });
+    assert.equal(readMcpServerRegistry(env, "docs"), null, "bad buildId type");
+    writeRaw({ ...base, domain: "default" });
+    assert.equal(readMcpServerRegistry(env, "docs"), null, "domain must match the file");
+    writeRaw({ ...base, host: "another-machine" });
+    assert.equal(readMcpServerRegistry(env, "docs"), null, "host mismatch");
+    writeRaw({ ...base, instanceId: "" });
+    assert.equal(readMcpServerRegistry(env, "docs"), null, "empty instanceId");
+    writeRaw({ ...base, pid: 2147483646 });
+    assert.equal(readMcpServerRegistry(env, "docs"), null, "ESRCH pid is dead");
+    writeRaw(base);
+    assert.deepEqual(readMcpServerRegistry(env, "docs"), base, "the valid baseline still reads");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("read keeps a record when pid liveness cannot be classified", () => {
+  const { home, env } = tempHome("unconfirmable");
+  const realKill = process.kill;
+  try {
+    const entry = sampleEntry("docs");
+    writeMcpServerRegistry(entry, env);
+    process.kill = ((pid: number, signal?: string | number) => {
+      if (signal === 0) {
+        throw Object.assign(new Error("probe could not classify this pid"), { code: "ERR_INVALID_ARG_TYPE" });
+      }
+      return realKill(pid, signal);
+    }) as typeof process.kill;
+    assert.deepEqual(readMcpServerRegistry(env, "docs"), entry);
+  } finally {
+    process.kill = realKill;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("clear removes only this process's own record and leaves corrupt files alone", () => {
+  const { home, env } = tempHome("clear");
+  try {
+    const path = ansMcpServerRegistryPath(env, "docs");
+    writeMcpServerRegistry(sampleEntry("docs"), env);
+    clearMcpServerRegistry(env, "docs");
+    assert.equal(existsSync(path), false, "own record removed");
+
+    writeFileSync(path, JSON.stringify(sampleEntry("docs", { pid: process.pid + 1 })) + "\n", "utf8");
+    clearMcpServerRegistry(env, "docs");
+    assert.equal(existsSync(path), true, "another pid's record stays");
+
+    writeFileSync(path, "{ broken", "utf8");
+    clearMcpServerRegistry(env, "docs");
+    assert.equal(existsSync(path), true, "corrupt file stays");
+
+    writeFileSync(path, JSON.stringify({ domain: "docs", url: "http://127.0.0.1:1" }), "utf8");
+    clearMcpServerRegistry(env, "docs");
+    assert.equal(existsSync(path), true, "missing pid stays");
+
+    clearMcpServerRegistry(env, "missing");
+    assert.equal(existsSync(path), true);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("loopback helpers accept bare ::1 and reject non-loopback hosts/origins", () => {
+  for (const host of ["127.0.0.1", "127.0.0.1:3001", "localhost", "localhost:3001", "::1", "[::1]", "[::1]:3001"]) {
+    assert.equal(hostIsLoopback(host), true, host);
+  }
+  for (const host of [undefined, "", "127.0.0.2", "evil.example", "evil.example:3001", "[::2]:3001", "localhost:abc"]) {
+    assert.equal(hostIsLoopback(host), false, String(host));
+  }
+  assert.equal(originIsLoopback(undefined), true);
+  assert.equal(originIsLoopback(""), true);
+  assert.equal(originIsLoopback("http://localhost:5173"), true);
+  assert.equal(originIsLoopback("http://[::1]:5173"), true);
+  assert.equal(originIsLoopback("http://127.0.0.1:1"), true);
+  assert.equal(originIsLoopback("http://evil.example"), false);
+  assert.equal(originIsLoopback("null"), false);
+  assert.equal(loopbackUrl("http://127.0.0.1:4567/some/path"), "http://127.0.0.1:4567");
+  assert.equal(loopbackUrl("http://[::1]:4567"), "http://[::1]:4567");
+  assert.equal(loopbackUrl("http://example.com:4567"), null);
+});
+
+test("daemon token priority: ANS_MCP_KEY strict override, blanks fall back, never empty", () => {
+  const { home, env } = tempHome("token");
+  try {
+    const withKey = resolveMcpDaemonToken({
+      ...env,
+      ANS_MCP_KEY: "  mcp-key  ",
+      ANS_SERVER_TOKEN: "server-key",
+    });
+    assert.equal(withKey.token, "mcp-key");
+    assert.equal(withKey.source, "mcp-key");
+    assert.equal(withKey.generated, false);
+    assert.equal(existsSync(serverTokenPath(env)), false, "strict override does not mint the install token");
+
+    const blankKey = resolveMcpDaemonToken({
+      ...env,
+      ANS_MCP_KEY: "   ",
+      ANS_SERVER_TOKEN: "  server-key  ",
+    });
+    assert.equal(blankKey.token, "server-key");
+    assert.equal(blankKey.source, "env");
+
+    const fileToken = resolveMcpDaemonToken({ ...env, ANS_MCP_KEY: "  ", ANS_SERVER_TOKEN: "  " });
+    assert.equal(fileToken.source, "file");
+    assert.equal(fileToken.generated, true);
+    assert.match(fileToken.token, /^[0-9a-f]{64}$/, "256-bit hex install token");
+    assert.equal(readFileSync(serverTokenPath(env), "utf8").trim(), fileToken.token);
+    if (process.platform !== "win32") {
+      assert.equal(statSync(serverTokenPath(env)).mode & 0o777, 0o600);
+    }
+    const again = resolveMcpDaemonToken(env);
+    assert.equal(again.token, fileToken.token);
+    assert.equal(again.generated, false);
+    assert.equal(again.source, "file");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});

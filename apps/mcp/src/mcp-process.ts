@@ -18,6 +18,7 @@ import {
   ensureOwnerOnlyDb,
   openTaskRegistry,
   readBuildInfo,
+  type BuildInfo,
   type RegisteredProcess,
   type TaskRegistry,
 } from "@anysearch-cli/store";
@@ -33,8 +34,12 @@ function selfDir(): string {
  * 打包后的位置是 `<包根>/mcp/dist/index.js`，所以 build-info.json 就在同一个
  * 目录（`apps/cli/scripts/stamp-dist.mjs` 往那儿盖一次）。
  */
+export function mcpBuildInfo(): BuildInfo | null {
+  return readBuildInfo(join(selfDir(), "build-info.json"));
+}
+
 export function mcpBuildId(): string | undefined {
-  const info = readBuildInfo(join(selfDir(), "build-info.json"));
+  const info = mcpBuildInfo();
   return info ? buildId(info) : undefined;
 }
 

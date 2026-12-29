@@ -1,0 +1,290 @@
+// #1122: shared daemon HTTP boundary — loopback Host/Origin (403 before 401),
+// loopback-only CORS, bearer auth, 1 MiB JSON cap, JSON error pages, redacted
+// 500, and the daemon /health contract. Standalone stays unchanged.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import net from "node:net";
+import test from "node:test";
+import type { Express } from "express";
+import { createHttpApp } from "../src/http.js";
+import { daemonFailureLine } from "../src/daemon.js";
+import { createMcpToolState } from "../src/tool-state.js";
+import { createMockEngine } from "./helpers/mock-engine.js";
+
+const TOKEN = "sec-test-token";
+
+function listen(app: Express): Promise<{ server: Server; port: number }> {
+  const { promise, resolve, reject } = Promise.withResolvers<{ server: Server; port: number }>();
+  const server = createServer(app);
+  server.once("error", reject);
+  server.listen(0, "127.0.0.1", () => {
+    const address = server.address() as AddressInfo;
+    resolve({ server, port: address.port });
+  });
+  return promise;
+}
+
+async function close(server: Server): Promise<void> {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  server.close(() => resolve());
+  server.closeAllConnections?.();
+  await promise;
+}
+
+function rawRequest(port: number, lines: string[]): Promise<string> {
+  const { promise, resolve } = Promise.withResolvers<string>();
+  const socket = net.connect(port, "127.0.0.1");
+  let buffer = "";
+  socket.setTimeout(5000, () => { socket.destroy(); resolve(buffer); });
+  socket.on("connect", () => socket.write(lines.join("\r\n") + "\r\n\r\n"));
+  socket.on("data", (chunk) => { buffer += chunk.toString("utf8"); });
+  socket.on("end", () => resolve(buffer));
+  socket.on("error", () => resolve(buffer));
+  return promise;
+}
+
+function statusOf(raw: string): number {
+  const match = raw.match(/^HTTP\/1\.\d (\d{3})/);
+  return match ? Number(match[1]) : 0;
+}
+
+function daemonHealth() {
+  return {
+    status: "ok" as const,
+    server: "anysearch-mcp" as const,
+    version: "0.0.0",
+    buildId: null,
+    commit: null,
+    builtAt: null,
+    pid: process.pid,
+    startedAt: new Date().toISOString(),
+    instanceId: randomUUID(),
+    domain: "default",
+  };
+}
+
+function post(port: number, body: string, headers: Record<string, string> = {}) {
+  return fetch("http://127.0.0.1:" + port + "/mcp", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      ...headers,
+    },
+    body,
+  });
+}
+
+test("daemon auth: /health and /mcp require the same bearer, wrong tokens are 401", { timeout: 30000 }, async () => {
+  const health = daemonHealth();
+  const errors: unknown[] = [];
+  const app = createHttpApp(createMockEngine() as never, createMcpToolState(), {
+    token: TOKEN,
+    health: () => health,
+    onError: (error) => errors.push(error),
+  });
+  const { server, port } = await listen(app);
+  try {
+    const missing = await fetch("http://127.0.0.1:" + port + "/health");
+    assert.equal(missing.status, 401);
+    assert.deepEqual(await missing.json(), { error: { code: -32001, message: "Unauthorized" } });
+    const missingMcp = await post(port, JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }));
+    assert.equal(missingMcp.status, 401);
+
+    for (const wrong of ["sec-test-tokeX", "sec-test-toke", "wrong"]) {
+      const response = await fetch("http://127.0.0.1:" + port + "/health", {
+        headers: { Authorization: "Bearer " + wrong },
+      });
+      assert.equal(response.status, 401, wrong);
+    }
+
+    const validHealth = await fetch("http://127.0.0.1:" + port + "/health", {
+      headers: { Authorization: "Bearer " + TOKEN },
+    });
+    assert.equal(validHealth.status, 200);
+    assert.deepEqual(await validHealth.json(), health);
+    assert.equal(errors.length, 0);
+
+    const validMcp = await post(port, JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }), {
+      Authorization: "Bearer " + TOKEN,
+    });
+    assert.equal(validMcp.status, 200, "the same bearer opens /mcp");
+  } finally {
+    await close(server);
+  }
+});
+
+test("daemon Host/Origin: 403 before 401, loopback CORS reflection, OPTIONS before auth", { timeout: 30000 }, async () => {
+  const health = daemonHealth();
+  const app = createHttpApp(createMockEngine() as never, createMcpToolState(), {
+    token: TOKEN,
+    health: () => health,
+  });
+  const { server, port } = await listen(app);
+  try {
+    const badHost = await rawRequest(port, [
+      "GET /health HTTP/1.1",
+      "Host: evil.example",
+      "Connection: close",
+    ]);
+    assert.equal(statusOf(badHost), 403, "non-loopback Host without token is 403, not 401");
+
+    const badOrigin = await fetch("http://127.0.0.1:" + port + "/health", {
+      headers: { Origin: "http://evil.example" },
+    });
+    assert.equal(badOrigin.status, 403, "non-loopback Origin without token is 403, not 401");
+
+    const badHostWithToken = await rawRequest(port, [
+      "GET /health HTTP/1.1",
+      "Host: evil.example",
+      "Authorization: Bearer " + TOKEN,
+      "Connection: close",
+    ]);
+    assert.equal(statusOf(badHostWithToken), 403, "a valid token does not excuse a bad Host");
+
+    const bareV6 = await rawRequest(port, [
+      "GET /health HTTP/1.1",
+      "Host: ::1",
+      "Authorization: Bearer " + TOKEN,
+      "Connection: close",
+    ]);
+    assert.equal(statusOf(bareV6), 200, "bare ::1 Host is loopback");
+
+    const bracketedV6 = await rawRequest(port, [
+      "GET /health HTTP/1.1",
+      "Host: [::1]:" + port,
+      "Authorization: Bearer " + TOKEN,
+      "Connection: close",
+    ]);
+    assert.equal(statusOf(bracketedV6), 200, "bracketed [::1]:port Host is loopback");
+
+    const noOrigin = await fetch("http://127.0.0.1:" + port + "/health", {
+      headers: { Authorization: "Bearer " + TOKEN },
+    });
+    assert.equal(noOrigin.status, 200);
+    assert.equal(noOrigin.headers.get("access-control-allow-origin"), null, "never '*' or a header without Origin");
+
+    const origin = "http://localhost:5173";
+    const reflected = await fetch("http://127.0.0.1:" + port + "/health", {
+      headers: { Origin: origin, Authorization: "Bearer " + TOKEN },
+    });
+    assert.equal(reflected.status, 200);
+    assert.equal(reflected.headers.get("access-control-allow-origin"), origin);
+    assert.match(reflected.headers.get("vary") ?? "", /Origin/i);
+    assert.equal(
+      reflected.headers.get("access-control-allow-headers"),
+      "Authorization, Content-Type, x-ans-project, MCP-Protocol-Version",
+    );
+    assert.equal(reflected.headers.get("access-control-allow-methods"), "GET, POST, OPTIONS");
+
+    const preflight = await fetch("http://127.0.0.1:" + port + "/mcp", {
+      method: "OPTIONS",
+      headers: { Origin: origin },
+    });
+    assert.equal(preflight.status, 204, "OPTIONS answers before auth");
+    assert.equal(preflight.headers.get("access-control-allow-origin"), origin);
+    assert.equal(
+      preflight.headers.get("access-control-allow-headers"),
+      "Authorization, Content-Type, x-ans-project, MCP-Protocol-Version",
+    );
+
+    const badPreflight = await fetch("http://127.0.0.1:" + port + "/mcp", {
+      method: "OPTIONS",
+      headers: { Origin: "http://evil.example" },
+    });
+    assert.equal(badPreflight.status, 403);
+  } finally {
+    await close(server);
+  }
+});
+
+test("daemon body cap: auth before parsing, JSON 413 and 400 instead of Express HTML", { timeout: 30000 }, async () => {
+  const health = daemonHealth();
+  const app = createHttpApp(createMockEngine() as never, createMcpToolState(), {
+    token: TOKEN,
+    health: () => health,
+  });
+  const { server, port } = await listen(app);
+  try {
+    const huge = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", pad: "x".repeat(1024 * 1024 + 128) });
+    const unauth = await post(port, huge);
+    assert.equal(unauth.status, 401, "an unauthenticated caller is refused before its body is buffered");
+
+    const tooLarge = await post(port, huge, { Authorization: "Bearer " + TOKEN });
+    assert.equal(tooLarge.status, 413);
+    assert.match(tooLarge.headers.get("content-type") ?? "", /application\/json/);
+    const tooLargeBody: unknown = await tooLarge.json();
+    assert.equal(typeof tooLargeBody, "object");
+    assert.doesNotMatch(JSON.stringify(tooLargeBody), /<html|<pre|PayloadTooLargeError/i);
+
+    const malformed = await post(port, "{ broken", { Authorization: "Bearer " + TOKEN });
+    assert.equal(malformed.status, 400);
+    assert.match(malformed.headers.get("content-type") ?? "", /application\/json/);
+    const malformedBody: unknown = await malformed.json();
+    assert.equal(typeof malformedBody, "object");
+    assert.doesNotMatch(JSON.stringify(malformedBody), /SyntaxError|<html|<pre/i);
+  } finally {
+    await close(server);
+  }
+});
+
+test("daemon 500: generic body on the wire, redacted detail for stderr", { timeout: 30000 }, async () => {
+  const health = daemonHealth();
+  const errors: unknown[] = [];
+  const engine = createMockEngine();
+  Object.defineProperty(engine, "store", {
+    configurable: true,
+    get() {
+      throw new Error("boom at /home/alice/.ans/credentials.json with sk-proj-SECRET123456");
+    },
+  });
+  const app = createHttpApp(engine as never, createMcpToolState(), {
+    token: TOKEN,
+    health: () => health,
+    onError: (error) => errors.push(error),
+  });
+  const { server, port } = await listen(app);
+  try {
+    const response = await post(
+      port,
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "0" } },
+      }),
+      { Authorization: "Bearer " + TOKEN },
+    );
+    assert.equal(response.status, 500);
+    const body = JSON.stringify(await response.json());
+    assert.match(body, /Internal error/);
+    assert.doesNotMatch(body, /boom|\/home\/alice|SECRET123456|credentials\.json/);
+    assert.equal(errors.length, 1);
+    const logged = daemonFailureLine(errors[0]);
+    assert.doesNotMatch(logged, /\/home\/alice|SECRET123456/);
+    assert.match(logged, /\[path\]|\[redacted\]/);
+  } finally {
+    await close(server);
+  }
+});
+
+test("standalone /health keeps the three-field shape and anonymous access by default", { timeout: 30000 }, async () => {
+  const previous = process.env.ANS_MCP_KEY;
+  delete process.env.ANS_MCP_KEY;
+  const app = createHttpApp(createMockEngine() as never);
+  const { server, port } = await listen(app);
+  try {
+    const response = await fetch("http://127.0.0.1:" + port + "/health");
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      status: "ok",
+      server: "anysearch-mcp",
+      version: "0.0.0",
+    });
+  } finally {
+    if (previous !== undefined) process.env.ANS_MCP_KEY = previous;
+    await close(server);
+  }
+});
