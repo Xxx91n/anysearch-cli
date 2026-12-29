@@ -65,12 +65,11 @@ function projectOnlyDomains(
   const scope = projectOnlyScope(dirs, env, cwd);
   if (!scope) return [];
   const projectFiles = onlyName !== undefined
-    ? (existsSync(join(scope.projectDir, onlyName + ".toml")) ? [onlyName + ".toml"] : [])
+    ? [onlyName + ".toml"].filter((file) => existsSync(join(scope.projectDir, file)))
     : [...listDomainTomls([scope.projectDir]).keys()];
   if (projectFiles.length === 0) return [];
-  const globalFiles = listDomainTomls(scope.globalDirs);
   return projectFiles
-    .filter((file) => !globalFiles.has(file))
+    .filter((file) => !scope.globalDirs.some((dir) => existsSync(join(dir, file))))
     .map((file) => file.replace(/\.toml$/, ""))
     .sort();
 }
