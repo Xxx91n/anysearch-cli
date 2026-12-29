@@ -13,8 +13,8 @@ const LOOPBACK_HOSTNAMES: Record<string, true> = {
  * True when an HTTP `Host` header names a loopback address, with or without a
  * numeric port. Handles bracketed IPv6 (`[::1]:3001`) and a bare `::1`.
  *
- * Design: a bare IPv6 host has no port suffix to strip, so `::1` is checked
- * before the IPv4/hostname port strip; stripping `:1` would leave `:`.
+ * Design: check a bare `::1` before the IPv4/hostname port strip — stripping
+ * `:1` would leave `:` and reject loopback.
  */
 export function hostIsLoopback(host: string | undefined): boolean {
   if (typeof host !== "string") return false;

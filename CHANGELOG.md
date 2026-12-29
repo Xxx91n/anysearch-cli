@@ -14,6 +14,10 @@
 
 ## Unreleased
 
+### Added
+
+- **共享 MCP daemon 基础（#1122）**：`ans-mcp --transport http --daemon` 和 `ans mcp --daemon` 按当前领域启动只绑 `127.0.0.1` 的共享 daemon，写 `~/.ans/mcp/<domain>.json` 发现文件（`ANS_MCP_SERVER_REGISTRY` 可覆盖测试路径），用发现文件旁的原子单例锁拦住并发/重复启动，按 `ANS_MCP_KEY > ANS_SERVER_TOKEN > ~/.ans/server-token` 鉴权（`ANS_MCP_KEY` 非空严格覆盖，空/空白视为未设置，永不无鉴权）；Host/Origin 403 在 401 之前，CORS 只反射 loopback，1 MiB body 返回 JSON 413、坏 JSON 返回 JSON 400、500 脱敏；`/health` 返回构建字段、`pid`、`startedAt`、`instanceId`、`domain`；同一领域已有健康 daemon 时拒绝第二个，显式端口占用退出 1，默认 3001 占用回落临时端口；登记 1 条 `entry=mcp`；standalone HTTP 保持原行为。
+
 ### Changed
 
 - **发布治理：** `docs/publishing.md` 补上 bump 时刻与 tag 时刻两套机器检查、`git tag -a` 要求和错 tag 的处理；`docs/agents/gate-rules.md` 记下两条 `v*` tag ruleset 决策（`v* tag creation` 只限制创建、bypass 仅维护者 `Xxx91n`；`v* tag immutability` 禁止 update / deletion / force push、无 bypass），ruleset 管身份与不可变性、CI 管语义；`tagVersionProblem` 不再建议移动 tag，改为提示 tag 已创建不可移动，并按版本方向给出出路：根版本领先时保留根版本并打它的新 tag；tag 版本领先时把根版本改到 tag 的版本，或从 tag 版本 bump patch 后打新 tag。
@@ -24,7 +28,6 @@
 - **`config.env` 回填**：`ans mcp` 只把未定义的键回填到 MCP 入口 env，永不回填 `ANS_DOMAIN`，显式 `ANS_DOMAIN`（含空串）优先。
 - **文档**：更新 MCP server、limitations、领域检索适配器、DeepSeek Harness 与 dsh 插件说明。
 - **测试**：新增启动器路由、env、参数和进程行测试，以及 MCP 参数解析单测；更新 `task-budget-wiring` 和 e2e 的 `mcp --help` 断言。
-- **共享 MCP daemon 基础（#1122）**：`ans-mcp --transport http --daemon` 和 `ans mcp --daemon` 按当前领域启动只绑 `127.0.0.1` 的共享 daemon，写 `~/.ans/mcp/<domain>.json` 发现文件（`ANS_MCP_SERVER_REGISTRY` 可覆盖测试路径），按 `ANS_MCP_KEY > ANS_SERVER_TOKEN > ~/.ans/server-token` 鉴权（`ANS_MCP_KEY` 非空严格覆盖，空/空白视为未设置，永不无鉴权）；Host/Origin 403 在 401 之前，CORS 只反射 loopback，1 MiB body 返回 JSON 413、坏 JSON 返回 JSON 400、500 脱敏；`/health` 返回构建字段、`pid`、`startedAt`、`instanceId`、`domain`；同一领域已有健康 daemon 时拒绝第二个，显式端口占用退出 1，默认 3001 占用回落临时端口；登记 1 条 `entry=mcp`；standalone HTTP 保持原行为。
 
 ### Removed
 

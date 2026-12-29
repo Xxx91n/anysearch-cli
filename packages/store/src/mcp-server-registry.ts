@@ -1,6 +1,6 @@
 // Discovery record for a shared MCP HTTP daemon, one per Active Domain (#1122).
 //
-// Design: `~/.ans/mcp/<domain>.json` is the only discovery path; a record is
+// Design: `~/.ans/mcp/<domain>.json` is the only discovery path — a record is
 // usable only when it names this host, a loopback URL, the requested domain,
 // and a pid that is not proven dead (`pidIsAlive` keeps an unconfirmable pid).
 // Builtins only, so the future stdio bridge can read discovery without SQLite.
@@ -21,6 +21,13 @@ export interface McpServerLockRecord {
   startedAt: string;
   instanceId: string;
 }
+
+export interface McpServerLockOptions {
+  /** Discovery record pid whose /health probe failed, so its lock is stale. */
+  stalePid?: number;
+}
+
+const MCP_SERVER_LOCK_STARTUP_GRACE_MS = 15_000;
 
 export interface McpServerRegistryEntry {
   version: 1;
@@ -86,6 +93,10 @@ export function readMcpServerRegistry(
   }
 }
 
+function uniqueTempBeside(path: string): string {
+  return join(dirname(path), "." + basename(path) + "." + process.pid + "." + randomBytes(6).toString("hex") + ".tmp");
+}
+
 function ensureDiscoveryDir(path: string, env: NodeJS.ProcessEnv): string {
   const dir = dirname(path);
   const override = env.ANS_MCP_SERVER_REGISTRY?.trim();
@@ -102,7 +113,7 @@ function ensureDiscoveryDir(path: string, env: NodeJS.ProcessEnv): string {
  * Write the discovery record atomically. Throws when the write fails; the
  * daemon catches the error, warns once, and keeps serving.
  *
- * Design: a unique temp file (pid + random) renamed into place, mode 0600 on
+ * Design: a unique temp file (pid + random) renamed into place — mode 0600 on
  * POSIX; Windows inherits the owner-only ACL from the protected `~/.ans` root.
  */
 export function writeMcpServerRegistry(entry: McpServerRegistryEntry, env: NodeJS.ProcessEnv = process.env): string {
@@ -110,7 +121,7 @@ export function writeMcpServerRegistry(entry: McpServerRegistryEntry, env: NodeJ
   if (!origin) throw new Error("MCP server registry only accepts a loopback http(s) URL");
   const path = ansMcpServerRegistryPath(env, entry.domain);
   const dir = ensureDiscoveryDir(path, env);
-  const tmp = join(dir, "." + basename(path) + "." + process.pid + "." + randomBytes(6).toString("hex") + ".tmp");
+  const tmp = uniqueTempBeside(path);
   try {
     const record: McpServerRegistryEntry = { ...entry, version: MCP_SERVER_REGISTRY_VERSION, url: origin };
     writeFileSync(tmp, JSON.stringify(record) + "\n", { encoding: "utf8", mode: 0o600, flag: "wx" });
@@ -168,11 +179,21 @@ function readLockRecord(path: string): McpServerLockRecord | null {
   }
 }
 
+function lockBlocksStarter(path: string, opts: McpServerLockOptions): boolean {
+  const existing = readLockRecord(path);
+  if (!existing) return false;
+  if (existing.host !== hostname() || !pidIsAlive(existing.pid)) return false;
+  if (opts.stalePid !== undefined && existing.pid === opts.stalePid) return false;
+  const age = Date.now() - Date.parse(existing.startedAt);
+  // A live lock older than the startup grace belongs to a wedged or reused pid.
+  return !(Number.isFinite(age) && age >= MCP_SERVER_LOCK_STARTUP_GRACE_MS);
+}
+
 /**
  * Acquire the per-domain singleton lock beside the discovery file.
  *
  * Design: an atomic hard link of a fully written temp file (falling back to
- * exclusive create) leaves exactly one holder on concurrent starts. A lock
+ * exclusive create) leaves exactly one holder on concurrent starts — a lock
  * whose pid is not proven dead on this host is held; a dead, other-host or
  * corrupt lock is replaced. Returns false when another holder (or a takeover
  * race) won.
@@ -181,11 +202,12 @@ export function acquireMcpServerLock(
   record: McpServerLockRecord,
   env: NodeJS.ProcessEnv = process.env,
   domain = "default",
+  opts: McpServerLockOptions = {},
 ): boolean {
   const path = lockPathFor(env, domain);
-  const dir = ensureDiscoveryDir(path, env);
+  ensureDiscoveryDir(path, env);
   for (let attempt = 0; attempt < 3; attempt++) {
-    const tmp = join(dir, "." + basename(path) + "." + process.pid + "." + randomBytes(6).toString("hex") + ".tmp");
+    const tmp = uniqueTempBeside(path);
     let won = false;
     try {
       writeFileSync(tmp, JSON.stringify(record) + "\n", { encoding: "utf8", mode: 0o600, flag: "wx" });
@@ -194,8 +216,7 @@ export function acquireMcpServerLock(
         won = true;
       } catch (error) {
         if (errorCode(error) === "EEXIST") {
-          const existing = readLockRecord(path);
-          if (existing && existing.host === hostname() && pidIsAlive(existing.pid)) return false;
+          if (lockBlocksStarter(path, opts)) return false;
           try { unlinkSync(path); } catch { /* raced with another starter */ }
           continue;
         }
@@ -205,8 +226,7 @@ export function acquireMcpServerLock(
           won = true;
         } catch (fallbackError) {
           if (errorCode(fallbackError) !== "EEXIST") throw fallbackError;
-          const existing = readLockRecord(path);
-          if (existing && existing.host === hostname() && pidIsAlive(existing.pid)) return false;
+          if (lockBlocksStarter(path, opts)) return false;
           try { unlinkSync(path); } catch { /* raced with another starter */ }
           continue;
         }

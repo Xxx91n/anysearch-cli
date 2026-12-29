@@ -3,11 +3,12 @@
 // refusal, port failure/fallback, one entry=mcp process row, and exit cleanup.
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { createServer, type Server as NetServer } from "node:net";
+import { createServer } from "node:net";
 import { createServer as createHttpServer } from "node:http";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
@@ -309,6 +310,44 @@ test("simultaneous starts for the same domain leave exactly one daemon", { timeo
     assert.equal(discovery.url, "http://127.0.0.1:" + (winner.kind === "ready" ? winner.port : 0));
   } finally {
     await Promise.all([stopDaemon(first.child), stopDaemon(second.child)]);
+  }
+});
+
+test("an unhealthy discovery record with a live pid lets the new daemon take over its lock", { timeout: 120000 }, async (t) => {
+  const { home, dbPath, cleanup } = tempHome("stale-takeover");
+  t.after(cleanup);
+  const env = sandboxEnv(home, dbPath);
+  const staleDiscovery = discoveryPath(home);
+  mkdirSync(dirname(staleDiscovery), { recursive: true });
+  writeFileSync(staleDiscovery, JSON.stringify({
+    version: 1,
+    url: "http://127.0.0.1:1",
+    pid: process.pid,
+    startedAt: new Date().toISOString(),
+    buildId: null,
+    domain: "default",
+    host: hostname(),
+    instanceId: randomUUID(),
+  }) + "\n", "utf8");
+  writeFileSync(staleDiscovery + ".lock", JSON.stringify({
+    pid: process.pid,
+    host: hostname(),
+    startedAt: new Date().toISOString(),
+    instanceId: randomUUID(),
+  }) + "\n", "utf8");
+  const port = await freePort();
+  const daemon = spawnDaemon(["--port", String(port)], env);
+  t.after(() => { if (daemon.child.exitCode === null && daemon.child.signalCode === null) daemon.child.kill(); });
+  try {
+    const readyPort = await waitForDaemonReady(daemon.child, daemon.stderr);
+    assert.equal(readyPort, port, daemon.stderr());
+    const discovery = readDiscovery(home);
+    assert.equal(discovery.pid, daemon.child.pid, "the stale record is replaced by the new daemon");
+    assert.equal(discovery.url, "http://127.0.0.1:" + port);
+    const served = await health(port, fileToken(home));
+    assert.equal(served.status, 200);
+  } finally {
+    await stopDaemon(daemon.child);
   }
 });
 

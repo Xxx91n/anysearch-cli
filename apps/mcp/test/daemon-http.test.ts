@@ -3,13 +3,16 @@
 // 500, and the daemon /health contract. Standalone stays unchanged.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import net from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import type { Express } from "express";
 import { createHttpApp } from "../src/http.js";
-import { daemonFailureLine } from "../src/daemon.js";
+import { daemonFailureLine, startDaemon } from "../src/daemon.js";
 import { createMcpToolState } from "../src/tool-state.js";
 import { createMockEngine } from "./helpers/mock-engine.js";
 
@@ -234,9 +237,9 @@ test("daemon body cap: auth before parsing, JSON 413 and 400 instead of Express 
       },
       body: "{}",
     });
-    assert.equal(unsupportedCharset.status, 415, "other parser 4xx statuses stay distinct");
+    assert.equal(unsupportedCharset.status, 400, "non-JSON parser errors stay a generic 400");
     assert.match(unsupportedCharset.headers.get("content-type") ?? "", /application\/json/);
-    assert.doesNotMatch(JSON.stringify(await unsupportedCharset.json()), /Invalid JSON|<html/i);
+    assert.doesNotMatch(JSON.stringify(await unsupportedCharset.json()), /Invalid JSON|<html|charset|latin1/i);
   } finally {
     await close(server);
   }
@@ -279,6 +282,38 @@ test("daemon 500: generic body on the wire, redacted detail for stderr", { timeo
     assert.match(logged, /\[path\]|\[redacted\]/);
   } finally {
     await close(server);
+  }
+});
+
+test("startDaemon owns its server handle: post-listen errors reach fatal and close clears discovery/lock", { timeout: 30000 }, async () => {
+  const home = mkdtempSync(join(tmpdir(), "ans-mcp-daemon-handle-"));
+  try {
+    const env = { HOME: home, USERPROFILE: home } as NodeJS.ProcessEnv;
+    const fatal: unknown[] = [];
+    const handle = await startDaemon(createMockEngine() as never, createMcpToolState(), {
+      port: 0,
+      portSpecified: true,
+      env,
+      warn: () => {},
+      fatal: (error) => fatal.push(error),
+    });
+    const discoveryPath = join(home, ".ans", "mcp", "default.json");
+    const lockPath = discoveryPath + ".lock";
+    try {
+      assert.equal(handle.server.listening, true);
+      assert.equal(existsSync(discoveryPath), true);
+      assert.equal(existsSync(lockPath), true);
+      handle.server.emit("error", new Error("post-listen boom"));
+      assert.equal(fatal.length, 1, "the persistent server.on('error') handler forwards to fatal");
+      assert.equal(fatal[0] instanceof Error ? fatal[0].message : String(fatal[0]), "post-listen boom");
+    } finally {
+      await handle.close();
+    }
+    assert.equal(handle.server.listening, false, "close() closes the saved http.Server handle");
+    assert.equal(existsSync(discoveryPath), false, "close() clears our own discovery record");
+    assert.equal(existsSync(lockPath), false, "close() releases our own singleton lock");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
   }
 });
 

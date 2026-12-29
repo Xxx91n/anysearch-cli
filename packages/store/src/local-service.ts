@@ -40,6 +40,7 @@ export {
   readMcpServerRegistry,
   releaseMcpServerLock,
   writeMcpServerRegistry,
+  type McpServerLockOptions,
   type McpServerLockRecord,
   type McpServerRegistryEntry,
 } from "./mcp-server-registry.js";
@@ -310,10 +311,10 @@ export interface McpDaemonToken {
 /**
  * Bearer token for a shared MCP daemon.
  *
- * Design: `ANS_MCP_KEY` (trimmed, non-empty) strictly overrides and never falls
- * back to the install token; blank counts as unset; then `ANS_SERVER_TOKEN`
- * (trimmed), then the installation token created/repaired by
- * `resolveServerToken`. Never empty, so a daemon never runs unauthenticated.
+ * Design: `ANS_MCP_KEY` (trimmed, non-empty) strictly overrides the install
+ * token — blank counts as unset; then `ANS_SERVER_TOKEN` (trimmed), then the
+ * installation token created/repaired by `resolveServerToken`. Never empty, so
+ * a daemon never runs unauthenticated.
  */
 export function resolveMcpDaemonToken(env: NodeJS.ProcessEnv = process.env): McpDaemonToken {
   const path = serverTokenPath(env);

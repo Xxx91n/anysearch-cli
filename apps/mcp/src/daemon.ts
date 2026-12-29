@@ -1,11 +1,11 @@
 // Shared MCP HTTP daemon startup (#1122): per-domain identity, discovery file,
 // bearer auth, single-instance guard, and default-port fallback.
 //
-// Design: the daemon listens on 127.0.0.1 only. It is one daemon per Active
-// Domain; a healthy daemon found for the same domain refuses a second start,
-// while a stale record (dead pid, wrong host, unreachable /health) is taken
-// over by publishing our own record after listen. Discovery cleanup removes
-// only this process's record, so a concurrent daemon's file is never deleted.
+// Design: one daemon per Active Domain bound to 127.0.0.1 — a healthy daemon
+// found for the same domain refuses a second start, while a stale record (dead
+// pid, wrong host, unreachable /health) is taken over by publishing our own
+// record after listen. Discovery cleanup removes only this process's record,
+// so a concurrent daemon's file is never deleted.
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import { hostname } from "node:os";
@@ -102,18 +102,11 @@ async function probeDaemonHealth(url: string, token: string, timeoutMs = 2000): 
   }
 }
 
-async function sameDomainDaemonOnPort(port: number, token: string, domain: string): Promise<boolean> {
-  const health = await probeDaemonHealth("http://127.0.0.1:" + port, token);
-  return health !== null && health.domain === domain && typeof health.instanceId === "string";
-}
-
 function listenDaemon(
   app: Express,
   opts: {
     port: number;
     portSpecified: boolean;
-    token: string;
-    domain: string;
     warn: (message: string) => void;
     fatal?: (error: unknown) => void;
   },
@@ -121,7 +114,6 @@ function listenDaemon(
   // ES2022 libs (apps/mcp) have no Promise.withResolvers; keep the executor form.
   return new Promise((resolve, reject) => {
     let settled = false;
-    let handlingError = false;
     let fallbackTried = false;
     let server: Server | undefined;
 
@@ -148,24 +140,15 @@ function listenDaemon(
     }
 
     function onError(error: NodeJS.ErrnoException): void {
-      if (settled || handlingError) return;
+      if (settled) return;
       if (!opts.portSpecified && error.code === "EADDRINUSE" && !fallbackTried) {
         fallbackTried = true;
-        handlingError = true;
-        void (async () => {
-          const duplicate = await sameDomainDaemonOnPort(opts.port, opts.token, opts.domain);
-          handlingError = false;
-          if (duplicate) {
-            fail(new Error("a shared MCP daemon is already running for domain \"" + opts.domain + "\" on port " + opts.port));
-            return;
-          }
-          opts.warn("port " + opts.port + " is in use; falling back to an ephemeral port");
-          try {
-            server?.listen(0, "127.0.0.1");
-          } catch (retryError) {
-            fail(retryError);
-          }
-        })();
+        opts.warn("port " + opts.port + " is in use; falling back to an ephemeral port");
+        try {
+          server?.listen(0, "127.0.0.1");
+        } catch (retryError) {
+          fail(retryError);
+        }
         return;
       }
       fail(error);
@@ -207,12 +190,34 @@ export async function startDaemon(
     );
   }
 
-  // Design: acquire the per-domain singleton lock before probing discovery or
-  // listening. Two simultaneous starts therefore produce one holder, while a
-  // healthy daemon from an older build (no lock) is still caught by the /health
-  // probe below. Failure releases this process's lock before exit.
+  // One daemon per domain: a record whose owner answers /health with the same
+  // instanceId is healthy, so refuse a second start. Anything else (dead pid,
+  // wrong host, unreachable or mismatched /health) is stale and taken over.
+  const existing = readMcpServerRegistry(env, domain);
+  let stalePid: number | undefined;
+  if (existing) {
+    const healthProbe = await probeDaemonHealth(existing.url, auth.token);
+    if (
+      healthProbe !== null &&
+      healthProbe.instanceId === existing.instanceId &&
+      healthProbe.domain === existing.domain &&
+      healthProbe.pid === existing.pid
+    ) {
+      throw new Error(
+        "a shared MCP daemon is already running for domain \"" + domain + "\" at " + existing.url +
+        " (pid " + existing.pid + ")",
+      );
+    }
+    // The record's owner is alive enough to be readable but failed /health:
+    // its lock (if any) is stale and may be taken over.
+    stalePid = existing.pid;
+  }
+
+  // Design: acquire the per-domain singleton lock after the healthy-daemon
+  // probe — concurrent starters still leave one holder, while an unhealthy
+  // record's pid lets the takeover pass the live-pid lock check.
   const lockRecord: McpServerLockRecord = { pid: process.pid, host: hostname(), startedAt, instanceId };
-  if (!acquireMcpServerLock(lockRecord, env, domain)) {
+  if (!acquireMcpServerLock(lockRecord, env, domain, stalePid === undefined ? {} : { stalePid })) {
     throw new Error("another shared MCP daemon is starting or running for domain \"" + domain + "\"");
   }
   const clearDiscovery = (): void => {
@@ -221,31 +226,19 @@ export async function startDaemon(
   const releaseLock = (): void => {
     releaseMcpServerLock(lockRecord, env, domain);
   };
+  let httpServer: Server | undefined;
+  const closeHttp = (): void => {
+    if (!httpServer) return;
+    try { httpServer.closeIdleConnections?.(); } catch { /* optional on older Node */ }
+    try { httpServer.close(); } catch { /* already closed */ }
+  };
   const disposeTeardown = registerTeardown(() => {
+    closeHttp();
     clearDiscovery();
     releaseLock();
   });
 
   try {
-    // One daemon per domain: a record whose owner answers /health with the same
-    // instanceId is healthy, so refuse a second start. Anything else (dead pid,
-    // wrong host, unreachable or mismatched /health) is stale and taken over.
-    const existing = readMcpServerRegistry(env, domain);
-    if (existing) {
-      const healthProbe = await probeDaemonHealth(existing.url, auth.token);
-      if (
-        healthProbe !== null &&
-        healthProbe.instanceId === existing.instanceId &&
-        healthProbe.domain === existing.domain &&
-        healthProbe.pid === existing.pid
-      ) {
-        throw new Error(
-          "a shared MCP daemon is already running for domain \"" + domain + "\" at " + existing.url +
-          " (pid " + existing.pid + ")",
-        );
-      }
-    }
-
     const health: DaemonHealth = {
       status: "ok",
       server: "anysearch-mcp",
@@ -267,12 +260,11 @@ export async function startDaemon(
     const listener = await listenDaemon(app, {
       port: opts.port,
       portSpecified: opts.portSpecified,
-      token: auth.token,
-      domain,
       warn,
       ...(opts.fatal ? { fatal: opts.fatal } : {}),
     });
     const { server, port } = listener;
+    httpServer = server;
 
     const url = "http://127.0.0.1:" + port;
     const entry: McpServerRegistryEntry = {
@@ -312,6 +304,7 @@ export async function startDaemon(
     };
   } catch (error) {
     disposeTeardown();
+    closeHttp();
     clearDiscovery();
     releaseLock();
     throw error;

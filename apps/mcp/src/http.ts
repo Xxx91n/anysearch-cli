@@ -64,8 +64,8 @@ export interface DaemonHttpOptions {
 /**
  * Constant-time bearer comparison; a length mismatch never walks the token bytes.
  *
- * Design: one comparison for standalone and daemon HTTP; a wrong-length token
- * is rejected before timingSafeEqual so a caller cannot learn a prefix.
+ * Design: one comparison for standalone and daemon HTTP — a wrong-length
+ * token is rejected before timingSafeEqual so a caller cannot learn a prefix.
  */
 export function bearerMatches(authorization: string | undefined, token: string): boolean {
   if (typeof authorization !== "string" || !authorization.startsWith("Bearer ")) return false;
@@ -243,7 +243,7 @@ export function createHttpApp(
         return;
       }
       if (status !== undefined && status >= 400 && status < 500) {
-        res.status(status).json({ error: { code: -32000, message: "Bad request" } });
+        res.status(400).json({ error: { code: -32000, message: "Bad request" } });
         return;
       }
       onError?.(error);

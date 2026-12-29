@@ -281,6 +281,27 @@ test("singleton lock: atomic acquire, held refusal, own-only release, stale take
     assert.equal(existsSync(lockPath), false);
     releaseMcpServerLock(record, env, "default");
 
+    // A live, fresh lock blocks a concurrent starter; a failed /health probe
+    // for that pid makes the same lock stale and takeable.
+    writeFileSync(lockPath, JSON.stringify({ ...record, instanceId: randomUUID() }) + "\n", "utf8");
+    assert.equal(acquireMcpServerLock(record, env, "docs"), false, "a fresh live lock is held");
+    const takeover: McpServerLockRecord = { ...record, instanceId: randomUUID() };
+    assert.equal(
+      acquireMcpServerLock(takeover, env, "docs", { stalePid: record.pid }),
+      true,
+      "the unhealthy record's pid lets takeover pass the live-pid check",
+    );
+    releaseMcpServerLock(takeover, env, "docs");
+
+    // A live lock older than the startup grace belongs to a wedged/reused pid.
+    writeFileSync(
+      lockPath,
+      JSON.stringify({ ...record, instanceId: randomUUID(), startedAt: new Date(Date.now() - 60_000).toISOString() }) + "\n",
+      "utf8",
+    );
+    assert.equal(acquireMcpServerLock(record, env, "docs"), true, "an old live lock is taken over");
+    releaseMcpServerLock(record, env, "docs");
+
     writeFileSync(lockPath, JSON.stringify({ ...record, pid: 2147483646 }) + "\n", "utf8");
     assert.equal(acquireMcpServerLock(record, env, "docs"), true, "a dead-owner lock is taken over");
     releaseMcpServerLock(record, env, "docs");
