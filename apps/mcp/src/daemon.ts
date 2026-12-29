@@ -194,7 +194,7 @@ export async function startDaemon(
   const startedAt = new Date().toISOString();
   const instanceId = randomUUID();
   const buildInfo: BuildInfo | null = mcpBuildInfo();
-  const build = buildInfo ? buildId(buildInfo) : null;
+  const buildLabel = buildInfo ? buildId(buildInfo) : null;
   const auth = resolveMcpDaemonToken(env);
   if (auth.generated) {
     process.stderr.write(
@@ -212,16 +212,13 @@ export async function startDaemon(
     const outcome = await probeDaemonHealth(existing.url, auth.token);
     if (outcome.kind === "healthy") {
       const healthProbe = outcome.health;
-      if (
-        healthProbe.instanceId === existing.instanceId &&
+      const matches = healthProbe.instanceId === existing.instanceId &&
         healthProbe.domain === existing.domain &&
-        healthProbe.pid === existing.pid
-      ) {
-        throw new Error(
-          "a shared MCP daemon is already running for domain \"" + domain + "\" at " + existing.url +
-          " (pid " + existing.pid + ")",
-        );
-      }
+        healthProbe.pid === existing.pid;
+      throw new Error(
+        "a shared MCP daemon is already running for domain \"" + domain + "\" at " + existing.url +
+        (matches ? " (pid " + existing.pid + ")" : " (healthy responder at the recorded address)"),
+      );
     }
     if (outcome.kind === "unauthorized") {
       throw new Error(
@@ -262,7 +259,7 @@ export async function startDaemon(
       status: "ok",
       server: "anysearch-mcp",
       version: PKG_VERSION,
-      buildId: build,
+      buildId: buildLabel,
       commit: buildInfo ? buildInfo.commit : null,
       builtAt: buildInfo ? buildInfo.builtAt : null,
       pid: process.pid,
@@ -291,7 +288,7 @@ export async function startDaemon(
       url: new URL(url).origin,
       pid: process.pid,
       startedAt,
-      buildId: build,
+      buildId: buildLabel,
       domain,
       host: hostname(),
       instanceId,
