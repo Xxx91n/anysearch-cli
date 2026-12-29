@@ -3,7 +3,7 @@
 // Design: `~/.ans/mcp/<domain>.json` is the only discovery path — a record is
 // usable only when it names this host, a loopback URL, the requested domain,
 // and a pid that is not proven dead (`pidIsAlive` keeps an unconfirmable pid).
-// Builtins only, so the future stdio bridge can read discovery without SQLite.
+// Builtins only: entries can read discovery without loading SQLite.
 import { randomBytes } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";

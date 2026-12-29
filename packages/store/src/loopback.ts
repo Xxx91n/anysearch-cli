@@ -1,6 +1,5 @@
 // Shared loopback checks for local HTTP services (plugin server, MCP daemon).
-// Builtins only: hook bundles and future bridge entries load this without
-// native dependencies.
+// Builtins only: entries load this without native dependencies.
 
 const LOOPBACK_HOSTNAMES: Record<string, true> = {
   "127.0.0.1": true,

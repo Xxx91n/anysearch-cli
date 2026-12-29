@@ -153,9 +153,9 @@ export function ansServerRegistryPath(env: NodeJS.ProcessEnv = process.env): str
 }
 
 /** Shared MCP daemon discovery files live under `~/.ans/mcp/`. */
-export const ANS_MCP_DIR_NAME = "mcp";
+const ANS_MCP_DIR_NAME = "mcp";
 
-export function ansMcpDir(env: NodeJS.ProcessEnv = process.env): string {
+function ansMcpDir(env: NodeJS.ProcessEnv = process.env): string {
   return join(ansHomeDir(env), ANS_MCP_DIR_NAME);
 }
 

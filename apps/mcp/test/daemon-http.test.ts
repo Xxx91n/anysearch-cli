@@ -114,6 +114,13 @@ test("daemon auth: /health and /mcp require the same bearer, wrong tokens are 40
       Authorization: "Bearer " + TOKEN,
     });
     assert.equal(validMcp.status, 200, "the same bearer opens /mcp");
+
+    const notFound = await fetch("http://127.0.0.1:" + port + "/not-a-route", {
+      headers: { Authorization: "Bearer " + TOKEN },
+    });
+    assert.equal(notFound.status, 404);
+    assert.match(notFound.headers.get("content-type") ?? "", /application\/json/);
+    assert.doesNotMatch(await notFound.text(), /<html|Cannot GET/i, "unknown routes answer JSON, not Express HTML");
   } finally {
     await close(server);
   }

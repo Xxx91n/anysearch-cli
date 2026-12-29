@@ -192,14 +192,15 @@ export function createHttpApp(
       }, () => t.handleRequest(req, res, req.body));
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
+      // #1122: a daemon never echoes the internal message (it can carry paths
+      // or secrets); the caller writes a redacted line to stderr even when the
+      // response already went out.
+      if (daemon) daemon.onError?.(e);
       // A disconnected client cannot receive the 500; write it only when the
       // response is still open (the request-abort path lands here for encoding/
       // send faults after cancellation too).
       if (!res.headersSent && !res.writableEnded) {
         if (daemon) {
-          // #1122: never echo the internal message (it can carry paths or
-          // secrets); the caller writes a redacted line to stderr instead.
-          daemon.onError?.(e);
           res.status(500).json({ error: { code: -32603, message: "Internal error" } });
         } else {
           res.status(500).json({ error: { code: -32603, message: "Internal error: " + msg } });
@@ -224,11 +225,16 @@ export function createHttpApp(
   });
 
   if (daemon) {
+    // Unknown route/method answers generic JSON instead of Express's HTML 404.
+    app.use((_req: Request, res: Response) => {
+      res.status(404).json({ error: { code: -32000, message: "Not found" } });
+    });
     const onError = daemon.onError;
     // Body-parser failures (413 too large, 400 malformed JSON) and any escaped
     // route error answer JSON instead of Express's HTML error page.
     app.use((error: unknown, _req: Request, res: Response, next: NextFunction) => {
       if (res.headersSent) {
+        onError?.(error);
         next(error);
         return;
       }
