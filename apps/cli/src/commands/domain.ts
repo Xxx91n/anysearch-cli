@@ -56,22 +56,21 @@ function projectOnlyScope(
   return { projectDir, globalDirs: dirs.filter((dir) => !samePath(dir, projectDir)) };
 }
 
-function projectOnlyDomains(dirs: string[], env: NodeJS.ProcessEnv, cwd: string): string[] {
+function projectOnlyDomains(
+  dirs: string[],
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+  onlyName?: string,
+): string[] {
   const scope = projectOnlyScope(dirs, env, cwd);
   if (!scope) return [];
-  const projectFiles = listDomainTomls([scope.projectDir]);
-  if (projectFiles.size === 0) return [];
-  const globalFiles = listDomainTomls(scope.globalDirs);
-  return [...projectFiles.keys()]
-    .filter((file) => !globalFiles.has(file))
-    .map((file) => file.replace(/\.toml$/, ""))
+  const names = onlyName !== undefined
+    ? [onlyName]
+    : [...listDomainTomls([scope.projectDir]).keys()].map((file) => file.replace(/\.toml$/, ""));
+  return names
+    .filter((name) => existsSync(join(scope.projectDir, name + ".toml")))
+    .filter((name) => !scope.globalDirs.some((dir) => existsSync(join(dir, name + ".toml"))))
     .sort();
-}
-
-function isProjectOnlyDomain(name: string, dirs: string[], env: NodeJS.ProcessEnv, cwd: string): boolean {
-  const scope = projectOnlyScope(dirs, env, cwd);
-  if (!scope || !existsSync(join(scope.projectDir, name + ".toml"))) return false;
-  return !scope.globalDirs.some((dir) => existsSync(join(dir, name + ".toml")));
 }
 
 function warnProjectOnlyDomains(names: string[]): void {
@@ -173,7 +172,8 @@ export async function runDomain(args: string[]): Promise<number> {
     console.log("领域已换成：" + newDomain);
     console.log("  记在 " + configPath(host.env) + " 里，下次也用它");
     printResolved(constraint);
-    if (isProjectOnlyDomain(newDomain, dirs, host.env, host.cwd)) warnProjectOnlyDomains([newDomain]);
+    const projectOnly = projectOnlyDomains(dirs, host.env, host.cwd, newDomain);
+    if (projectOnly.length > 0) warnProjectOnlyDomains(projectOnly);
     return 0;
   }
   process.stderr.write("没换成 " + newDomain + "：没有可用的领域配置。\n");
