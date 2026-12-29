@@ -6,7 +6,7 @@
 // MCP process down. This module is the shared sink for the diagnostics it owns;
 // a few older call sites still write directly and have not been moved yet.
 
-import { redactSecrets } from "@anysearch-cli/retriever";
+import { redactPaths, redactSecrets } from "@anysearch-cli/retriever";
 
 /** The part of a writable stream this module needs; `process.stderr` fits. */
 export interface DiagnosticSink {
@@ -37,6 +37,17 @@ export function writeStderr(line: string, sink: DiagnosticSink = process.stderr)
  */
 export function writeRedactedDiagnostic(message: string): void {
   writeStderr(redactSecrets(message, { keepEnvNames: true }));
+}
+
+/**
+ * Sanitize an unknown error for stderr: hide secrets and absolute paths.
+ * Unlike `writeRedactedDiagnostic`, it accepts the error object, so it can be
+ * shared by daemon request failures and HTTP server errors as well as the
+ * standalone request path.
+ */
+export function redactDiagnostic(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return redactSecrets(redactPaths(message), { keepEnvNames: true });
 }
 
 /** A deduped warning sink: repeated keys are said once, and the set is bounded. */

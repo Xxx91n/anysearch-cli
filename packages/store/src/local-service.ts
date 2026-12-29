@@ -26,6 +26,7 @@ import {
   ansServerTokenPath,
   isPathInside,
 } from "./ans-paths.js";
+import { loopbackUrl } from "./loopback.js";
 import { applyOwnerOnly, currentUserSid, errorText, verifyOwnerOnly, warnOwnerOnlyOnce } from "./file-protection.js";
 import { pidIsAlive } from "./process-liveness.js";
 import { ensureUserRootProtected, permissionsRecordUsable, readPermissionsRecord } from "./user-root-permissions.js";
@@ -287,23 +288,32 @@ export function resolveServerToken(env: NodeJS.ProcessEnv = process.env): Resolv
   }
 }
 
+export interface McpDaemonToken {
+  token: string;
+  /** True only when this call minted the install token. */
+  generated: boolean;
+  /** Install-token file path; null when an env override supplied the token. */
+  path: string | null;
+}
+
+/**
+ * Bearer token for a shared MCP daemon.
+ * Design: `ANS_MCP_KEY` (trimmed non-empty) overrides everything; blank is
+ * unset. Otherwise `ANS_SERVER_TOKEN` (trimmed), then `resolveServerToken`.
+ */
+export function resolveMcpDaemonToken(env: NodeJS.ProcessEnv = process.env): McpDaemonToken {
+  const mcpKey = env.ANS_MCP_KEY?.trim();
+  if (mcpKey) return { token: mcpKey, generated: false, path: null };
+  const fromEnv = env.ANS_SERVER_TOKEN?.trim();
+  if (fromEnv) return { token: fromEnv, generated: false, path: null };
+  const resolved = resolveServerToken(env);
+  return { token: resolved.token, generated: resolved.generated, path: resolved.path };
+}
+
 export interface ServerRegistryEntry {
   url: string;
   pid?: number;
   startedAt?: string;
-}
-
-const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
-
-function loopbackUrl(raw: string): string | null {
-  try {
-    const url = new URL(raw);
-    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-    if (!LOOPBACK_HOSTNAMES.has(url.hostname.toLowerCase())) return null;
-    return url.origin;
-  } catch {
-    return null;
-  }
 }
 
 /** Read the published address, ignoring a record whose process is gone. */

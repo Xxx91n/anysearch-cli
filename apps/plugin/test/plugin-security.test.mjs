@@ -79,6 +79,14 @@ try {
   ]);
   check(statusOf(rebound) === 403, "non-loopback Host -> 403 (got " + statusOf(rebound) + ")");
 
+  const bareV6 = await rawRequest([
+    "GET /health HTTP/1.1",
+    "Host: ::1",
+    "Authorization: Bearer " + TOKEN,
+    "Connection: close",
+  ]);
+  check(statusOf(bareV6) === 200, "bare ::1 Host -> 200 (got " + statusOf(bareV6) + ")");
+
   // A malformed request target is one bad request (400), not a crash: an
   // unparseable URL used to throw outside the handler's try block.
   const badTarget = await rawRequest([

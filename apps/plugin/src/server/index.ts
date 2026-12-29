@@ -38,6 +38,7 @@ import { parseDrainMs, runShutdown } from "./shutdown.js";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { hostIsLoopback, originIsLoopback } from "@anysearch-cli/store/loopback";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import { RECALL_MAX_PROJECT_PATHS } from "@anysearch-cli/store/limits";
 import { ansDurableDbPath, ansProjectPolicyPath, buildId, defaultDomainsDirs, domainTomlPath, domainSourceVersions, emitConfigChangeAudit, ensureOwnerOnlyDb, isInvalidDomainNameError, loadPolicyFromToml, policyCacheApplies, readBuildInfo, resolveProjectContext, resolveUrlPolicy, writePolicyCache, readPolicyCacheEnvelope, type PolicySourceVersion, type UrlPolicy } from "@anysearch-cli/store";
@@ -162,23 +163,9 @@ function authed(req: IncomingMessage): boolean {
   return timingSafeEqual(presented, expected);
 }
 
-// a browser page on any origin can reach 127.0.0.1, so the server refuses a
-// non-loopback Host (DNS-rebinding) or a non-loopback Origin (cross-site). A native client sends
-// no Origin - those stay allowed.
-const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
-function hostIsLoopback(host: string | undefined): boolean {
-  if (!host) return false;
-  const bare = host.replace(/^\[/, "[").replace(/\]:\d+$/, "]").replace(/:\d+$/, "").toLowerCase();
-  return LOOPBACK_HOSTNAMES.has(bare);
-}
-function originIsLoopback(origin: string | undefined): boolean {
-  if (!origin) return true; // no Origin = native client (allow)
-  try {
-    return LOOPBACK_HOSTNAMES.has(new URL(origin).hostname.toLowerCase());
-  } catch {
-    return false;
-  }
-}
+// A browser page on any origin can reach 127.0.0.1, so the server refuses a
+// non-loopback Host (DNS-rebinding) or Origin (cross-site); no Origin means a
+// native client and stays allowed. The shared helper also accepts bare `::1`.
 
 // hard body cap - refuse rather than buffer an unbounded body.
 function readBody(req: IncomingMessage): Promise<string> {

@@ -1,0 +1,602 @@
+// #1122: spawn the real shared daemon entry and check the external contract:
+// loopback listener, per-domain discovery, strict bearer precedence, singleton
+// refusal, port failure/fallback, one entry=mcp process row, and exit cleanup.
+import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdirSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { hostname, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { createServer } from "node:net";
+import { createServer as createHttpServer } from "node:http";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import Database from "better-sqlite3";
+
+const MCP_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
+const ENTRY = join(MCP_DIR, "src", "index.ts");
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+interface ProcessRow {
+  pid: number;
+  entry: string;
+  build: string | null;
+  endedAt: string | null;
+}
+
+interface Discovery {
+  version: number;
+  url: string;
+  pid: number;
+  startedAt: string;
+  buildId: string | null;
+  domain: string;
+  host: string;
+  instanceId: string;
+}
+
+function tempHome(tag: string): { home: string; dbPath: string; cleanup: () => void } {
+  const home = mkdtempSync(join(tmpdir(), "ans-mcp-daemon-" + tag + "-"));
+  return {
+    home,
+    dbPath: join(home, "ans.db"),
+    cleanup: () => { try { rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch { /* best effort */ } },
+  };
+}
+
+function sandboxEnv(home: string, dbPath: string, extra: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (/^(ANS_|ANYSEARCH_|EXA_|TAVILY_)/i.test(key)) continue;
+    env[key] = value;
+  }
+  env.HOME = home;
+  env.USERPROFILE = home;
+  env.ANS_DB_PATH = dbPath;
+  for (const [key, value] of Object.entries(extra)) {
+    if (value === undefined) delete env[key];
+    else env[key] = value;
+  }
+  return env;
+}
+
+function freePort(): Promise<number> {
+  const { promise, resolve, reject } = Promise.withResolvers<number>();
+  const probe = createServer();
+  probe.once("error", reject);
+  probe.listen(0, "127.0.0.1", () => {
+    const address = probe.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    probe.close((error) => error ? reject(error) : resolve(port));
+  });
+  return promise;
+}
+
+function spawnDaemon(args: string[], env: NodeJS.ProcessEnv): { child: ChildProcess; stderr: () => string } {
+  const child = spawn(process.execPath, ["--import", "tsx", ENTRY, "--transport", "http", "--daemon", ...args], {
+    cwd: MCP_DIR,
+    env,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stderr = "";
+  child.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
+  return { child, stderr: () => stderr };
+}
+
+function waitForDaemonReady(child: ChildProcess, stderr: () => string): Promise<number> {
+  const { promise, resolve, reject } = Promise.withResolvers<number>();
+  let settled = false;
+  child.stderr.on("data", () => {
+    if (settled) return;
+    const match = /HTTP daemon on port (\d+)/.exec(stderr());
+    if (match) {
+      settled = true;
+      resolve(Number(match[1]));
+    }
+  });
+  child.once("exit", (code, signal) => {
+    if (settled) return;
+    settled = true;
+    reject(new Error("daemon exited before ready (code=" + String(code) + ", signal=" + String(signal) + "): " + stderr().slice(-600)));
+  });
+  return promise;
+}
+
+function waitForExit(child: ChildProcess, timeoutMs = 30000): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
+  const { promise, resolve } = Promise.withResolvers<{ code: number | null; signal: NodeJS.Signals | null }>();
+  if (child.exitCode !== null || child.signalCode !== null) {
+    resolve({ code: child.exitCode, signal: child.signalCode });
+    return promise;
+  }
+  const timer = setTimeout(() => { child.kill(); }, timeoutMs);
+  child.once("exit", (code, signal) => {
+    clearTimeout(timer);
+    resolve({ code, signal });
+  });
+  return promise;
+}
+
+async function stopDaemon(child: ChildProcess): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
+  if (child.exitCode !== null || child.signalCode !== null) {
+    return { code: child.exitCode, signal: child.signalCode };
+  }
+  const exited = waitForExit(child, 30000);
+  child.kill("SIGTERM");
+  return exited;
+}
+
+async function runDaemonToExit(args: string[], env: NodeJS.ProcessEnv): Promise<{ code: number | null; signal: NodeJS.Signals | null; stderr: string }> {
+  const { child, stderr } = spawnDaemon(args, env);
+  const timer = setTimeout(() => { child.kill(); }, 30000);
+  try {
+    const result = await waitForExit(child, 30000);
+    return { ...result, stderr: stderr() };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function processRows(dbPath: string): ProcessRow[] {
+  const db = new Database(dbPath, { readonly: true });
+  try {
+    return (db.prepare("SELECT pid, entry, build, ended_at AS endedAt FROM process_records ORDER BY id").all() as Array<Record<string, unknown>>)
+      .map((row) => ({
+        pid: Number(row.pid),
+        entry: String(row.entry),
+        build: typeof row.build === "string" ? row.build : null,
+        endedAt: typeof row.endedAt === "string" ? row.endedAt : null,
+      }));
+  } finally {
+    db.close();
+  }
+}
+
+function discoveryPath(home: string, domain = "default"): string {
+  return join(home, ".ans", "mcp", domain + ".json");
+}
+
+function readDiscovery(home: string, domain = "default", override?: string): Discovery {
+  return JSON.parse(readFileSync(override ?? discoveryPath(home, domain), "utf8")) as Discovery;
+}
+
+function fileToken(home: string): string {
+  return readFileSync(join(home, ".ans", "server-token"), "utf8").trim();
+}
+
+async function health(port: number, token?: string): Promise<{ status: number; body: Record<string, unknown> | null }> {
+  const response = await fetch("http://127.0.0.1:" + port + "/health", {
+    headers: token === undefined ? {} : { Authorization: "Bearer " + token },
+  });
+  const body = await response.json().catch(() => null) as Record<string, unknown> | null;
+  return { status: response.status, body };
+}
+
+test("daemon publishes discovery, serves daemon /health, and registers one entry=mcp row", { timeout: 90000 }, async (t) => {
+  const { home, dbPath, cleanup } = tempHome("lifecycle");
+  t.after(cleanup);
+  const env = sandboxEnv(home, dbPath);
+  const port = await freePort();
+  const daemon = spawnDaemon(["--port", String(port)], env);
+  const exitAfterTest = () => { if (daemon.child.exitCode === null) daemon.child.kill(); };
+  t.after(exitAfterTest);
+  try {
+    const readyPort = await waitForDaemonReady(daemon.child, daemon.stderr);
+    assert.equal(readyPort, port, daemon.stderr());
+    assert.equal(daemon.stderr().includes("HTTP daemon on port " + port), true);
+
+    const token = fileToken(home);
+    if (process.platform !== "win32") {
+      assert.equal(statSync(join(home, ".ans", "server-token")).mode & 0o777, 0o600, "token file is owner-only");
+    }
+
+    const discovery = readDiscovery(home);
+    assert.deepEqual(Object.keys(discovery).sort(), [
+      "buildId", "domain", "host", "instanceId", "pid", "startedAt", "url", "version",
+    ]);
+    assert.equal(discovery.version, 1);
+    assert.equal(discovery.url, "http://127.0.0.1:" + port);
+    assert.equal(discovery.pid, daemon.child.pid);
+    assert.equal(Number.isFinite(Date.parse(discovery.startedAt)), true, discovery.startedAt);
+    assert.equal(discovery.buildId, null, "a source-level run has no stamped build-info.json");
+    assert.equal(discovery.domain, "default");
+    assert.equal(discovery.host, hostname());
+    assert.match(discovery.instanceId, UUID_RE);
+    if (process.platform !== "win32") {
+      assert.equal(statSync(discoveryPath(home)).mode & 0o777, 0o600, "discovery file is owner-only");
+    }
+    assert.equal(existsSync(discoveryPath(home) + ".lock"), true, "the singleton lock is held while running");
+
+    const unauthenticated = await health(port);
+    assert.equal(unauthenticated.status, 401, "daemon /health is never anonymous");
+    const served = await health(port, token);
+    assert.equal(served.status, 200);
+    assert.deepEqual(Object.keys(served.body ?? {}).sort(), [
+      "buildId", "builtAt", "commit", "domain", "instanceId", "pid", "server", "startedAt", "status", "version",
+    ]);
+    assert.equal(served.body?.status, "ok");
+    assert.equal(served.body?.server, "anysearch-mcp");
+    assert.equal(served.body?.version, "0.0.0");
+    assert.equal(served.body?.buildId, null);
+    assert.equal(served.body?.commit, null);
+    assert.equal(served.body?.builtAt, null);
+    assert.equal(served.body?.pid, daemon.child.pid);
+    assert.equal(served.body?.startedAt, discovery.startedAt);
+    assert.equal(served.body?.instanceId, discovery.instanceId);
+    assert.equal(served.body?.domain, "default");
+
+    const openRows = processRows(dbPath);
+    assert.equal(openRows.length, 1, JSON.stringify(openRows));
+    assert.equal(openRows[0]!.entry, "mcp");
+    assert.equal(openRows[0]!.pid, daemon.child.pid);
+    assert.equal(openRows[0]!.endedAt, null);
+    assert.equal(openRows[0]!.build, null);
+
+    await stopDaemon(daemon.child);
+    if (process.platform !== "win32") {
+      // POSIX SIGTERM runs the exit drain; Windows kill() is TerminateProcess.
+      const ended = processRows(dbPath);
+      assert.equal(ended.length, 1, JSON.stringify(ended));
+      assert.equal(typeof ended[0]!.endedAt, "string", "the process row is ended on signal exit");
+      assert.equal(existsSync(discoveryPath(home)), false, "our own discovery record is cleared on exit");
+      assert.equal(existsSync(discoveryPath(home) + ".lock"), false, "the singleton lock is released on exit");
+    }
+  } finally {
+    await stopDaemon(daemon.child);
+  }
+});
+
+test("ANS_MCP_KEY strictly overrides ANS_SERVER_TOKEN for both /health and /mcp", { timeout: 90000 }, async (t) => {
+  const { home, dbPath, cleanup } = tempHome("mcp-key");
+  t.after(cleanup);
+  const env = sandboxEnv(home, dbPath, { ANS_MCP_KEY: "  mcp-key  ", ANS_SERVER_TOKEN: "server-key" });
+  const port = await freePort();
+  const daemon = spawnDaemon(["--port", String(port)], env);
+  t.after(() => { if (daemon.child.exitCode === null) daemon.child.kill(); });
+  try {
+    await waitForDaemonReady(daemon.child, daemon.stderr);
+
+    const withKey = await health(port, "mcp-key");
+    assert.equal(withKey.status, 200, "trimmed ANS_MCP_KEY is accepted");
+    const withServerToken = await health(port, "server-key");
+    assert.equal(withServerToken.status, 401, "ANS_SERVER_TOKEN is not accepted when ANS_MCP_KEY is set");
+    assert.equal(existsSync(join(home, ".ans", "server-token")), false, "strict override does not mint the install token");
+
+    const mcp = await fetch("http://127.0.0.1:" + port + "/mcp", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        Authorization: "Bearer mcp-key",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    assert.equal(mcp.status, 200, "/mcp accepts the same strict key");
+  } finally {
+    await stopDaemon(daemon.child);
+  }
+});
+
+async function daemonOutcome(handle: { child: ChildProcess; stderr: () => string }):
+  Promise<{ kind: "ready"; port: number } | { kind: "exit"; code: number | null; signal: NodeJS.Signals | null }> {
+  // A losing daemon exits before ready; its waitForDaemonReady rejects on that
+  // exit and must resolve to the exit outcome instead of failing the race.
+  const ready = waitForDaemonReady(handle.child, handle.stderr).then(
+    (port) => ({ kind: "ready" as const, port }),
+    () => ({ kind: "exited-early" as const }),
+  );
+  const exited = waitForExit(handle.child, 60000).then(({ code, signal }) => ({ kind: "exit" as const, code, signal }));
+  const outcome = await Promise.race([ready, exited]);
+  return outcome.kind === "exited-early" ? exited : outcome;
+}
+
+test("simultaneous starts for the same domain leave exactly one daemon", { timeout: 120000 }, async (t) => {
+  const { home, dbPath, cleanup } = tempHome("race");
+  t.after(cleanup);
+  const env = sandboxEnv(home, dbPath);
+  const portA = await freePort();
+  const portB = await freePort();
+  const first = spawnDaemon(["--port", String(portA)], env);
+  const second = spawnDaemon(["--port", String(portB)], env);
+  t.after(() => {
+    if (first.child.exitCode === null && first.child.signalCode === null) first.child.kill();
+    if (second.child.exitCode === null && second.child.signalCode === null) second.child.kill();
+  });
+  try {
+    const [a, b] = await Promise.all([daemonOutcome(first), daemonOutcome(second)]);
+    const winner = a.kind === "ready" ? a : b.kind === "ready" ? b : null;
+    assert.ok(winner !== null, "one starter must reach ready: A=" + a.kind + " B=" + b.kind);
+    const winnerHandle = winner === a ? first : second;
+    const loserHandle = winner === a ? second : first;
+    const loser = winner === a ? b : a;
+    assert.equal(loser.kind, "exit");
+    assert.equal(loser.kind === "exit" ? loser.code : null, 1, loserHandle.stderr());
+    assert.match(loserHandle.stderr(), /shared MCP daemon|already running/i);
+    const discovery = readDiscovery(home);
+    assert.equal(discovery.pid, winnerHandle.child.pid);
+    assert.equal(discovery.url, "http://127.0.0.1:" + (winner.kind === "ready" ? winner.port : 0));
+  } finally {
+    await Promise.all([stopDaemon(first.child), stopDaemon(second.child)]);
+  }
+});
+
+test("an unhealthy discovery record with a live pid lets the new daemon take over its lock", { timeout: 120000 }, async (t) => {
+  const { home, dbPath, cleanup } = tempHome("stale-takeover");
+  t.after(cleanup);
+  const env = sandboxEnv(home, dbPath);
+  const staleDiscovery = discoveryPath(home);
+  mkdirSync(dirname(staleDiscovery), { recursive: true });
+  writeFileSync(staleDiscovery, JSON.stringify({
+    version: 1,
+    url: "http://127.0.0.1:1",
+    pid: process.pid,
+    startedAt: new Date().toISOString(),
+    buildId: null,
+    domain: "default",
+    host: hostname(),
+    instanceId: randomUUID(),
+  }) + "\n", "utf8");
+  writeFileSync(staleDiscovery + ".lock", JSON.stringify({
+    pid: process.pid,
+    host: hostname(),
+    startedAt: new Date().toISOString(),
+    instanceId: randomUUID(),
+  }) + "\n", "utf8");
+  const port = await freePort();
+  const daemon = spawnDaemon(["--port", String(port)], env);
+  t.after(() => { if (daemon.child.exitCode === null && daemon.child.signalCode === null) daemon.child.kill(); });
+  try {
+    const readyPort = await waitForDaemonReady(daemon.child, daemon.stderr);
+    assert.equal(readyPort, port, daemon.stderr());
+    const discovery = readDiscovery(home);
+    assert.equal(discovery.pid, daemon.child.pid, "the stale record is replaced by the new daemon");
+    assert.equal(discovery.url, "http://127.0.0.1:" + port);
+    const served = await health(port, fileToken(home));
+    assert.equal(served.status, 200);
+  } finally {
+    await stopDaemon(daemon.child);
+  }
+});
+
+test("a healthy responder with another instanceId is treated as a stale record", { timeout: 120000 }, async (t) => {
+  const { home, dbPath, cleanup } = tempHome("healthy-mismatch");
+  t.after(cleanup);
+  const env = sandboxEnv(home, dbPath);
+  const fakePort = await freePort();
+  const fake = createHttpServer((_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({
+      status: "ok",
+      server: "anysearch-mcp",
+      version: "0.0.0",
+      buildId: null,
+      commit: null,
+      builtAt: null,
+      pid: process.pid,
+      startedAt: new Date().toISOString(),
+      instanceId: randomUUID(),
+      domain: "default",
+    }));
+  });
+  await new Promise<void>((resolve, reject) => {
+    fake.once("error", reject);
+    fake.listen(fakePort, "127.0.0.1", () => resolve());
+  });
+  t.after(() => new Promise<void>((resolve) => fake.close(() => resolve())));
+  const staleDiscovery = discoveryPath(home);
+  mkdirSync(dirname(staleDiscovery), { recursive: true });
+  writeFileSync(staleDiscovery, JSON.stringify({
+    version: 1,
+    url: "http://127.0.0.1:" + fakePort,
+    pid: process.pid,
+    startedAt: new Date().toISOString(),
+    buildId: null,
+    domain: "default",
+    host: hostname(),
+    instanceId: randomUUID(),
+  }) + "\n", "utf8");
+  const port = await freePort();
+  const daemon = spawnDaemon(["--port", String(port)], env);
+  t.after(() => { if (daemon.child.exitCode === null && daemon.child.signalCode === null) daemon.child.kill(); });
+  try {
+    const readyPort = await waitForDaemonReady(daemon.child, daemon.stderr);
+    assert.equal(readyPort, port, daemon.stderr());
+    const discovery = readDiscovery(home);
+    assert.equal(discovery.pid, daemon.child.pid, "the mismatched record is replaced");
+    assert.equal(discovery.url, "http://127.0.0.1:" + port);
+  } finally {
+    await stopDaemon(daemon.child);
+  }
+});
+
+test("one unhealthy /health probe is retried before a live discovery record is taken over", { timeout: 120000 }, async (t) => {
+  const { home, dbPath, cleanup } = tempHome("health-retry");
+  t.after(cleanup);
+  const env = sandboxEnv(home, dbPath);
+  const fakePort = await freePort();
+  const existingInstance = randomUUID();
+  let probes = 0;
+  const fake = createHttpServer((_req, res) => {
+    probes++;
+    if (probes === 1) {
+      res.writeHead(503, { "content-type": "application/json" });
+      res.end(JSON.stringify({ status: "unhealthy" }));
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({
+      status: "ok",
+      server: "anysearch-mcp",
+      version: "0.0.0",
+      buildId: null,
+      commit: null,
+      builtAt: null,
+      pid: process.pid,
+      startedAt: new Date().toISOString(),
+      instanceId: existingInstance,
+      domain: "default",
+    }));
+  });
+  await new Promise<void>((resolve, reject) => {
+    fake.once("error", reject);
+    fake.listen(fakePort, "127.0.0.1", () => resolve());
+  });
+  t.after(() => new Promise<void>((resolve) => fake.close(() => resolve())));
+  const staleDiscovery = discoveryPath(home);
+  mkdirSync(dirname(staleDiscovery), { recursive: true });
+  const record = {
+    version: 1,
+    url: "http://127.0.0.1:" + fakePort,
+    pid: process.pid,
+    startedAt: new Date().toISOString(),
+    buildId: null,
+    domain: "default",
+    host: hostname(),
+    instanceId: existingInstance,
+  };
+  writeFileSync(staleDiscovery, JSON.stringify(record) + "\n", "utf8");
+  const before = readFileSync(staleDiscovery, "utf8");
+  const second = await runDaemonToExit(["--port", String(await freePort())], env);
+  assert.equal(probes, 2, "the daemon retries one failed health probe");
+  assert.equal(second.code, 1, second.stderr);
+  assert.match(second.stderr, /shared MCP daemon|already running/i);
+  assert.equal(readFileSync(staleDiscovery, "utf8"), before, "the live record is left untouched");
+});
+
+test("a different bearer refuses without stealing the healthy daemon's lock or discovery", { timeout: 120000 }, async (t) => {
+  const { home, dbPath, cleanup } = tempHome("token-mismatch");
+  t.after(cleanup);
+  const envA = sandboxEnv(home, dbPath, { ANS_MCP_KEY: "key-a" });
+  const envB = sandboxEnv(home, dbPath, { ANS_MCP_KEY: "key-b" });
+  const portA = await freePort();
+  const first = spawnDaemon(["--port", String(portA)], envA);
+  t.after(() => { if (first.child.exitCode === null && first.child.signalCode === null) first.child.kill(); });
+  try {
+    await waitForDaemonReady(first.child, first.stderr);
+    const before = readDiscovery(home);
+    const lockPath = discoveryPath(home) + ".lock";
+    const lockBefore = readFileSync(lockPath, "utf8");
+    const second = await runDaemonToExit(["--port", String(await freePort())], envB);
+    assert.equal(second.code, 1, second.stderr);
+    assert.match(second.stderr, /shared MCP daemon|rejected|already running/i);
+    assert.deepEqual(readDiscovery(home), before, "the healthy daemon's discovery record is untouched");
+    assert.equal(readFileSync(lockPath, "utf8"), lockBefore, "the healthy daemon's lock is untouched");
+    assert.equal((await health(portA, "key-a")).status, 200);
+    assert.equal((await health(portA, "key-b")).status, 401);
+  } finally {
+    await stopDaemon(first.child);
+  }
+});
+
+test("a second daemon for the same domain refuses while the first is healthy", { timeout: 120000 }, async (t) => {
+  const { home, dbPath, cleanup } = tempHome("singleton");
+  t.after(cleanup);
+  const env = sandboxEnv(home, dbPath);
+  const port = await freePort();
+  const first = spawnDaemon(["--port", String(port)], env);
+  t.after(() => { if (first.child.exitCode === null) first.child.kill(); });
+  try {
+    await waitForDaemonReady(first.child, first.stderr);
+    const firstDiscovery = readDiscovery(home);
+    const secondPort = await freePort();
+    const second = await runDaemonToExit(["--port", String(secondPort)], env);
+    assert.equal(second.code, 1, second.stderr);
+    assert.match(second.stderr, /already running|shared MCP daemon/i);
+    assert.deepEqual(readDiscovery(home), firstDiscovery, "the healthy daemon's record is not overwritten");
+
+    const rows = processRows(dbPath);
+    assert.equal(rows.length, 2, JSON.stringify(rows));
+    assert.equal(rows.filter((row) => row.pid === first.child.pid && row.endedAt === null).length, 1);
+    const secondRow = rows.find((row) => row.pid !== first.child.pid);
+    assert.equal(secondRow?.entry, "mcp");
+    assert.equal(typeof secondRow?.endedAt, "string", "the refused daemon ends its own process row");
+  } finally {
+    await stopDaemon(first.child);
+  }
+});
+
+test("explicit busy --port fails exit 1; default port falls back to an ephemeral port", { timeout: 150000 }, async (t) => {
+  const { home, dbPath, cleanup } = tempHome("ports");
+  t.after(cleanup);
+  const env = sandboxEnv(home, dbPath);
+
+  // Explicit port: occupied means failure, not fallback.
+  const busyPort = await freePort();
+  const blocker = createServer();
+  await new Promise<void>((resolve, reject) => {
+    blocker.once("error", reject);
+    blocker.listen(busyPort, "127.0.0.1", () => resolve());
+  });
+  t.after(() => new Promise<void>((resolve) => blocker.close(() => resolve())));
+  const explicit = await runDaemonToExit(["--port", String(busyPort)], env);
+  assert.equal(explicit.code, 1, explicit.stderr);
+  assert.match(explicit.stderr, /EADDRINUSE|address already in use/i);
+  assert.equal(existsSync(discoveryPath(home)), false, "no discovery file on explicit-port failure");
+  assert.equal(existsSync(discoveryPath(home) + ".lock"), false, "listen failure releases the singleton lock");
+  const explicitRows = processRows(dbPath);
+  assert.equal(explicitRows.length, 1, JSON.stringify(explicitRows));
+  assert.equal(explicitRows[0]!.entry, "mcp");
+  assert.equal(typeof explicitRows[0]!.endedAt, "string", "listen failure drains the process row");
+
+  // Default 3001 taken: bind an ephemeral port and publish the actual one.
+  const defaultBlocker = createHttpServer((_req, res) => { res.writeHead(404); res.end(); });
+  await new Promise<void>((resolve) => {
+    defaultBlocker.once("error", () => resolve());
+    defaultBlocker.listen(3001, "127.0.0.1", () => resolve());
+  });
+  t.after(() => new Promise<void>((resolve) => {
+    try { defaultBlocker.close(() => resolve()); } catch { resolve(); }
+  }));
+  const daemon = spawnDaemon([], env);
+  t.after(() => { if (daemon.child.exitCode === null) daemon.child.kill(); });
+  try {
+    const actualPort = await waitForDaemonReady(daemon.child, daemon.stderr);
+    assert.notEqual(actualPort, 3001, "default port fallback must not claim 3001");
+    const discovery = readDiscovery(home);
+    assert.equal(discovery.url, "http://127.0.0.1:" + actualPort);
+    const served = await health(actualPort, fileToken(home));
+    assert.equal(served.status, 200);
+  } finally {
+    await stopDaemon(daemon.child);
+  }
+});
+
+test("multi-domain daemons publish separate discovery files and honor ANS_MCP_SERVER_REGISTRY", { timeout: 120000 }, async (t) => {
+  const { home, dbPath, cleanup } = tempHome("domains");
+  t.after(cleanup);
+  const envDefault = sandboxEnv(home, dbPath);
+  const override = join(home, "custom", "docs.json");
+  const envDocs = sandboxEnv(home, dbPath, { ANS_DOMAIN: "docs", ANS_MCP_SERVER_REGISTRY: override });
+  const portDefault = await freePort();
+  const portDocs = await freePort();
+  const first = spawnDaemon(["--port", String(portDefault)], envDefault);
+  const second = spawnDaemon(["--port", String(portDocs)], envDocs);
+  t.after(() => { if (first.child.exitCode === null) first.child.kill(); if (second.child.exitCode === null) second.child.kill(); });
+  try {
+    await Promise.all([
+      waitForDaemonReady(first.child, first.stderr),
+      waitForDaemonReady(second.child, second.stderr),
+    ]);
+    const defaultDiscovery = readDiscovery(home, "default");
+    assert.equal(defaultDiscovery.domain, "default");
+    assert.equal(defaultDiscovery.pid, first.child.pid);
+    assert.equal(defaultDiscovery.url, "http://127.0.0.1:" + portDefault);
+
+    const docsDiscovery = readDiscovery(home, "docs", override);
+    assert.equal(docsDiscovery.domain, "docs");
+    assert.equal(docsDiscovery.pid, second.child.pid);
+    assert.equal(docsDiscovery.url, "http://127.0.0.1:" + portDocs);
+    assert.equal(existsSync(discoveryPath(home, "docs")), false, "the override path replaces the default docs path");
+    assert.equal(existsSync(discoveryPath(home, "default")), true);
+
+    const docsHealth = await health(portDocs, fileToken(home));
+    assert.equal(docsHealth.status, 200);
+    assert.equal(docsHealth.body?.domain, "docs");
+    const defaultHealth = await health(portDefault, fileToken(home));
+    assert.equal(defaultHealth.body?.domain, "default");
+
+    const rows = processRows(dbPath);
+    assert.equal(rows.filter((row) => row.entry === "mcp" && row.endedAt === null).length, 2, JSON.stringify(rows));
+  } finally {
+    await Promise.all([stopDaemon(first.child), stopDaemon(second.child)]);
+  }
+});

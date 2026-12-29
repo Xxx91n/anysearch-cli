@@ -12,6 +12,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { assertDomainName } from "./domain-name.js";
 
 /** The directory name both scopes use. */
 export const ANS_DIR_NAME = ".ans";
@@ -149,6 +150,24 @@ export function ansServerTokenPath(env: NodeJS.ProcessEnv = process.env): string
 
 export function ansServerRegistryPath(env: NodeJS.ProcessEnv = process.env): string {
   return join(ansHomeDir(env), "server.json");
+}
+
+/** Shared MCP daemon discovery files live under `~/.ans/mcp/`. */
+const ANS_MCP_DIR_NAME = "mcp";
+
+function ansMcpDir(env: NodeJS.ProcessEnv = process.env): string {
+  return join(ansHomeDir(env), ANS_MCP_DIR_NAME);
+}
+
+/**
+ * Discovery file for one Active Domain's shared MCP daemon:
+ * `~/.ans/mcp/<domain>.json`. `ANS_MCP_SERVER_REGISTRY` names the file directly
+ * (test override, same idea as `ANS_SERVER_REGISTRY`).
+ */
+export function ansMcpServerRegistryPath(env: NodeJS.ProcessEnv = process.env, domain = "default"): string {
+  const name = assertDomainName(domain);
+  const override = env.ANS_MCP_SERVER_REGISTRY?.trim();
+  return override ? override : join(ansMcpDir(env), name + ".json");
 }
 
 export function ansSessionPath(env: NodeJS.ProcessEnv = process.env): string {
