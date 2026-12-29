@@ -78,27 +78,36 @@ interface HealthProbe {
   instanceId?: string;
 }
 
-async function probeDaemonHealth(url: string, token: string, timeoutMs = 2000): Promise<HealthProbe | null> {
+type HealthProbeOutcome =
+  | { kind: "healthy"; health: HealthProbe }
+  | { kind: "unauthorized" }
+  | { kind: "unhealthy" };
+
+async function probeDaemonHealth(url: string, token: string, timeoutMs = 2000): Promise<HealthProbeOutcome> {
   try {
     const response = await fetch(url.replace(/\/+$/, "") + "/health", {
       headers: { Authorization: "Bearer " + token },
       signal: AbortSignal.timeout(timeoutMs),
     });
+    if (response.status === 401 || response.status === 403) {
+      try { await response.body?.cancel(); } catch { /* already consumed or closed */ }
+      return { kind: "unauthorized" };
+    }
     if (!response.ok) {
       try { await response.body?.cancel(); } catch { /* already consumed or closed */ }
-      return null;
+      return { kind: "unhealthy" };
     }
     const raw: unknown = await response.json();
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-    if (!("status" in raw) || raw.status !== "ok") return null;
-    if (!("server" in raw) || raw.server !== "anysearch-mcp") return null;
-    const probe: HealthProbe = { status: "ok", server: "anysearch-mcp" };
-    if ("pid" in raw && typeof raw.pid === "number") probe.pid = raw.pid;
-    if ("domain" in raw && typeof raw.domain === "string") probe.domain = raw.domain;
-    if ("instanceId" in raw && typeof raw.instanceId === "string") probe.instanceId = raw.instanceId;
-    return probe;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { kind: "unhealthy" };
+    if (!("status" in raw) || raw.status !== "ok") return { kind: "unhealthy" };
+    if (!("server" in raw) || raw.server !== "anysearch-mcp") return { kind: "unhealthy" };
+    const health: HealthProbe = { status: "ok", server: "anysearch-mcp" };
+    if ("pid" in raw && typeof raw.pid === "number") health.pid = raw.pid;
+    if ("domain" in raw && typeof raw.domain === "string") health.domain = raw.domain;
+    if ("instanceId" in raw && typeof raw.instanceId === "string") health.instanceId = raw.instanceId;
+    return { kind: "healthy", health };
   } catch {
-    return null;
+    return { kind: "unhealthy" };
   }
 }
 
@@ -112,6 +121,9 @@ function listenDaemon(
   },
 ): Promise<{ server: Server; port: number }> {
   // ES2022 libs (apps/mcp) have no Promise.withResolvers; keep the executor form.
+  // Design: an explicit --port that is busy fails; only the unspecified default
+  // port falls back to an ephemeral port — the operator's chosen port is never
+  // silently changed.
   return new Promise((resolve, reject) => {
     let settled = false;
     let fallbackTried = false;
@@ -191,25 +203,32 @@ export async function startDaemon(
   }
 
   // One daemon per domain: a record whose owner answers /health with the same
-  // instanceId is healthy, so refuse a second start. Anything else (dead pid,
-  // wrong host, unreachable or mismatched /health) is stale and taken over.
+  // instanceId is healthy, so refuse a second start. A 401/403 answer proves a
+  // daemon is up with a different bearer, so refuse without stealing its lock;
+  // an unreachable or unhealthy owner is stale and may be taken over.
   const existing = readMcpServerRegistry(env, domain);
   let stalePid: number | undefined;
   if (existing) {
-    const healthProbe = await probeDaemonHealth(existing.url, auth.token);
-    if (
-      healthProbe !== null &&
-      healthProbe.instanceId === existing.instanceId &&
-      healthProbe.domain === existing.domain &&
-      healthProbe.pid === existing.pid
-    ) {
+    const outcome = await probeDaemonHealth(existing.url, auth.token);
+    if (outcome.kind === "healthy") {
+      const healthProbe = outcome.health;
+      if (
+        healthProbe.instanceId === existing.instanceId &&
+        healthProbe.domain === existing.domain &&
+        healthProbe.pid === existing.pid
+      ) {
+        throw new Error(
+          "a shared MCP daemon is already running for domain \"" + domain + "\" at " + existing.url +
+          " (pid " + existing.pid + ")",
+        );
+      }
+    }
+    if (outcome.kind === "unauthorized") {
       throw new Error(
-        "a shared MCP daemon is already running for domain \"" + domain + "\" at " + existing.url +
-        " (pid " + existing.pid + ")",
+        "a shared MCP daemon is running for domain \"" + domain + "\" at " + existing.url +
+        " but rejected this process's bearer token",
       );
     }
-    // The record's owner is alive enough to be readable but failed /health:
-    // its lock (if any) is stale and may be taken over.
     stalePid = existing.pid;
   }
 

@@ -100,6 +100,9 @@ resolution of the Active Domain. It implies `--transport http`, binds
 - **Process record** — the daemon registers one `entry=mcp` process row,
   records its build when stamped, and ends the row on exit. Registration
   failure only warns and the daemon keeps serving.
+- **Client endpoint** — `ANS_MCP_URL` is explicit operator input and is not
+  forced to loopback; pointing a client at a remote endpoint sends its bearer
+  token to that server.
 - **Trust boundary** — the daemon, the (future) stdio bridge and the resident
   plugin service share one installation token and one store; processes of the
   same OS account are the trusted boundary. Other local OS accounts are

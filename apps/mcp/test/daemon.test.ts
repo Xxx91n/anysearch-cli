@@ -351,6 +351,31 @@ test("an unhealthy discovery record with a live pid lets the new daemon take ove
   }
 });
 
+test("a different bearer refuses without stealing the healthy daemon's lock or discovery", { timeout: 120000 }, async (t) => {
+  const { home, dbPath, cleanup } = tempHome("token-mismatch");
+  t.after(cleanup);
+  const envA = sandboxEnv(home, dbPath, { ANS_MCP_KEY: "key-a" });
+  const envB = sandboxEnv(home, dbPath, { ANS_MCP_KEY: "key-b" });
+  const portA = await freePort();
+  const first = spawnDaemon(["--port", String(portA)], envA);
+  t.after(() => { if (first.child.exitCode === null && first.child.signalCode === null) first.child.kill(); });
+  try {
+    await waitForDaemonReady(first.child, first.stderr);
+    const before = readDiscovery(home);
+    const lockPath = discoveryPath(home) + ".lock";
+    const lockBefore = readFileSync(lockPath, "utf8");
+    const second = await runDaemonToExit(["--port", String(await freePort())], envB);
+    assert.equal(second.code, 1, second.stderr);
+    assert.match(second.stderr, /shared MCP daemon|rejected|already running/i);
+    assert.deepEqual(readDiscovery(home), before, "the healthy daemon's discovery record is untouched");
+    assert.equal(readFileSync(lockPath, "utf8"), lockBefore, "the healthy daemon's lock is untouched");
+    assert.equal((await health(portA, "key-a")).status, 200);
+    assert.equal((await health(portA, "key-b")).status, 401);
+  } finally {
+    await stopDaemon(first.child);
+  }
+});
+
 test("a second daemon for the same domain refuses while the first is healthy", { timeout: 120000 }, async (t) => {
   const { home, dbPath, cleanup } = tempHome("singleton");
   t.after(cleanup);

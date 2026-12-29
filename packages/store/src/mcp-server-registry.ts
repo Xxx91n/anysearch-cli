@@ -27,8 +27,6 @@ export interface McpServerLockOptions {
   stalePid?: number;
 }
 
-const MCP_SERVER_LOCK_STARTUP_GRACE_MS = 15_000;
-
 export interface McpServerRegistryEntry {
   version: 1;
   url: string;
@@ -179,14 +177,14 @@ function readLockRecord(path: string): McpServerLockRecord | null {
   }
 }
 
+// Design: a live holder on this host blocks a starter — only the pid from a
+// failed /health discovery probe is stale enough to pass the live-pid check.
 function lockBlocksStarter(path: string, opts: McpServerLockOptions): boolean {
   const existing = readLockRecord(path);
   if (!existing) return false;
   if (existing.host !== hostname() || !pidIsAlive(existing.pid)) return false;
   if (opts.stalePid !== undefined && existing.pid === opts.stalePid) return false;
-  const age = Date.now() - Date.parse(existing.startedAt);
-  // A live lock older than the startup grace belongs to a wedged or reused pid.
-  return !(Number.isFinite(age) && age >= MCP_SERVER_LOCK_STARTUP_GRACE_MS);
+  return true;
 }
 
 /**

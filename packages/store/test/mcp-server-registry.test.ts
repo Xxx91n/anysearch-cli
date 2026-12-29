@@ -293,14 +293,13 @@ test("singleton lock: atomic acquire, held refusal, own-only release, stale take
     );
     releaseMcpServerLock(takeover, env, "docs");
 
-    // A live lock older than the startup grace belongs to a wedged/reused pid.
+    // Age alone never expires a live holder's lock.
     writeFileSync(
       lockPath,
       JSON.stringify({ ...record, instanceId: randomUUID(), startedAt: new Date(Date.now() - 60_000).toISOString() }) + "\n",
       "utf8",
     );
-    assert.equal(acquireMcpServerLock(record, env, "docs"), true, "an old live lock is taken over");
-    releaseMcpServerLock(record, env, "docs");
+    assert.equal(acquireMcpServerLock(record, env, "docs"), false, "a live lock is not expired by age");
 
     writeFileSync(lockPath, JSON.stringify({ ...record, pid: 2147483646 }) + "\n", "utf8");
     assert.equal(acquireMcpServerLock(record, env, "docs"), true, "a dead-owner lock is taken over");
