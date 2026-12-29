@@ -9,8 +9,9 @@ import { dirname, join } from "node:path";
 import { createServer } from "node:net";
 import { createServer as createHttpServer } from "node:http";
 import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import Database from "better-sqlite3";
 import { captureHostEnv } from "@anysearch-cli/kernel";
 import { enterDaemonNeutralCwd } from "../src/daemon.js";
@@ -18,6 +19,9 @@ import { enterDaemonNeutralCwd } from "../src/daemon.js";
 const MCP_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const ENTRY = join(MCP_DIR, "src", "index.ts");
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Resolve tsx from this package once; a spawned daemon launched from another
+// cwd (the neutral-cwd test) can no longer resolve the bare `tsx` specifier.
+const TSX_IMPORT = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
 
 interface ProcessRow {
   pid: number;
@@ -79,7 +83,7 @@ function spawnDaemon(
   env: NodeJS.ProcessEnv,
   cwd: string = MCP_DIR,
 ): { child: ChildProcess; stderr: () => string } {
-  const child = spawn(process.execPath, ["--import", "tsx", ENTRY, "--transport", "http", "--daemon", ...args], {
+  const child = spawn(process.execPath, ["--import", TSX_IMPORT, ENTRY, "--transport", "http", "--daemon", ...args], {
     cwd,
     env,
     stdio: ["ignore", "pipe", "pipe"],
