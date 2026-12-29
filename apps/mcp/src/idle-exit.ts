@@ -6,7 +6,7 @@ import { readUpgradePauseRecord } from "@anysearch-cli/store/upgrade-pause";
 /** 默认关闭，设置 ANS_MCP_IDLE_MS 才开启空闲退出。 */
 export const DEFAULT_MCP_IDLE_MS = 0;
 
-/** 等在途归零的总上限；后台记忆写入已计入 activeCount，留 120 秒让它们写完。 */
+/** 等在途归零的总上限；不短于后台总结/记忆写入的预算。 */
 export const DEFAULT_ACTIVE_WAIT_MS = 120_000;
 
 /** Largest delay setTimeout accepts without collapsing to 1 ms. */
@@ -161,12 +161,12 @@ export async function waitForActiveZero(
 ): Promise<void> {
   const pollMs = opts.pollMs ?? 25;
   const waitMs = opts.waitMs ?? DEFAULT_ACTIVE_WAIT_MS;
-  const deadline = Date.now() + waitMs;
+  const started = performance.now();
   for (;;) {
     let active: number;
     try { active = activeCount(); } catch { active = 1; }
     if (active <= 0) return;
-    if (Date.now() >= deadline) {
+    if (performance.now() - started >= waitMs) {
       opts.onTimeout?.();
       return;
     }
