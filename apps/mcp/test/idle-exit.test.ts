@@ -264,20 +264,23 @@ test("stop cancels the countdown", (t) => {
   assert.equal(fired, 0);
 });
 
-test("waitForActiveZero waits out real activity and only bounds an unreadable counter", async () => {
+test("waitForActiveZero waits out real activity and bounds the total wait with a warning", async () => {
   let remaining = 2;
   await waitForActiveZero(() => (remaining-- > 0 ? 1 : 0), { pollMs: 1 });
   assert.equal(remaining, -1, "polled until the count reached zero");
 
-  let warnings = 0;
+  let timeouts = 0;
+  await waitForActiveZero(() => -1, { onTimeout: () => { timeouts += 1; } });
+  assert.equal(timeouts, 0, "a negative count is already settled");
+
   const started = Date.now();
-  await waitForActiveZero(() => { throw new Error("counter broke"); }, {
+  await waitForActiveZero(() => 1, {
     pollMs: 2,
-    unreadableMs: 20,
-    onUnreadable: () => { warnings += 1; },
+    waitMs: 20,
+    onTimeout: () => { timeouts += 1; },
   });
-  assert.equal(warnings, 1, "an unreadable counter warns once before continuing");
-  assert.ok(Date.now() - started >= 10, "it waited before giving up on the unreadable counter");
+  assert.equal(timeouts, 1, "a stuck count warns once before continuing");
+  assert.ok(Date.now() - started >= 10, "it waited before giving up on stuck activity");
 });
 
 test("runIdleShutdown keeps the spec §2.7 order", async () => {

@@ -198,6 +198,7 @@ export async function startDaemon(
     writeStderr("[warn] " + message);
   });
   const idleMs = parseIdleMs(env.ANS_MCP_IDLE_MS, DEFAULT_MCP_IDLE_MS, (line) => warn(line));
+  const activeWaitMs = 30_000;
   const idleExit = {
     endProcessRecord: opts.idleExit?.endProcessRecord ?? (() => { /* no process record wired */ }),
     exit: opts.idleExit?.exit ?? ((code: number) => process.exit(code)),
@@ -408,11 +409,12 @@ export async function startDaemon(
           closeServer,
           clearDiscovery,
           activeCount,
-          waitForIdle: async () => {
-            await waitForActiveZero(activeCount, {
-              onUnreadable: () => warn("idle exit: active count unreadable for 5s; continuing shutdown"),
-            });
-          },
+          waitForIdle: () => waitForActiveZero(activeCount, {
+            waitMs: activeWaitMs,
+            onTimeout: () => warn(
+              "idle exit: active work still running after " + Math.round(activeWaitMs / 1000) + "s; continuing shutdown",
+            ),
+          }),
           endProcessRecord: () => idleExit.endProcessRecord(),
           runTeardown: () => runTeardown(),
           releaseLock,

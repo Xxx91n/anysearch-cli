@@ -151,32 +151,20 @@ export function startIdleExit(opts: IdleExitOptions): IdleExitWatch {
   return watch;
 }
 
-/**
- * 等到在途数归零。真实的在途工作一直等到干完；只有计数器读不出来时，
- * 持续一段时间后提示并放行收尾。
- */
+/** 等到在途数归零，超时就放行收尾。 */
 export async function waitForActiveZero(
   activeCount: () => number,
-  opts: { pollMs?: number; unreadableMs?: number; onUnreadable?: () => void } = {},
+  opts: { pollMs?: number; waitMs?: number; onTimeout?: () => void } = {},
 ): Promise<void> {
   const pollMs = opts.pollMs ?? 25;
-  const unreadableMs = opts.unreadableMs ?? 5000;
-  let unreadableSince: number | undefined;
+  const waitMs = opts.waitMs ?? 30000;
+  const deadline = Date.now() + waitMs;
   for (;;) {
-    let active: number;
-    try {
-      active = activeCount();
-      unreadableSince = undefined;
-    } catch {
-      unreadableSince ??= Date.now();
-      if (Date.now() - unreadableSince >= unreadableMs) {
-        opts.onUnreadable?.();
-        return;
-      }
-      await new Promise<void>((resolve) => setTimeout(resolve, pollMs));
-      continue;
+    if (activeCount() <= 0) return;
+    if (Date.now() >= deadline) {
+      opts.onTimeout?.();
+      return;
     }
-    if (active === 0) return;
     await new Promise<void>((resolve) => setTimeout(resolve, pollMs));
   }
 }
