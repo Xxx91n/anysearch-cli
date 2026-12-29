@@ -18,6 +18,8 @@
 
 - **共享 MCP daemon 基础（#1122）**：`ans-mcp --transport http --daemon` 和 `ans mcp --daemon` 按当前领域启动只绑 `127.0.0.1` 的共享 daemon，写 `~/.ans/mcp/<domain>.json` 发现文件（`ANS_MCP_SERVER_REGISTRY` 可覆盖测试路径），用发现文件旁的原子单例锁拦住并发/重复启动，按 `ANS_MCP_KEY > ANS_SERVER_TOKEN > ~/.ans/server-token` 鉴权（`ANS_MCP_KEY` 非空严格覆盖，空/空白视为未设置，永不无鉴权）；Host/Origin 403 在 401 之前，CORS 只反射 loopback，1 MiB body 返回 JSON 413、坏 JSON 返回 JSON 400、500 脱敏；`/health` 返回构建字段、`pid`、`startedAt`、`instanceId`、`domain`；同一领域已有健康 daemon 时拒绝第二个，显式端口占用退出 1，默认 3001 占用回落临时端口；登记 1 条 `entry=mcp`；standalone HTTP 保持原行为。
 
+- **共享 MCP daemon 空闲退出（#1124）**：`ans-mcp --daemon` 支持 `ANS_MCP_IDLE_MS`（毫秒；Phase 2a 默认 0 禁用，空串按未设置，非法/负数/NaN/Infinity/超出定时器范围回落默认并在 stderr 警告一次，不复用插件服务的 `parseDrainMs`）；在途 `/mcp` 请求、本进程在途 MCP task、pending 后台记忆写入都算活动，`/health` 不算；`lateSettlement` 仍 pending 时先宽限一个空闲周期再退；准入 gate 或 `~/.ans/.upgrade-pause.json` 存在时不退；退出顺序为停 timer → `server.close()` + `closeIdleConnections` → 清自己的发现记录 → 确认 active=0 → `processRecord.end()` → `runTeardown()` → 释放单例锁 → exit 0。
+
 ### Changed
 
 - **发布治理：** `docs/publishing.md` 补上 bump 时刻与 tag 时刻两套机器检查、`git tag -a` 要求和错 tag 的处理；`docs/agents/gate-rules.md` 记下两条 `v*` tag ruleset 决策（`v* tag creation` 只限制创建、bypass 仅维护者 `Xxx91n`；`v* tag immutability` 禁止 update / deletion / force push、无 bypass），ruleset 管身份与不可变性、CI 管语义；`tagVersionProblem` 不再建议移动 tag，改为提示 tag 已创建不可移动，并按版本方向给出出路：根版本领先时保留根版本并打它的新 tag；tag 版本领先时把根版本改到 tag 的版本，或从 tag 版本 bump patch 后打新 tag。

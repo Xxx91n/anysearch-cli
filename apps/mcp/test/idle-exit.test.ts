@@ -1,0 +1,245 @@
+// #1124: idle exit for the shared MCP daemon (spec #1120 §2.7).
+//
+// Pins the public seams the daemon leans on: ANS_MCP_IDLE_MS parsing, the
+// upgrade pause check, activity/guard handling of the idle timer, and the
+// exact shutdown order.
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import {
+  DEFAULT_MCP_IDLE_MS,
+  hasUpgradePauseRecord,
+  parseIdleMs,
+  runIdleShutdown,
+  startIdleExit,
+} from "../src/idle-exit.js";
+
+test("parseIdleMs: 0 disables, blank is unset, bad values fall back and warn once", () => {
+  const lines: string[] = [];
+  const write = (line: string) => { lines.push(line); };
+  assert.equal(DEFAULT_MCP_IDLE_MS, 0, "Phase 2a default is disabled");
+  assert.equal(parseIdleMs(undefined, DEFAULT_MCP_IDLE_MS, write), 0);
+  assert.equal(parseIdleMs("", DEFAULT_MCP_IDLE_MS, write), 0);
+  assert.equal(parseIdleMs("   ", DEFAULT_MCP_IDLE_MS, write), 0);
+  assert.equal(parseIdleMs("0", DEFAULT_MCP_IDLE_MS, write), 0, "0 is valid and disables");
+  assert.equal(parseIdleMs("250", DEFAULT_MCP_IDLE_MS, write), 250);
+  assert.deepEqual(lines, [], "unset, blank and valid values are silent");
+
+  for (const bad of ["abc", "-1", "-0.5", "NaN", "Infinity", "-Infinity", "1e309", "2147483648"]) {
+    lines.length = 0;
+    assert.equal(parseIdleMs(bad, DEFAULT_MCP_IDLE_MS, write), 0, bad + " falls back to the default");
+    assert.equal(lines.length, 1, bad + " warns once");
+    assert.match(lines[0]!, /ANS_MCP_IDLE_MS=/);
+    assert.match(lines[0]!, /using 0ms/);
+  }
+
+  lines.length = 0;
+  assert.equal(parseIdleMs("oops", 1800000, write), 1800000, "falls back to the current default");
+  assert.equal(lines.length, 1);
+  assert.match(lines[0]!, /using 1800000ms/);
+});
+
+test("hasUpgradePauseRecord reads the CLI pause record; corrupt files read as absent", (t) => {
+  const home = mkdtempSync(join(tmpdir(), "ans-mcp-idle-pause-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const env = { HOME: home, USERPROFILE: home } as NodeJS.ProcessEnv;
+  assert.equal(hasUpgradePauseRecord(env), false, "no record");
+
+  const path = join(home, ".ans", ".upgrade-pause.json");
+  mkdirSync(join(home, ".ans"), { recursive: true });
+  const valid = {
+    version: 1,
+    gateId: "upgrade-1",
+    gateOpenedAt: null,
+    drainedAt: new Date().toISOString(),
+    from: { buildId: null, version: "0.0.0", commit: null, builtAt: null },
+  };
+  writeFileSync(path, JSON.stringify(valid), "utf8");
+  assert.equal(hasUpgradePauseRecord(env), true, "a valid pause record blocks idle exit");
+
+  writeFileSync(path, "{not json", "utf8");
+  assert.equal(hasUpgradePauseRecord(env), false, "corrupt JSON reads as absent");
+  writeFileSync(path, JSON.stringify({ ...valid, version: 2 }), "utf8");
+  assert.equal(hasUpgradePauseRecord(env), false, "wrong version reads as absent");
+  writeFileSync(path, JSON.stringify({ version: 1, gateId: "g" }), "utf8");
+  assert.equal(hasUpgradePauseRecord(env), false, "partial record reads as absent");
+});
+
+function idleOptions(overrides: Partial<Parameters<typeof startIdleExit>[0]> = {}) {
+  return {
+    idleMs: 100,
+    activeCount: () => 0,
+    lateSettlementPending: () => false,
+    upgradePaused: () => false,
+    shutdown: () => {},
+    ...overrides,
+  };
+}
+
+test("startIdleExit fires once the idle window elapses", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let fired = 0;
+  const watch = startIdleExit(idleOptions({ shutdown: () => { fired += 1; } }));
+  t.mock.timers.tick(99);
+  assert.equal(fired, 0, "not before the window");
+  t.mock.timers.tick(1);
+  assert.equal(fired, 1, "fires when the window elapses");
+  assert.equal(watch.shuttingDown, true);
+  t.mock.timers.tick(5000);
+  assert.equal(fired, 1, "shutdown runs once");
+  watch.stop();
+});
+
+test("startIdleExit with idleMs 0 is inert", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let fired = 0;
+  const watch = startIdleExit(idleOptions({ idleMs: 0, shutdown: () => { fired += 1; } }));
+  t.mock.timers.tick(60000);
+  assert.equal(fired, 0);
+  assert.equal(watch.shuttingDown, false);
+  watch.stop();
+});
+
+test("activity (touch) restarts the countdown", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let fired = 0;
+  const watch = startIdleExit(idleOptions({ shutdown: () => { fired += 1; } }));
+  t.mock.timers.tick(60);
+  watch.touch();
+  t.mock.timers.tick(60);
+  assert.equal(fired, 0, "the window restarted at touch");
+  t.mock.timers.tick(40);
+  assert.equal(fired, 1, "fires one window after the last activity");
+  watch.stop();
+});
+
+test("in-flight activity blocks exit and the daemon exits after it clears", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let active = 2;
+  let fired = 0;
+  const watch = startIdleExit(idleOptions({
+    activeCount: () => active,
+    shutdown: () => { fired += 1; },
+  }));
+  t.mock.timers.tick(100);
+  t.mock.timers.tick(100);
+  assert.equal(fired, 0, "never exits while activity is in flight");
+  active = 0;
+  t.mock.timers.tick(100);
+  assert.equal(fired, 1, "exits once the next window passes with active=0");
+  watch.stop();
+});
+
+test("an upgrade gate or pause keeps the daemon alive until it clears", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let paused = true;
+  let fired = 0;
+  const watch = startIdleExit(idleOptions({
+    upgradePaused: () => paused,
+    shutdown: () => { fired += 1; },
+  }));
+  t.mock.timers.tick(100);
+  t.mock.timers.tick(100);
+  t.mock.timers.tick(100);
+  assert.equal(fired, 0, "no exit while the gate/pause exists");
+  paused = false;
+  t.mock.timers.tick(100);
+  assert.equal(fired, 1, "exits on the next window after the gate/pause clears");
+  watch.stop();
+});
+
+test("a pending late settlement gets exactly one idle cycle of grace", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let late = true;
+  let fired = 0;
+  const watch = startIdleExit(idleOptions({
+    lateSettlementPending: () => late,
+    shutdown: () => { fired += 1; },
+  }));
+  t.mock.timers.tick(100);
+  assert.equal(fired, 0, "first window defers one idle cycle");
+  assert.equal(watch.shuttingDown, false);
+  t.mock.timers.tick(100);
+  assert.equal(fired, 1, "still pending after the grace: exits anyway");
+  watch.stop();
+});
+
+test("activity during the late-settlement grace clears the grace", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let fired = 0;
+  const watch = startIdleExit(idleOptions({
+    lateSettlementPending: () => true,
+    shutdown: () => { fired += 1; },
+  }));
+  t.mock.timers.tick(100);
+  assert.equal(fired, 0, "grace consumed");
+  watch.touch();
+  t.mock.timers.tick(100);
+  assert.equal(fired, 0, "a fresh idle window gets its own grace");
+  t.mock.timers.tick(100);
+  assert.equal(fired, 1);
+  watch.stop();
+});
+
+test("stop cancels the countdown", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let fired = 0;
+  const watch = startIdleExit(idleOptions({ shutdown: () => { fired += 1; } }));
+  watch.stop();
+  watch.touch();
+  t.mock.timers.tick(10000);
+  assert.equal(fired, 0);
+});
+
+test("runIdleShutdown keeps the spec §2.7 order", async () => {
+  const calls: string[] = [];
+  await runIdleShutdown({
+    stopTimer: () => { calls.push("stopTimer"); },
+    closeServer: async () => { calls.push("closeServer"); },
+    clearDiscovery: () => { calls.push("clearDiscovery"); },
+    activeCount: () => { calls.push("activeCount"); return 0; },
+    waitForIdle: async () => { calls.push("waitForIdle"); },
+    endProcessRecord: () => { calls.push("endProcessRecord"); },
+    runTeardown: () => { calls.push("runTeardown"); },
+    releaseLock: () => { calls.push("releaseLock"); },
+    exit: () => { calls.push("exit"); },
+  });
+  assert.deepEqual(calls, [
+    "stopTimer",
+    "closeServer",
+    "clearDiscovery",
+    "activeCount",
+    "endProcessRecord",
+    "runTeardown",
+    "releaseLock",
+    "exit",
+  ]);
+});
+
+test("runIdleShutdown waits for active=0 before ending the record, and a failing step never skips exit", async () => {
+  const calls: string[] = [];
+  let active = 1;
+  await runIdleShutdown({
+    stopTimer: () => { calls.push("stopTimer"); },
+    closeServer: async () => { calls.push("closeServer"); throw new Error("close failed"); },
+    clearDiscovery: () => { calls.push("clearDiscovery"); throw new Error("clear failed"); },
+    activeCount: () => active,
+    waitForIdle: async () => { calls.push("waitForIdle"); active = 0; },
+    endProcessRecord: () => { calls.push("endProcessRecord"); },
+    runTeardown: () => { calls.push("runTeardown"); },
+    releaseLock: () => { calls.push("releaseLock"); },
+    exit: () => { calls.push("exit"); },
+  });
+  assert.deepEqual(calls, [
+    "stopTimer",
+    "closeServer",
+    "clearDiscovery",
+    "waitForIdle",
+    "endProcessRecord",
+    "runTeardown",
+    "releaseLock",
+    "exit",
+  ]);
+});

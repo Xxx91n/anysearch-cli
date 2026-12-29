@@ -65,6 +65,13 @@ export interface DaemonHttpOptions {
   health: () => unknown;
   /** Receives unexpected request errors; the caller logs them with redaction. */
   onError?: (error: unknown) => void;
+  /**
+   * Idle-exit activity seam (#1124): begin() runs for every POST /mcp before
+   * body parsing and returns the idempotent release.
+   */
+  activity?: {
+    begin(): () => void;
+  };
 }
 
 /**
@@ -105,9 +112,27 @@ export function createHttpApp(
   daemon?: DaemonHttpOptions,
 ): Express {
   const app = express();
+  // #1124: in-flight /mcp requests are daemon idle-exit activity. A request
+  // counts from before body parsing until the handler's finally has awaited
+  // server.close(); responses that never reach the handler (403/401/400/413/404)
+  // release on finish/close.
+  const trackedRequests = new WeakMap<Response, { release: () => void; handled: boolean }>();
 
   if (daemon) {
     app.disable("x-powered-by");
+    const activity = daemon.activity;
+    if (activity) {
+      app.use((req, res, next) => {
+        if (req.method === "POST" && req.path === "/mcp") {
+          const tracked = { release: activity.begin(), handled: false };
+          trackedRequests.set(res, tracked);
+          const releaseIfUnhandled = (): void => { if (!tracked.handled) tracked.release(); };
+          res.once("finish", releaseIfUnhandled);
+          res.once("close", releaseIfUnhandled);
+        }
+        next();
+      });
+    }
     // Design: Host/Origin runs before auth (403-before-401) — a cross-site
     // caller never learns whether a token would pass. CORS reflects a loopback
     // Origin only, never "*"; OPTIONS answers before auth so a browser
@@ -171,6 +196,10 @@ export function createHttpApp(
   }
 
   app.post("/mcp", async (req, res) => {
+    // #1124: once the handler owns the request, only its finally releases the
+    // activity — after await server.close(), not on response finish.
+    const tracked = trackedRequests.get(res);
+    if (tracked) tracked.handled = true;
     // stateless factory pattern: a fresh server per request, sharing the
     // startup engine and process-level tool state (#112, #210).
     // #209: stateless Streamable HTTP cancellation is signalled by closing the
@@ -223,9 +252,13 @@ export function createHttpApp(
     } finally {
       req.off("aborted", abortIfDisconnected);
       res.off("close", abortIfDisconnected);
-      // release the per-request server's listeners on EVERY path; the shared
-      // engine stays open for the next request (#112 — no per-request growth).
-      if (server) await server.close();
+      try {
+        // release the per-request server's listeners on EVERY path; the shared
+        // engine stays open for the next request (#112 — no per-request growth).
+        if (server) await server.close();
+      } finally {
+        trackedRequests.get(res)?.release();
+      }
     }
   });
 

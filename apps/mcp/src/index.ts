@@ -59,6 +59,10 @@ async function main(transport: McpTransport, port: number, daemon: boolean, port
         port,
         portSpecified,
         fatal: (error) => failStartup(error),
+        idleExit: {
+          endProcessRecord: () => { processRecord?.end(); },
+          exit: () => { process.exit(0); },
+        },
       });
       process.stderr.write(
         "anysearch MCP server: HTTP daemon on port " + handle.port +

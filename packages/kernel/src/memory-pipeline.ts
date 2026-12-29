@@ -815,6 +815,19 @@ function lastAnchorOfType<T extends { anchorType: string }>(anchors: T[], anchor
   return found;
 }
 
+/**
+ * Process-wide count of background writes still in flight across every
+ * MemoryPipeline (#1124). The MCP daemon reads this as idle-exit activity:
+ * each stateless ans_chat request builds its own pipeline, and the daemon must
+ * not exit while any of those background anchor writes is still running.
+ */
+let processPendingWrites = 0;
+
+/** In-flight background memory writes in this process (#1124 idle activity). */
+export function pendingMemoryWrites(): number {
+  return processPendingWrites;
+}
+
 export class MemoryPipeline {
   private deps: MemoryPipelineDeps;
   // rag adapter registry (#35): domain.rag.adapter -> adapter, resolved per
@@ -1862,7 +1875,8 @@ export class MemoryPipeline {
   /** Register a background write so flush() can wait for it. */
   private track(p: Promise<unknown>): void {
     this.pendingWrites.add(p);
-    const done = () => { this.pendingWrites.delete(p); };
+    processPendingWrites += 1;
+    const done = () => { if (this.pendingWrites.delete(p)) processPendingWrites -= 1; };
     p.then(done, done);
   }
 

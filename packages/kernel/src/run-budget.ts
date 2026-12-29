@@ -84,6 +84,18 @@ interface BillingScope {
 }
 
 /**
+ * Process-wide count of runs whose late settlement write is still pending
+ * (#1124). The MCP daemon treats it as a short grace before idle exit: one
+ * idle cycle to let the write land, then the daemon exits anyway.
+ */
+const booksWithPendingLate = new Set<RunBudgetCycle>();
+
+/** Runs in this process with a late settlement write still pending (#1124 idle activity). */
+export function pendingLateSettlements(): number {
+  return booksWithPendingLate.size;
+}
+
+/**
  * One run's budget books. Created at the run boundary, settled at the end, and
  * kept afterwards only so a host can drain the late write it scheduled.
  */
@@ -125,6 +137,13 @@ export class RunBudgetCycle {
   private lateSettlement?: Promise<void>;
   private latePending = false;
   private lateWriteFailed = false;
+
+  /** Keep this run in the process-wide pending set in step with its flag. */
+  private setLatePending(value: boolean): void {
+    this.latePending = value;
+    if (value) booksWithPendingLate.add(this);
+    else booksWithPendingLate.delete(this);
+  }
 
   /** The exit path settles once; a second call must not book the same spend. */
   private finalized = false;
@@ -345,7 +364,7 @@ export class RunBudgetCycle {
     const clearIfStillOurs = (): void => {
       if (this.lateSettlement !== pending) return;
       this.lateSettlement = undefined;
-      this.latePending = false;
+      this.setLatePending(false);
       // The failure was reported by the call that got here; a second drain must
       // not repeat it, or the book would never be pruned.
       this.lateWriteFailed = false;
@@ -375,7 +394,7 @@ export class RunBudgetCycle {
    */
   private scheduleLate(prompt: Promise<unknown>, readUsage: () => UsageBooks): void {
     this.lateWriteFailed = false;
-    this.latePending = true;
+    this.setLatePending(true);
     const settleDelta = (): void => {
       const usage = readUsage();
       const tokensOk = this.settleTokenDelta(usage.run.totalTokens + usage.compaction.totalTokens);
@@ -389,10 +408,10 @@ export class RunBudgetCycle {
     this.lateSettlement = prompt.then(settleDelta, settleDelta).then(
       // The write landed: a host that never drains must still see it as done,
       // or this run's books would be kept forever.
-      () => { this.latePending = false; },
+      () => { this.setLatePending(false); },
       // settleDelta does not throw; this keeps a surprise rejection from becoming
       // an unhandled one in a host that never drains.
-      () => { this.lateWriteFailed = true; this.latePending = false; },
+      () => { this.lateWriteFailed = true; this.setLatePending(false); },
     );
   }
 

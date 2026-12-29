@@ -41,7 +41,7 @@ export {
   resolveWiring,
 } from "./pi-runtime";
 // The token reserve formula (#973).
-export { resolveTokenReserve } from "./run-budget";
+export { pendingLateSettlements, resolveTokenReserve } from "./run-budget";
 export { BUILTIN_SEARCH_TOOL } from "./tool-admission";
 export { resolveContextOccupancy } from "./turn-evidence";
 export type {

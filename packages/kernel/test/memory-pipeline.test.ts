@@ -4,7 +4,7 @@
 // ponytail: no test framework, assert-based demo.
 // Run: tsx test/memory-pipeline.test.ts
 
-import { MemoryPipeline, distillGap, adjudicateReuseCompress, consolidateState, resolveLowWatermark, FALLBACK_LOW_WATERMARK_TOKENS } from "../src/memory-pipeline";
+import { MemoryPipeline, distillGap, adjudicateReuseCompress, consolidateState, pendingMemoryWrites, resolveLowWatermark, FALLBACK_LOW_WATERMARK_TOKENS } from "../src/memory-pipeline";
 import { accumulateUsage, emptyUsageTotals, toSummaryUsage } from "../src/usage";
 import { IR_CUSTOM_INSTRUCTIONS, IR_SUMMARY_SECTIONS } from "../src/ir-schema";
 import type { RetrieverPort, DomainConfigPort, Query } from "../src/ports";
@@ -771,7 +771,9 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
     { role: "assistant", content: [{ type: "tool_use", name: "search", input: { query: "AI research" } }] },
     ...Array.from({ length: 5 }, (_, j) => ({ role: "user", content: `msg${j}` })),
   ];
+  const beforePending = pendingMemoryWrites();
   await pipeline.consolidate(msgs as any, 1000, true);
+  assert(pendingMemoryWrites() > beforePending, "flush: the in-flight background write counts as process activity");
 
   let flushResolutions = 0;
   const flushPromise = pipeline.flush().then(() => { flushResolutions += 1; });
@@ -782,6 +784,7 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
   await flushPromise;
   assert(flushResolutions === 1, "flush: resolves once the pending write completes");
   assert(saved.includes("l2_recall"), "flush: the l2_recall anchor write actually landed before flush returned");
+  assert(pendingMemoryWrites() === beforePending, "flush: the process activity count returns to its prior value");
 }
 
 // Test: a failed/timed-out adjudication does NOT spend a second model call on
