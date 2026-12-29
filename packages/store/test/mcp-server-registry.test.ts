@@ -10,11 +10,14 @@ import { randomUUID } from "node:crypto";
 import { ansMcpServerRegistryPath } from "../src/ans-paths.js";
 import { hostIsLoopback, loopbackUrl, originIsLoopback } from "../src/loopback.js";
 import {
+  acquireMcpServerLock,
   clearMcpServerRegistry,
   readMcpServerRegistry,
+  releaseMcpServerLock,
   resolveMcpDaemonToken,
   serverTokenPath,
   writeMcpServerRegistry,
+  type McpServerLockRecord,
   type McpServerRegistryEntry,
 } from "../src/local-service.js";
 
@@ -221,7 +224,6 @@ test("daemon token priority: ANS_MCP_KEY strict override, blanks fall back, neve
       ANS_SERVER_TOKEN: "server-key",
     });
     assert.equal(withKey.token, "mcp-key");
-    assert.equal(withKey.source, "mcp-key");
     assert.equal(withKey.generated, false);
     assert.equal(existsSync(serverTokenPath(env)), false, "strict override does not mint the install token");
 
@@ -231,10 +233,9 @@ test("daemon token priority: ANS_MCP_KEY strict override, blanks fall back, neve
       ANS_SERVER_TOKEN: "  server-key  ",
     });
     assert.equal(blankKey.token, "server-key");
-    assert.equal(blankKey.source, "env");
+    assert.equal(blankKey.generated, false);
 
     const fileToken = resolveMcpDaemonToken({ ...env, ANS_MCP_KEY: "  ", ANS_SERVER_TOKEN: "  " });
-    assert.equal(fileToken.source, "file");
     assert.equal(fileToken.generated, true);
     assert.match(fileToken.token, /^[0-9a-f]{64}$/, "256-bit hex install token");
     assert.equal(readFileSync(serverTokenPath(env), "utf8").trim(), fileToken.token);
@@ -244,7 +245,49 @@ test("daemon token priority: ANS_MCP_KEY strict override, blanks fall back, neve
     const again = resolveMcpDaemonToken(env);
     assert.equal(again.token, fileToken.token);
     assert.equal(again.generated, false);
-    assert.equal(again.source, "file");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("singleton lock: atomic acquire, held refusal, own-only release, stale takeover", () => {
+  const { home, env } = tempHome("lock");
+  try {
+    const lockPath = ansMcpServerRegistryPath(env, "docs") + ".lock";
+    const record: McpServerLockRecord = {
+      pid: process.pid,
+      host: hostname(),
+      startedAt: new Date().toISOString(),
+      instanceId: randomUUID(),
+    };
+    assert.equal(acquireMcpServerLock(record, env, "docs"), true);
+    assert.equal(existsSync(lockPath), true);
+    if (process.platform !== "win32") {
+      assert.equal(statSync(lockPath).mode & 0o777, 0o600);
+    }
+    assert.equal(
+      acquireMcpServerLock({ ...record, pid: process.pid + 1, instanceId: randomUUID() }, env, "docs"),
+      false,
+      "a held lock refuses a second starter",
+    );
+    assert.equal(
+      acquireMcpServerLock(record, env, "default"),
+      true,
+      "another domain has its own lock",
+    );
+    releaseMcpServerLock({ ...record, instanceId: randomUUID() }, env, "docs");
+    assert.equal(existsSync(lockPath), true, "only the holder's instanceId releases the lock");
+    releaseMcpServerLock(record, env, "docs");
+    assert.equal(existsSync(lockPath), false);
+    releaseMcpServerLock(record, env, "default");
+
+    writeFileSync(lockPath, JSON.stringify({ ...record, pid: 2147483646 }) + "\n", "utf8");
+    assert.equal(acquireMcpServerLock(record, env, "docs"), true, "a dead-owner lock is taken over");
+    releaseMcpServerLock(record, env, "docs");
+
+    writeFileSync(lockPath, "{ broken", "utf8");
+    assert.equal(acquireMcpServerLock(record, env, "docs"), true, "a corrupt lock is taken over");
+    releaseMcpServerLock(record, env, "docs");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

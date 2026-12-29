@@ -225,6 +225,18 @@ test("daemon body cap: auth before parsing, JSON 413 and 400 instead of Express 
     const malformedBody: unknown = await malformed.json();
     assert.equal(typeof malformedBody, "object");
     assert.doesNotMatch(JSON.stringify(malformedBody), /SyntaxError|<html|<pre/i);
+
+    const unsupportedCharset = await fetch("http://127.0.0.1:" + port + "/mcp", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json; charset=latin1",
+        Authorization: "Bearer " + TOKEN,
+      },
+      body: "{}",
+    });
+    assert.equal(unsupportedCharset.status, 415, "other parser 4xx statuses stay distinct");
+    assert.match(unsupportedCharset.headers.get("content-type") ?? "", /application\/json/);
+    assert.doesNotMatch(JSON.stringify(await unsupportedCharset.json()), /Invalid JSON|<html/i);
   } finally {
     await close(server);
   }

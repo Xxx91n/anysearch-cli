@@ -67,11 +67,14 @@ resolution of the Active Domain. It implies `--transport http`, binds
   Windows. `ANS_MCP_SERVER_REGISTRY` overrides the path for tests. Corrupt,
   wrong-host, non-loopback, wrong-domain or dead-owner records read as absent;
   shutdown removes only this process's own record. A healthy daemon already
-  serving the same domain refuses a second start.
+  serving the same domain refuses a second start, and a per-domain lock beside
+  the discovery file refuses concurrent starts.
 - **Port** — default `3001`. An explicit `--port <n>` whose port is taken fails
   with exit 1; when the default port is taken and no `--port` was given, the
   daemon binds an ephemeral port and publishes the actual address. Invalid
-  port values remain usage errors (exit 2).
+  port values remain usage errors (exit 2). The fallback assumes clients read
+  the discovery file; a client still hard-coded to port 3001 (dsh before its
+  discovery follow-up) needs an explicit fixed `--port`.
 - **Auth** — the daemon always requires `Authorization: Bearer` on `/health`
   and `/mcp`. Priority is `ANS_MCP_KEY` (trimmed, non-empty) >
   `ANS_SERVER_TOKEN` (trimmed, non-empty) > `~/.ans/server-token`; a non-empty
@@ -97,6 +100,15 @@ resolution of the Active Domain. It implies `--transport http`, binds
 - **Process record** — the daemon registers one `entry=mcp` process row,
   records its build when stamped, and ends the row on exit. Registration
   failure only warns and the daemon keeps serving.
+- **Trust boundary** — the daemon, the (future) stdio bridge and the resident
+  plugin service share one installation token and one store; processes of the
+  same OS account are the trusted boundary. Other local OS accounts are
+  blocked only by file permissions (best-effort) and the bearer, not by the
+  `127.0.0.1` bind. `x-ans-project` only selects a workspace, not
+  authorization, and `[recall].projects` is a cross-project read allowlist,
+  not principal isolation. Multiple principals need separate stores, daemons
+  and tokens, or OS/network isolation; a shared bearer only blocks
+  unauthenticated callers.
 
 The engine lives for the whole process. DB handles open once, and the
 current domain's provider set and `sources.weights` are fixed when the engine is

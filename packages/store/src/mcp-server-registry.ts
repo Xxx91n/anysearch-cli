@@ -5,7 +5,7 @@
 // and a pid that is not proven dead (`pidIsAlive` keeps an unconfirmable pid).
 // Builtins only, so the future stdio bridge can read discovery without SQLite.
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { ansHomeDir, ansMcpServerRegistryPath } from "./ans-paths.js";
@@ -13,7 +13,14 @@ import { loopbackUrl } from "./loopback.js";
 import { pidIsAlive } from "./process-liveness.js";
 import { ensureUserRootProtected } from "./user-root-permissions.js";
 
-export const MCP_SERVER_REGISTRY_VERSION = 1;
+const MCP_SERVER_REGISTRY_VERSION = 1;
+
+export interface McpServerLockRecord {
+  pid: number;
+  host: string;
+  startedAt: string;
+  instanceId: string;
+}
 
 export interface McpServerRegistryEntry {
   version: 1;
@@ -79,6 +86,18 @@ export function readMcpServerRegistry(
   }
 }
 
+function ensureDiscoveryDir(path: string, env: NodeJS.ProcessEnv): string {
+  const dir = dirname(path);
+  const override = env.ANS_MCP_SERVER_REGISTRY?.trim();
+  if (!override) {
+    const home = ansHomeDir(env);
+    if (!existsSync(home)) mkdirSync(home, { recursive: true, mode: 0o700 });
+    try { ensureUserRootProtected(env); } catch { /* best effort */ }
+  }
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir;
+}
+
 /**
  * Write the discovery record atomically. Throws when the write fails; the
  * daemon catches the error, warns once, and keeps serving.
@@ -90,14 +109,7 @@ export function writeMcpServerRegistry(entry: McpServerRegistryEntry, env: NodeJ
   const origin = loopbackUrl(entry.url);
   if (!origin) throw new Error("MCP server registry only accepts a loopback http(s) URL");
   const path = ansMcpServerRegistryPath(env, entry.domain);
-  const dir = dirname(path);
-  const override = env.ANS_MCP_SERVER_REGISTRY?.trim();
-  if (!override) {
-    const home = ansHomeDir(env);
-    if (!existsSync(home)) mkdirSync(home, { recursive: true, mode: 0o700 });
-    try { ensureUserRootProtected(env); } catch { /* best effort */ }
-  }
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const dir = ensureDiscoveryDir(path, env);
   const tmp = join(dir, "." + basename(path) + "." + process.pid + "." + randomBytes(6).toString("hex") + ".tmp");
   try {
     const record: McpServerRegistryEntry = { ...entry, version: MCP_SERVER_REGISTRY_VERSION, url: origin };
@@ -123,4 +135,102 @@ export function clearMcpServerRegistry(env: NodeJS.ProcessEnv = process.env, dom
   } catch {
     /* already gone or unreadable: nothing to clean up */
   }
+}
+
+function lockPathFor(env: NodeJS.ProcessEnv, domain: string): string {
+  return ansMcpServerRegistryPath(env, domain) + ".lock";
+}
+
+function errorCode(error: unknown): string | undefined {
+  if (error && typeof error === "object" && "code" in error && typeof error.code === "string") return error.code;
+  return undefined;
+}
+
+function parseLockRecord(raw: unknown): McpServerLockRecord | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  const pid = record.pid;
+  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) return null;
+  const hostValue = record.host;
+  const startedAt = asIsoString(record.startedAt);
+  const instanceValue = record.instanceId;
+  if (typeof hostValue !== "string" || startedAt === null) return null;
+  if (typeof instanceValue !== "string" || instanceValue.length === 0) return null;
+  return { pid, host: hostValue, startedAt, instanceId: instanceValue };
+}
+
+function readLockRecord(path: string): McpServerLockRecord | null {
+  try {
+    const raw: unknown = JSON.parse(readFileSync(path, "utf8"));
+    return parseLockRecord(raw);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Acquire the per-domain singleton lock beside the discovery file.
+ *
+ * Design: an atomic hard link of a fully written temp file (falling back to
+ * exclusive create) leaves exactly one holder on concurrent starts. A lock
+ * whose pid is not proven dead on this host is held; a dead, other-host or
+ * corrupt lock is replaced. Returns false when another holder (or a takeover
+ * race) won.
+ */
+export function acquireMcpServerLock(
+  record: McpServerLockRecord,
+  env: NodeJS.ProcessEnv = process.env,
+  domain = "default",
+): boolean {
+  const path = lockPathFor(env, domain);
+  const dir = ensureDiscoveryDir(path, env);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const tmp = join(dir, "." + basename(path) + "." + process.pid + "." + randomBytes(6).toString("hex") + ".tmp");
+    let won = false;
+    try {
+      writeFileSync(tmp, JSON.stringify(record) + "\n", { encoding: "utf8", mode: 0o600, flag: "wx" });
+      try {
+        linkSync(tmp, path);
+        won = true;
+      } catch (error) {
+        if (errorCode(error) === "EEXIST") {
+          const existing = readLockRecord(path);
+          if (existing && existing.host === hostname() && pidIsAlive(existing.pid)) return false;
+          try { unlinkSync(path); } catch { /* raced with another starter */ }
+          continue;
+        }
+        // Filesystems without hard links: fall back to exclusive create.
+        try {
+          writeFileSync(path, JSON.stringify(record) + "\n", { encoding: "utf8", mode: 0o600, flag: "wx" });
+          won = true;
+        } catch (fallbackError) {
+          if (errorCode(fallbackError) !== "EEXIST") throw fallbackError;
+          const existing = readLockRecord(path);
+          if (existing && existing.host === hostname() && pidIsAlive(existing.pid)) return false;
+          try { unlinkSync(path); } catch { /* raced with another starter */ }
+          continue;
+        }
+      }
+    } finally {
+      try { unlinkSync(tmp); } catch { /* linked or never created */ }
+    }
+    if (won) {
+      const verify = readLockRecord(path);
+      return verify?.instanceId === record.instanceId;
+    }
+  }
+  return false;
+}
+
+/** Release the lock only when its pid and instanceId are still this holder's. */
+export function releaseMcpServerLock(
+  record: McpServerLockRecord,
+  env: NodeJS.ProcessEnv = process.env,
+  domain = "default",
+): void {
+  const path = lockPathFor(env, domain);
+  const existing = readLockRecord(path);
+  if (!existing) return;
+  if (existing.pid !== record.pid || existing.instanceId !== record.instanceId) return;
+  try { unlinkSync(path); } catch { /* already gone */ }
 }

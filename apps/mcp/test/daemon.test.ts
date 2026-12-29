@@ -158,11 +158,7 @@ function readDiscovery(home: string, domain = "default", override?: string): Dis
   return JSON.parse(readFileSync(override ?? discoveryPath(home, domain), "utf8")) as Discovery;
 }
 
-function tokenFor(home: string, env: NodeJS.ProcessEnv): string {
-  const key = env.ANS_MCP_KEY?.trim();
-  if (key) return key;
-  const server = env.ANS_SERVER_TOKEN?.trim();
-  if (server) return server;
+function fileToken(home: string): string {
   return readFileSync(join(home, ".ans", "server-token"), "utf8").trim();
 }
 
@@ -187,7 +183,7 @@ test("daemon publishes discovery, serves daemon /health, and registers one entry
     assert.equal(readyPort, port, daemon.stderr());
     assert.equal(daemon.stderr().includes("HTTP daemon on port " + port), true);
 
-    const token = tokenFor(home, env);
+    const token = fileToken(home);
     if (process.platform !== "win32") {
       assert.equal(statSync(join(home, ".ans", "server-token")).mode & 0o777, 0o600, "token file is owner-only");
     }
@@ -207,6 +203,7 @@ test("daemon publishes discovery, serves daemon /health, and registers one entry
     if (process.platform !== "win32") {
       assert.equal(statSync(discoveryPath(home)).mode & 0o777, 0o600, "discovery file is owner-only");
     }
+    assert.equal(existsSync(discoveryPath(home) + ".lock"), true, "the singleton lock is held while running");
 
     const unauthenticated = await health(port);
     assert.equal(unauthenticated.status, 401, "daemon /health is never anonymous");
@@ -240,6 +237,7 @@ test("daemon publishes discovery, serves daemon /health, and registers one entry
       assert.equal(ended.length, 1, JSON.stringify(ended));
       assert.equal(typeof ended[0]!.endedAt, "string", "the process row is ended on signal exit");
       assert.equal(existsSync(discoveryPath(home)), false, "our own discovery record is cleared on exit");
+      assert.equal(existsSync(discoveryPath(home) + ".lock"), false, "the singleton lock is released on exit");
     }
   } finally {
     await stopDaemon(daemon.child);
@@ -274,6 +272,43 @@ test("ANS_MCP_KEY strictly overrides ANS_SERVER_TOKEN for both /health and /mcp"
     assert.equal(mcp.status, 200, "/mcp accepts the same strict key");
   } finally {
     await stopDaemon(daemon.child);
+  }
+});
+
+async function daemonOutcome(handle: { child: ChildProcess; stderr: () => string }):
+  Promise<{ kind: "ready"; port: number } | { kind: "exit"; code: number | null; signal: NodeJS.Signals | null }> {
+  const ready = waitForDaemonReady(handle.child, handle.stderr).then((port) => ({ kind: "ready" as const, port }));
+  const exited = waitForExit(handle.child, 60000).then(({ code, signal }) => ({ kind: "exit" as const, code, signal }));
+  return Promise.race([ready, exited]);
+}
+
+test("simultaneous starts for the same domain leave exactly one daemon", { timeout: 120000 }, async (t) => {
+  const { home, dbPath, cleanup } = tempHome("race");
+  t.after(cleanup);
+  const env = sandboxEnv(home, dbPath);
+  const portA = await freePort();
+  const portB = await freePort();
+  const first = spawnDaemon(["--port", String(portA)], env);
+  const second = spawnDaemon(["--port", String(portB)], env);
+  t.after(() => {
+    if (first.child.exitCode === null && first.child.signalCode === null) first.child.kill();
+    if (second.child.exitCode === null && second.child.signalCode === null) second.child.kill();
+  });
+  try {
+    const [a, b] = await Promise.all([daemonOutcome(first), daemonOutcome(second)]);
+    const winner = a.kind === "ready" ? a : b.kind === "ready" ? b : null;
+    assert.ok(winner !== null, "one starter must reach ready: A=" + a.kind + " B=" + b.kind);
+    const winnerHandle = winner === a ? first : second;
+    const loserHandle = winner === a ? second : first;
+    const loser = winner === a ? b : a;
+    assert.equal(loser.kind, "exit");
+    assert.equal(loser.kind === "exit" ? loser.code : null, 1, loserHandle.stderr());
+    assert.match(loserHandle.stderr(), /shared MCP daemon|already running/i);
+    const discovery = readDiscovery(home);
+    assert.equal(discovery.pid, winnerHandle.child.pid);
+    assert.equal(discovery.url, "http://127.0.0.1:" + (winner.kind === "ready" ? winner.port : 0));
+  } finally {
+    await Promise.all([stopDaemon(first.child), stopDaemon(second.child)]);
   }
 });
 
@@ -321,6 +356,7 @@ test("explicit busy --port fails exit 1; default port falls back to an ephemeral
   assert.equal(explicit.code, 1, explicit.stderr);
   assert.match(explicit.stderr, /EADDRINUSE|address already in use/i);
   assert.equal(existsSync(discoveryPath(home)), false, "no discovery file on explicit-port failure");
+  assert.equal(existsSync(discoveryPath(home) + ".lock"), false, "listen failure releases the singleton lock");
   const explicitRows = processRows(dbPath);
   assert.equal(explicitRows.length, 1, JSON.stringify(explicitRows));
   assert.equal(explicitRows[0]!.entry, "mcp");
@@ -342,7 +378,7 @@ test("explicit busy --port fails exit 1; default port falls back to an ephemeral
     assert.notEqual(actualPort, 3001, "default port fallback must not claim 3001");
     const discovery = readDiscovery(home);
     assert.equal(discovery.url, "http://127.0.0.1:" + actualPort);
-    const served = await health(actualPort, tokenFor(home, env));
+    const served = await health(actualPort, fileToken(home));
     assert.equal(served.status, 200);
   } finally {
     await stopDaemon(daemon.child);
@@ -377,10 +413,10 @@ test("multi-domain daemons publish separate discovery files and honor ANS_MCP_SE
     assert.equal(existsSync(discoveryPath(home, "docs")), false, "the override path replaces the default docs path");
     assert.equal(existsSync(discoveryPath(home, "default")), true);
 
-    const docsHealth = await health(portDocs, tokenFor(home, envDocs));
+    const docsHealth = await health(portDocs, fileToken(home));
     assert.equal(docsHealth.status, 200);
     assert.equal(docsHealth.body?.domain, "docs");
-    const defaultHealth = await health(portDefault, tokenFor(home, envDefault));
+    const defaultHealth = await health(portDefault, fileToken(home));
     assert.equal(defaultHealth.body?.domain, "default");
 
     const rows = processRows(dbPath);

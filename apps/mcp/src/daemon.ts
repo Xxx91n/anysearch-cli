@@ -14,11 +14,14 @@ import type { CompositionResult } from "@anysearch-cli/kernel";
 import { redactPaths, redactSecrets } from "@anysearch-cli/retriever";
 import { buildId, registerTeardown, type BuildInfo } from "@anysearch-cli/store";
 import {
+  acquireMcpServerLock,
   clearMcpServerRegistry,
   readMcpServerRegistry,
+  releaseMcpServerLock,
   resolveActiveDomain,
   resolveMcpDaemonToken,
   writeMcpServerRegistry,
+  type McpServerLockRecord,
   type McpServerRegistryEntry,
 } from "@anysearch-cli/store/local-service";
 import { createHttpApp } from "./http.js";
@@ -204,92 +207,113 @@ export async function startDaemon(
     );
   }
 
-  // One daemon per domain: a record whose owner answers /health with the same
-  // instanceId is healthy, so refuse a second start. Anything else (dead pid,
-  // wrong host, unreachable or mismatched /health) is stale and taken over.
-  const existing = readMcpServerRegistry(env, domain);
-  if (existing) {
-    const health = await probeDaemonHealth(existing.url, auth.token);
-    if (
-      health !== null &&
-      health.instanceId === existing.instanceId &&
-      health.domain === existing.domain &&
-      health.pid === existing.pid
-    ) {
-      throw new Error(
-        "a shared MCP daemon is already running for domain \"" + domain + "\" at " + existing.url +
-        " (pid " + existing.pid + ")",
-      );
-    }
+  // Design: acquire the per-domain singleton lock before probing discovery or
+  // listening. Two simultaneous starts therefore produce one holder, while a
+  // healthy daemon from an older build (no lock) is still caught by the /health
+  // probe below. Failure releases this process's lock before exit.
+  const lockRecord: McpServerLockRecord = { pid: process.pid, host: hostname(), startedAt, instanceId };
+  if (!acquireMcpServerLock(lockRecord, env, domain)) {
+    throw new Error("another shared MCP daemon is starting or running for domain \"" + domain + "\"");
   }
-
-  const health: DaemonHealth = {
-    status: "ok",
-    server: "anysearch-mcp",
-    version: PKG_VERSION,
-    buildId: build,
-    commit: buildInfo ? buildInfo.commit : null,
-    builtAt: buildInfo ? buildInfo.builtAt : null,
-    pid: process.pid,
-    startedAt,
-    instanceId,
-    domain,
-  };
-
-  const app = createHttpApp(engine, toolState, {
-    token: auth.token,
-    health: () => ({ ...health }),
-    onError: (error) => { warn("daemon request failed: " + daemonFailureLine(error)); },
-  });
-  const listener = await listenDaemon(app, {
-    port: opts.port,
-    portSpecified: opts.portSpecified,
-    token: auth.token,
-    domain,
-    warn,
-    ...(opts.fatal ? { fatal: opts.fatal } : {}),
-  });
-  const { server, port } = listener;
-
-  const url = "http://127.0.0.1:" + port;
-  const entry: McpServerRegistryEntry = {
-    version: 1,
-    url: new URL(url).origin,
-    pid: process.pid,
-    startedAt,
-    buildId: build,
-    domain,
-    host: hostname(),
-    instanceId,
-  };
-  try {
-    writeMcpServerRegistry(entry, env);
-  } catch (error) {
-    warn("could not publish MCP daemon discovery (" + daemonFailureLine(error) + ") — the daemon keeps serving");
-  }
-
   const clearDiscovery = (): void => {
     clearMcpServerRegistry(env, domain);
   };
-  // The exit drain runs this after ending the process record, on every path
-  // that runs drainExit (startup failure or signal).
-  const disposeTeardown = registerTeardown(() => { clearDiscovery(); });
-  let closed = false;
-  return {
-    url: entry.url,
-    port,
-    server,
-    entry,
-    health,
-    clearDiscovery,
-    close: async () => {
-      if (closed) return;
-      closed = true;
-      disposeTeardown();
-      try { server.closeIdleConnections?.(); } catch { /* optional on older Node */ }
-      // ES2022 libs (apps/mcp) have no Promise.withResolvers; keep the executor form.
-      await new Promise<void>((resolve) => { server.close(() => resolve()); });
-      clearDiscovery();
-    },
+  const releaseLock = (): void => {
+    releaseMcpServerLock(lockRecord, env, domain);
   };
+  const disposeTeardown = registerTeardown(() => {
+    clearDiscovery();
+    releaseLock();
+  });
+
+  try {
+    // One daemon per domain: a record whose owner answers /health with the same
+    // instanceId is healthy, so refuse a second start. Anything else (dead pid,
+    // wrong host, unreachable or mismatched /health) is stale and taken over.
+    const existing = readMcpServerRegistry(env, domain);
+    if (existing) {
+      const healthProbe = await probeDaemonHealth(existing.url, auth.token);
+      if (
+        healthProbe !== null &&
+        healthProbe.instanceId === existing.instanceId &&
+        healthProbe.domain === existing.domain &&
+        healthProbe.pid === existing.pid
+      ) {
+        throw new Error(
+          "a shared MCP daemon is already running for domain \"" + domain + "\" at " + existing.url +
+          " (pid " + existing.pid + ")",
+        );
+      }
+    }
+
+    const health: DaemonHealth = {
+      status: "ok",
+      server: "anysearch-mcp",
+      version: PKG_VERSION,
+      buildId: build,
+      commit: buildInfo ? buildInfo.commit : null,
+      builtAt: buildInfo ? buildInfo.builtAt : null,
+      pid: process.pid,
+      startedAt,
+      instanceId,
+      domain,
+    };
+
+    const app = createHttpApp(engine, toolState, {
+      token: auth.token,
+      health: () => ({ ...health }),
+      onError: (error) => { warn("daemon request failed: " + daemonFailureLine(error)); },
+    });
+    const listener = await listenDaemon(app, {
+      port: opts.port,
+      portSpecified: opts.portSpecified,
+      token: auth.token,
+      domain,
+      warn,
+      ...(opts.fatal ? { fatal: opts.fatal } : {}),
+    });
+    const { server, port } = listener;
+
+    const url = "http://127.0.0.1:" + port;
+    const entry: McpServerRegistryEntry = {
+      version: 1,
+      url: new URL(url).origin,
+      pid: process.pid,
+      startedAt,
+      buildId: build,
+      domain,
+      host: hostname(),
+      instanceId,
+    };
+    try {
+      writeMcpServerRegistry(entry, env);
+    } catch (error) {
+      warn("could not publish MCP daemon discovery (" + daemonFailureLine(error) + ") — the daemon keeps serving");
+    }
+
+    let closed = false;
+    return {
+      url: entry.url,
+      port,
+      server,
+      entry,
+      health,
+      clearDiscovery,
+      close: async () => {
+        if (closed) return;
+        closed = true;
+        disposeTeardown();
+        try { server.closeIdleConnections?.(); } catch { /* optional on older Node */ }
+        // ES2022 libs (apps/mcp) have no Promise.withResolvers; keep the executor form.
+        await new Promise<void>((resolve) => { server.close(() => resolve()); });
+        clearDiscovery();
+        releaseLock();
+      },
+    };
+  } catch (error) {
+    disposeTeardown();
+    clearDiscovery();
+    releaseLock();
+    throw error;
+  }
 }

@@ -21,7 +21,6 @@ import { dirname, join } from "node:path";
 import {
   ansConfigEnvPath,
   ansHomeDir,
-  ansMcpDir,
   ansMcpServerRegistryPath,
   ansProjectIndexDbPath,
   ansServerRegistryPath,
@@ -33,13 +32,15 @@ import { applyOwnerOnly, currentUserSid, errorText, verifyOwnerOnly, warnOwnerOn
 import { pidIsAlive } from "./process-liveness.js";
 import { ensureUserRootProtected, permissionsRecordUsable, readPermissionsRecord } from "./user-root-permissions.js";
 
-export { ansMcpDir, ansMcpServerRegistryPath };
+export { ansMcpServerRegistryPath };
 export { hostIsLoopback, loopbackUrl, originIsLoopback };
 export {
+  acquireMcpServerLock,
   clearMcpServerRegistry,
-  MCP_SERVER_REGISTRY_VERSION,
   readMcpServerRegistry,
+  releaseMcpServerLock,
   writeMcpServerRegistry,
+  type McpServerLockRecord,
   type McpServerRegistryEntry,
 } from "./mcp-server-registry.js";
 
@@ -304,23 +305,23 @@ export interface McpDaemonToken {
   token: string;
   generated: boolean;
   path: string;
-  source: "mcp-key" | "env" | "file";
 }
 
 /**
- * Bearer token for a shared MCP daemon: `ANS_MCP_KEY` (trimmed, non-empty)
- * strictly overrides; blank counts as unset; then `ANS_SERVER_TOKEN` (trimmed),
- * then the installation token created/repaired by `resolveServerToken`. Never
- * empty, so a daemon never runs unauthenticated.
+ * Bearer token for a shared MCP daemon.
+ *
+ * Design: `ANS_MCP_KEY` (trimmed, non-empty) strictly overrides and never falls
+ * back to the install token; blank counts as unset; then `ANS_SERVER_TOKEN`
+ * (trimmed), then the installation token created/repaired by
+ * `resolveServerToken`. Never empty, so a daemon never runs unauthenticated.
  */
 export function resolveMcpDaemonToken(env: NodeJS.ProcessEnv = process.env): McpDaemonToken {
   const path = serverTokenPath(env);
   const mcpKey = env.ANS_MCP_KEY?.trim();
-  if (mcpKey) return { token: mcpKey, generated: false, path, source: "mcp-key" };
+  if (mcpKey) return { token: mcpKey, generated: false, path };
   const fromEnv = env.ANS_SERVER_TOKEN?.trim();
-  if (fromEnv) return { token: fromEnv, generated: false, path, source: "env" };
-  const resolved = resolveServerToken(env);
-  return { ...resolved, source: "file" };
+  if (fromEnv) return { token: fromEnv, generated: false, path };
+  return resolveServerToken(env);
 }
 
 export interface ServerRegistryEntry {

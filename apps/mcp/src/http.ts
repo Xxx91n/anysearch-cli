@@ -61,7 +61,12 @@ export interface DaemonHttpOptions {
   onError?: (error: unknown) => void;
 }
 
-/** Constant-time bearer comparison; a length mismatch never walks the token bytes. */
+/**
+ * Constant-time bearer comparison; a length mismatch never walks the token bytes.
+ *
+ * Design: one comparison for standalone and daemon HTTP; a wrong-length token
+ * is rejected before timingSafeEqual so a caller cannot learn a prefix.
+ */
 export function bearerMatches(authorization: string | undefined, token: string): boolean {
   if (typeof authorization !== "string" || !authorization.startsWith("Bearer ")) return false;
   const presented = Buffer.from(authorization.slice("Bearer ".length), "utf8");
@@ -97,10 +102,10 @@ export function createHttpApp(
 
   if (daemon) {
     app.disable("x-powered-by");
-    // 403-before-401: Host/Origin is a trust-boundary decision and runs before
-    // auth, so a cross-site caller never learns whether a token would pass.
-    // CORS reflects a loopback Origin only, never "*"; OPTIONS answers before
-    // auth so a browser preflight needs no credential.
+    // Design: Host/Origin runs before auth (403-before-401) — a cross-site
+    // caller never learns whether a token would pass. CORS reflects a loopback
+    // Origin only, never "*"; OPTIONS answers before auth so a browser
+    // preflight needs no credential.
     app.use((req, res, next) => {
       const host = typeof req.headers.host === "string" ? req.headers.host : undefined;
       const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
@@ -137,8 +142,8 @@ export function createHttpApp(
     const mcpKey = process.env.ANS_MCP_KEY;
     if (mcpKey) {
       app.use((req, _res, next) => {
-        const auth = req.headers.authorization || "";
-        if (auth !== "Bearer " + mcpKey) {
+        const authorization = typeof req.headers.authorization === "string" ? req.headers.authorization : undefined;
+        if (!bearerMatches(authorization, mcpKey)) {
           _res.status(401).json({ error: { code: -32001, message: "Unauthorized" } });
           return;
         }
@@ -233,8 +238,12 @@ export function createHttpApp(
         res.status(413).json({ error: { code: -32000, message: "Payload too large" } });
         return;
       }
-      if (type === "entity.parse.failed" || (status !== undefined && status >= 400 && status < 500)) {
+      if (type === "entity.parse.failed" || status === 400) {
         res.status(400).json({ error: { code: -32700, message: "Invalid JSON" } });
+        return;
+      }
+      if (status !== undefined && status >= 400 && status < 500) {
+        res.status(status).json({ error: { code: -32000, message: "Bad request" } });
         return;
       }
       onError?.(error);
