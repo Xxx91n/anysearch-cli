@@ -8,7 +8,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync, renameSync, mkdirSync, statSync, existsSync, realpathSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { ansMcpNeutralDir, ansProjectDomainsDir, ansUserDomainsDir, dedupeDirs, samePath } from "./ans-paths.js";
+import {
+  ansProjectDomainsDir,
+  ansUserDomainsDir,
+  dedupeDirs,
+  isMcpNeutralCwd,
+  resolveConfigHome,
+} from "./ans-paths.js";
 import { defaultDomainsDirs, loadDomain, loadRawDomain, tryLoadRawDomain } from "./domain-loader";
 import { assertDomainName, tryDomainName } from "./domain-name";
 import { resolveActiveDomain } from "./local-service";
@@ -106,8 +112,9 @@ export function loadPolicyFromToml(tomlPath: string, env?: NodeJS.ProcessEnv): U
   return resolvePolicyFromSchema(schema, env);
 }
 
-// 领域 TOML 路径约定，CLI/MCP/plugin server 共用。
-// 先看 ANS_DOMAINS_DIR，再看调用方给的目录链；没传链就按默认顺序找。都找不到时返回兜底目录里的路径。
+// Design: 领域 TOML 路径约定，CLI/MCP/plugin server 共用 —
+// 先看 ANS_DOMAINS_DIR，再看传入的目录链（没传就用默认顺序）；
+// 都没有就返回一个默认路径，让调用方加载时报错。
 export function domainTomlPath(
   cwd: string,
   name: string | undefined,
@@ -135,7 +142,7 @@ export function domainTomlPath(
     const candidate = join(dir, domainName + ".toml");
     if (existsSync(candidate)) return candidate;
   }
-  const fallbackDir = samePath(cwd, ansMcpNeutralDir(env))
+  const fallbackDir = isMcpNeutralCwd(cwd, resolveConfigHome(undefined, env))
     ? ansUserDomainsDir(env)
     : ansProjectDomainsDir(cwd);
   return join(fallbackDir, domainName + ".toml");
@@ -188,11 +195,10 @@ export interface PolicySourceVersion {
   version: string;
 }
 
-// 没传目录链时，把 TOML 所在目录插到 ANS_DOMAINS_DIR 后面。reloader 和缓存检查共用这一份目录表。
+// Design: 没传目录链时按默认顺序（ANS_DOMAINS_DIR → 项目 → ~/.ans/domains），
+// 最后补上 TOML 自己所在的目录 — reloader 和缓存校验都用这份链，依赖变化后旧缓存才不会继续生效。
 function defaultChainDirs(tomlPath: string, env: NodeJS.ProcessEnv, cwd: string): string[] {
-  const dirs = defaultDomainsDirs(env, cwd);
-  dirs.splice(env.ANS_DOMAINS_DIR?.trim() ? 1 : 0, 0, dirname(tomlPath));
-  return dedupeDirs(dirs);
+  return dedupeDirs([...defaultDomainsDirs(env, cwd), dirname(tomlPath)]);
 }
 
 export interface DomainChainWalk {

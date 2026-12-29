@@ -29,7 +29,7 @@ import { parse as tomlParse, stringify as tomlStringify, TomlError } from "smol-
 import { parseTomlRoot, tomlParseDetail } from "./config-toml.js";
 import { configWriteSeam } from "./config-llm-seam.js";
 import { sweepStaleWorkFiles } from "./stale-work-files.js";
-import { ansCredentialsPathFor, ansMcpNeutralDirFor, ansProjectConfigPath, ansUserConfigPathFor, samePath } from "./ans-paths.js";
+import { ansCredentialsPathFor, ansProjectConfigPath, ansUserConfigPathFor, isMcpNeutralCwd, samePath } from "./ans-paths.js";
 import {
   credentialProvider,
   isPrintableEndpoint,
@@ -546,10 +546,9 @@ export function resolveLlmConfig(opts: ResolveLlmOpts = {}): ResolvedLlmConfig {
   const userConfigFile = userConfigPath(home);
   const projectConfigFile = projectConfigPath(cwd);
   const userFile = loadFile(userConfigFile, "user", warn);
-  // 项目层指向用户自己的 config.toml，或者 cwd 是 daemon 的中性目录时，不读项目层：
-  // 否则同一个文件会被当成两层，误报项目配置警告并把来源标成 project。
-  const skipProject = samePath(projectConfigFile, userConfigFile) ||
-    samePath(cwd, ansMcpNeutralDirFor(home));
+  // Design: cwd 是 home 或 daemon 的中性目录时跳过项目层 —
+  // 同一个 config.toml 不会被读两遍，来源也不会标成 project。
+  const skipProject = samePath(projectConfigFile, userConfigFile) || isMcpNeutralCwd(cwd, home);
   const projectFile: LoadedLlmFile = skipProject
     ? { layer: "project", config: {}, status: "missing", present: [], diagnostics: [] }
     : loadFile(projectConfigFile, "project", warn);

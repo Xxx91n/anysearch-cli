@@ -51,9 +51,8 @@ export function samePath(left: string, right: string): boolean {
 }
 
 /**
- * Drop repeat entries from a directory chain, keeping the first spelling.
- * Compare with `samePath`: it handles case differences and links on existing
- * parent directories.
+ * 同一目录只留第一次出现的写法。
+ * 用 `samePath` 比较：大小写、已有父目录的链接算同一个。
  */
 export function dedupeDirs(dirs: readonly string[]): string[] {
   const kept: string[] = [];
@@ -193,6 +192,11 @@ export function ansMcpNeutralDirFor(home: string): string {
 /** Neutral working directory of the shared MCP daemon: `~/.ans/mcp-neutral`. */
 export function ansMcpNeutralDir(env: NodeJS.ProcessEnv = process.env): string {
   return ansMcpNeutralDirFor(homeOf(env));
+}
+
+/** True when cwd is the shared daemon's neutral working directory for this home. */
+export function isMcpNeutralCwd(cwd: string, home: string): boolean {
+  return samePath(cwd, ansMcpNeutralDirFor(home));
 }
 
 export function ansSessionPath(env: NodeJS.ProcessEnv = process.env): string {

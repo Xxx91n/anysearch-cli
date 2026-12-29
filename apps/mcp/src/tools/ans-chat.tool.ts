@@ -473,7 +473,7 @@ export function registerAnsChat(
           const userLabel = cfg.configFiles.user.displayPath;
           const projectLabel = cfg.configFiles.project.displayPath;
           const gap = formatLlmConfigGap(cfg);
-          // 项目配置不存在或坏了就不列进提示；坏文件的原因前面已经报过。
+          // 缺失或损坏的项目配置不列进提示。
           const projectStatus = cfg.configFiles.project.status;
           const projectHint = projectStatus === "missing" || projectStatus === "broken"
             ? ""

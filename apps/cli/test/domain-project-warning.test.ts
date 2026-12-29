@@ -75,6 +75,14 @@ test("ans domain warns about project-only domains and still exits 0", async () =
     assert.match(switched.err, /只在项目 \.ans\/domains 里/);
     assert.match(switched.err, /proj-only/);
 
+    // A CLI ANS_DOMAINS_DIR pointing at the project directory does not carry over
+    // to a shared daemon started by another client, so the warning still applies.
+    process.env.ANS_DOMAINS_DIR = projectDomains;
+    const pinned = await capture(() => runDomain([]));
+    assert.equal(pinned.code, 0, pinned.err);
+    assert.match(pinned.err, /proj-only/, "project dir via ANS_DOMAINS_DIR is still project-only");
+    delete process.env.ANS_DOMAINS_DIR;
+
     // The fatal display branch (a declared domain that does not resolve) still
     // names the project-only domains the user can see in the available list.
     process.env.ANS_DOMAIN = "nobody-here";

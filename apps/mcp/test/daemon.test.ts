@@ -614,6 +614,8 @@ test("multi-domain daemons publish separate discovery files and honor ANS_MCP_SE
 test("anchorDaemonPathEnv resolves relative path env vars against the launch dir", () => {
   const base = join(tmpdir(), "ans-launch-anchor");
   const rel: NodeJS.ProcessEnv = {
+    HOME: "rel-home",
+    USERPROFILE: "rel-profile",
     ANS_DB_PATH: "data/ans.db",
     ANS_DOMAINS_DIR: "domains",
     ANS_PI_SESSION_DIR: "./sessions",
@@ -626,6 +628,8 @@ test("anchorDaemonPathEnv resolves relative path env vars against the launch dir
     ANS_LLM_PROVIDER: "openai",
   };
   anchorDaemonPathEnv(rel, base);
+  assert.equal(rel.HOME, join(base, "rel-home"), "relative HOME is anchored too");
+  assert.equal(rel.USERPROFILE, join(base, "rel-profile"), "relative USERPROFILE is anchored too");
   assert.equal(rel.ANS_DB_PATH, join(base, "data", "ans.db"));
   assert.equal(rel.ANS_DOMAINS_DIR, join(base, "domains"));
   assert.equal(rel.ANS_PI_SESSION_DIR, join(base, "sessions"));
@@ -638,14 +642,24 @@ test("anchorDaemonPathEnv resolves relative path env vars against the launch dir
   assert.equal(rel.ANS_LLM_PROVIDER, "openai", "non-path env is untouched");
 
   const untouched: NodeJS.ProcessEnv = {
-    ANS_DB_PATH: join(base, "abs.db"),
+    ANS_DB_PATH: "  " + join(base, "abs.db") + "  ",
     ANS_DOMAINS_DIR: "   ",
-    ANS_PROJECT_DB: ":memory:",
+    ANS_PROJECT_DB: " :memory: ",
   };
   anchorDaemonPathEnv(untouched, base);
-  assert.equal(untouched.ANS_DB_PATH, join(base, "abs.db"), "absolute paths stay as given");
-  assert.equal(untouched.ANS_DOMAINS_DIR, "   ", "blank values stay blank");
-  assert.equal(untouched.ANS_PROJECT_DB, ":memory:", ":memory: stays in-memory");
+  assert.equal(untouched.ANS_DB_PATH, join(base, "abs.db"), "absolute paths stay as given, trimmed");
+  assert.equal(untouched.ANS_DOMAINS_DIR, "", "blank values trim to empty");
+  assert.equal(untouched.ANS_PROJECT_DB, ":memory:", ":memory: stays in-memory, trimmed");
+
+  const special: NodeJS.ProcessEnv = {
+    ANS_DOMAINS_DIR: ":memory:",
+    ANS_PI_SESSION_DIR: " :memory: ",
+  };
+  anchorDaemonPathEnv(special, base);
+  assert.equal(special.ANS_DOMAINS_DIR, join(base, ":memory:"),
+    "only SQLite DB paths treat :memory: specially");
+  assert.equal(special.ANS_PI_SESSION_DIR, join(base, ":memory:"),
+    "non-DB path keys anchor :memory: like any other relative name");
 });
 
 test("enterDaemonNeutralCwd creates ~/.ans/mcp-neutral owner-only and moves process cwd", { timeout: 60000 }, () => {

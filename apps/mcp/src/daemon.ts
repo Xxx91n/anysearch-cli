@@ -63,6 +63,8 @@ export interface DaemonHandle {
 }
 
 const DAEMON_PATH_ENV_KEYS = [
+  "HOME",
+  "USERPROFILE",
   "ANS_DB_PATH",
   "ANS_DOMAINS_DIR",
   "ANS_PI_SESSION_DIR",
@@ -73,18 +75,26 @@ const DAEMON_PATH_ENV_KEYS = [
   "ANS_ATTRIBUTION_GOLD_REVISION_ROOT",
 ] as const;
 
-// daemon 会切到 ~/.ans/mcp-neutral，先把相对路径环境变量按启动目录转成绝对路径，免得数据库和进程记录分家。
+const SQLITE_PATH_ENV_KEYS: Record<string, true> = { ANS_DB_PATH: true, ANS_PROJECT_DB: true };
+
+// Design: daemon 启动后会切到 ~/.ans/mcp-neutral，相对路径 env 先按启动目录定死 —
+// 数据库、领域和进程记录才不会指错地方；:memory: 保持内存库（进程记录和引擎各用各的）。
 export function anchorDaemonPathEnv(
   env: NodeJS.ProcessEnv = process.env,
   base: string = process.cwd(),
 ): void {
   for (const key of DAEMON_PATH_ENV_KEYS) {
-    const value = env[key]?.trim();
-    if (value && value !== ":memory:" && !isAbsolute(value)) env[key] = resolve(base, value);
+    const raw = env[key];
+    if (raw === undefined) continue;
+    const value = raw.trim();
+    if (raw !== value) env[key] = value;
+    if (!value || isAbsolute(value)) continue;
+    if (SQLITE_PATH_ENV_KEYS[key] && value === ":memory:") continue;
+    env[key] = resolve(base, value);
   }
 }
 
-// 共享 daemon 待在 ~/.ans/mcp-neutral，目录建好后必须是 0700，否则直接启动失败。
+// 共享 daemon 待在 ~/.ans/mcp-neutral，目录没设成 0700/owner-only 就直接启动失败。
 export function enterDaemonNeutralCwd(
   env: NodeJS.ProcessEnv = process.env,
   warn: (message: string) => void = (message) => process.stderr.write(message),

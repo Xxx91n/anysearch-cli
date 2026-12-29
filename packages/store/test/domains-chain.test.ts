@@ -117,6 +117,25 @@ test("url-policy chain: a base in ~/.ans/domains resolves there and is watched",
   } finally { f.done(); }
 });
 
+test("url-policy chain: project base beats a user-dir TOML's own dir", () => {
+  const f = fixture();
+  try {
+    const userDir = ansUserDomainsDir(f.env);
+    mkdirSync(userDir, { recursive: true });
+    const userMain = join(userDir, "main.toml");
+    writeFileSync(userMain, 'name = "main"\nbase = "parent"\n', "utf8");
+    writeFileSync(join(userDir, "parent.toml"), 'name = "user-parent"\n', "utf8");
+    const projectDir = join(f.cwd, ".ans", "domains");
+    mkdirSync(projectDir, { recursive: true });
+    const projectParent = join(projectDir, "parent.toml");
+    writeFileSync(projectParent, 'name = "project-parent"\n', "utf8");
+
+    const walk = walkDomainChain(userMain, [], f.env, f.cwd);
+    assert.ok(walk.chain.includes(projectParent), "the project dir beats the user dir for base lookup");
+    assert.ok(!walk.chain.includes(join(userDir, "parent.toml")), "the user-dir parent is shadowed");
+  } finally { f.done(); }
+});
+
 test("url-policy chain: cwd == home does not probe the same dir twice", () => {
   const f = fixture();
   try {

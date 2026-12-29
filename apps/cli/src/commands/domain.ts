@@ -39,14 +39,13 @@ function printAvailable(dirs: string[]): void {
   if (names.size > 0) console.log("可选：" + [...names].join(", "));
 }
 
-// 只在项目 `.ans/domains` 里的领域：CLI 能看到，共享 daemon 在 ~/.ans/mcp-neutral 看不到。
+// Design: 只在项目 .ans/domains 且不在全局来源里的领域才警告 — CLI 能加载，
+// 共享 daemon 在 ~/.ans/mcp-neutral 看不到；项目目录不在链上或就是 ~/.ans/domains 时不用警告。
 function projectOnlyDomains(dirs: string[], env: NodeJS.ProcessEnv, cwd: string): string[] {
   const projectDir = ansProjectDomainsDir(cwd);
-  const envDir = env.ANS_DOMAINS_DIR?.trim();
-  // 项目目录不在链上（比如中性 cwd），或它本身就在全局目录里（cwd 是 home、ANS_DOMAINS_DIR 指向它），都不用警告。
+  // 项目目录不在链上（比如中性 cwd），或它本身就是 ~/.ans/domains（cwd 是 home），都不用警告。
   if (!dirs.some((dir) => samePath(dir, projectDir)) ||
-      samePath(projectDir, ansUserDomainsDir(env)) ||
-      (envDir !== undefined && samePath(projectDir, envDir))) {
+      samePath(projectDir, ansUserDomainsDir(env))) {
     return [];
   }
   const projectFiles = listDomainTomls([projectDir]);
@@ -61,7 +60,7 @@ function projectOnlyDomains(dirs: string[], env: NodeJS.ProcessEnv, cwd: string)
 function warnProjectOnlyDomains(names: string[]): void {
   if (names.length === 0) return;
   process.stderr.write(
-    "警告：领域 " + names.join("、") + " 只在项目 .ans/domains 里，共享 MCP daemon（中性 cwd）看不到它们，启动会失败；" +
+    "警告：领域 " + names.join("、") + " 只在项目 .ans/domains 里；共享 MCP daemon（中性 cwd）启动时没带对应 ANS_DOMAINS_DIR 就看不到它们。\n" +
     "共享 daemon 使用的领域请放到 ANS_DOMAINS_DIR 或 ~/.ans/domains。\n",
   );
 }

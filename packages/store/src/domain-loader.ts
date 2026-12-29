@@ -8,12 +8,12 @@ import { resolve, validate, type DomainSchema, type RawDomain } from "./domain-s
 import { join } from "node:path";
 import {
   ANS_DOMAINS_DIR_NAME,
-  ansMcpNeutralDir,
   ansProjectDomainsDir,
   ansUserDomainsDir,
   dedupeDirs,
   findRepoCheckoutRoot,
-  samePath,
+  isMcpNeutralCwd,
+  resolveConfigHome,
 } from "./ans-paths.js";
 import { assertDomainName, tryDomainName } from "./domain-name";
 
@@ -187,12 +187,12 @@ export function loadDomainByNameIn(
   throw domainNotFound(domainName, domainsDirs);
 }
 
-// 找领域的目录顺序：ANS_DOMAINS_DIR → 项目 .ans/domains → ~/.ans/domains；内置目录由调用方接在后面。
+// Design: 默认按顺序找 ANS_DOMAINS_DIR、项目 .ans/domains、~/.ans/domains，
+// 内置目录由调用方接在后面；daemon 的中性目录不是项目，跳过它的 .ans/domains。
 export function defaultDomainsDirs(env: NodeJS.ProcessEnv, cwd: string): string[] {
   const dirs: string[] = [];
   if (env.ANS_DOMAINS_DIR?.trim()) dirs.push(env.ANS_DOMAINS_DIR.trim());
-  // 共享 daemon 在中性目录里，没有项目，别把 ~/.ans/mcp-neutral/.ans/domains 当项目目录。
-  if (!samePath(cwd, ansMcpNeutralDir(env))) dirs.push(ansProjectDomainsDir(cwd));
+  if (!isMcpNeutralCwd(cwd, resolveConfigHome(undefined, env))) dirs.push(ansProjectDomainsDir(cwd));
   dirs.push(ansUserDomainsDir(env));
   return dedupeDirs(dirs);
 }

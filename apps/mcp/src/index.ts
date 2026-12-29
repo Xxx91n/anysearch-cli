@@ -26,7 +26,7 @@ function failStartup(error: unknown): never {
 }
 
 async function main(transport: McpTransport, port: number, daemon: boolean, portSpecified: boolean) {
-  // 先按启动目录把相对路径环境变量转成绝对路径，再切到中性 cwd，进程记录和引擎才会用同一个库。
+  // Design: 相对路径 env 先按启动目录定死，切到中性 cwd 后数据库和进程记录才不会指错地方。
   if (daemon) {
     anchorDaemonPathEnv(process.env);
     enterDaemonNeutralCwd();
