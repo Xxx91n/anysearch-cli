@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { createServer } from "node:net";
+import { connect, createServer } from "node:net";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
@@ -395,6 +395,34 @@ test("idle exit clears only its own discovery record", { timeout: 90000 }, async
     assert.equal(result.code, 0, daemon.stderr());
     assert.equal(existsSync(discoveryPath(home)), true, "another pid's discovery record is left alone");
     assert.equal(readDiscovery(home).pid, 999_999);
+  } finally {
+    await stopDaemon(daemon.child);
+  }
+});
+
+test("idle exit force-closes a stuck half-sent request instead of hanging", { timeout: 90000 }, async (t) => {
+  const { home, dbPath, cleanup } = tempHome("stuck-conn");
+  t.after(cleanup);
+  const env = sandboxEnv(home, dbPath, { ANS_MCP_IDLE_MS: "500" });
+  const port = await freePort();
+  const daemon = spawnDaemon(["--port", String(port)], env);
+  t.after(killAfterTest(daemon.child));
+  try {
+    await waitForDaemonReady(daemon.child, daemon.stderr);
+    const socket = connect({ port, host: "127.0.0.1" });
+    t.after(() => socket.destroy());
+    await new Promise<void>((resolve, reject) => {
+      socket.once("connect", () => resolve());
+      socket.once("error", reject);
+    });
+    // Headers never finish: the request is not counted as activity, but the
+    // open socket keeps server.close() waiting until the forced-close fallback.
+    socket.write("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:" + port + "\r\n");
+
+    const result = await waitForExit(daemon.child, 30000);
+    assert.equal(result.code, 0, "a stuck connection must not hang idle exit: " + daemon.stderr());
+    assert.equal(existsSync(discoveryPath(home)), false, "discovery is still cleared");
+    assert.equal(existsSync(discoveryPath(home) + ".lock"), false, "the lock is still released");
   } finally {
     await stopDaemon(daemon.child);
   }

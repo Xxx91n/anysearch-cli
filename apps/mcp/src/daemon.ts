@@ -319,7 +319,15 @@ export async function startDaemon(
       }
     });
     try { activeServer.closeIdleConnections?.(); } catch { /* 旧版 Node 没有这个方法 */ }
-    await closed;
+    // 1 秒后还有残留连接就强制断开，免得 close() 一直不回调。
+    const force = setTimeout(() => {
+      try { activeServer.closeAllConnections?.(); } catch { /* 旧版 Node 没有这个方法 */ }
+    }, 1000);
+    try {
+      await closed;
+    } finally {
+      clearTimeout(force);
+    }
   };
 
   try {
@@ -400,7 +408,8 @@ export async function startDaemon(
           clearDiscovery,
           activeCount,
           waitForIdle: async () => {
-            for (;;) {
+            const deadline = Date.now() + 5000;
+            while (Date.now() < deadline) {
               let active = 1;
               try { active = activeCount(); } catch { /* 读不到就按还有活等 */ }
               if (active === 0) return;

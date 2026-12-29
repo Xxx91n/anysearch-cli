@@ -4,11 +4,13 @@
 import { readFileSync } from "node:fs";
 import { ansUpgradePausePath } from "./ans-paths.js";
 
-/** 一份构建的标识、版本、commit 和构建时间；缺的部分留 null。 */
+/** 一份构建的标识、版本、commit 和构建时间；缺的部分留 null，不补字符串。 */
 export interface BuildStamp {
+  /** `0.2.0+cbefccab`；这份构建没打标就是 null。 */
   buildId: string | null;
   version: string | null;
   commit: string | null;
+  /** 构建时间；这份构建没记就是 null。 */
   builtAt: string | null;
 }
 
