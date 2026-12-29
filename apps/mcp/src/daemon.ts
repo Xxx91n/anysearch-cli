@@ -180,7 +180,7 @@ export async function startDaemon(
 ): Promise<DaemonHandle> {
   const env = opts.env ?? process.env;
   const warn = opts.warn ?? ((message: string) => {
-    process.stderr.write("[warn] " + message + "\n");
+    writeStderr("[warn] " + message);
   });
   const active = resolveActiveDomain(env);
   const domain = active.name;
@@ -190,9 +190,7 @@ export async function startDaemon(
   const buildLabel = buildInfo ? buildId(buildInfo) : null;
   const auth = resolveMcpDaemonToken(env);
   if (auth.generated && auth.path) {
-    const message = "generated a 256-bit server token at " + auth.path + " (set ANS_SERVER_TOKEN to pin it)";
-    if (opts.warn) opts.warn(message);
-    else writeStderr("anysearch MCP server: " + message);
+    warn("anysearch MCP server: generated a 256-bit server token at " + auth.path + " (set ANS_SERVER_TOKEN to pin it)");
   }
 
   // One daemon per domain: a record whose owner answers /health with the same
@@ -249,10 +247,11 @@ export async function startDaemon(
     try { httpServer.closeIdleConnections?.(); } catch { /* optional on older Node */ }
     try { httpServer.close(); } catch { /* already closed */ }
   };
-  const disposeTeardown = registerTeardown(() => {
+  const cleanup = (): void => {
     closeHttp();
     try { clearDiscovery(); } finally { releaseLock(); }
-  });
+  };
+  const disposeTeardown = registerTeardown(cleanup);
 
   try {
     const health: DaemonHealth = {
@@ -315,14 +314,13 @@ export async function startDaemon(
           await new Promise<void>((resolve) => { server.close(() => resolve()); });
         } finally {
           disposeTeardown();
-          try { clearDiscovery(); } finally { releaseLock(); }
+          cleanup();
         }
       },
     };
   } catch (error) {
     disposeTeardown();
-    closeHttp();
-    try { clearDiscovery(); } finally { releaseLock(); }
+    cleanup();
     throw error;
   }
 }

@@ -143,7 +143,7 @@ export function createHttpApp(
     // Reject non-JSON bodies before parsing and only route JSON media types
     // through the 1 MiB parser.
     app.use((req, res, next) => {
-      if (req.method === "POST" && req.path === "/mcp" && !isJsonContentType(req.headers["content-type"])) {
+      if (req.method === "POST" && !isJsonContentType(req.headers["content-type"])) {
         res.status(400).json({ error: { code: -32700, message: "Invalid JSON" } });
         return;
       }
@@ -246,10 +246,10 @@ export function createHttpApp(
     const onError = daemon.onError;
     // Body-parser failures (413 too large, 400 malformed JSON) and any escaped
     // route error answer JSON instead of Express's HTML error page.
-    app.use((error: unknown, _req: Request, res: Response, next: NextFunction) => {
+    app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
       if (res.headersSent) {
         onError?.(error);
-        next(error);
+        res.end();
         return;
       }
       const type = parserErrorType(error);

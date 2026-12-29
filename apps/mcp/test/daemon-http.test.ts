@@ -237,6 +237,14 @@ test("daemon body cap: auth before parsing, JSON 413 and 400 instead of Express 
     assert.equal(otherType.status, 400, "non-JSON content types are rejected before body parsing");
     assert.match(otherType.headers.get("content-type") ?? "", /application\/json/);
 
+    const upperPath = await fetch("http://127.0.0.1:" + port + "/MCP", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + TOKEN, "content-type": "text/plain" },
+      body: "not json",
+    });
+    assert.equal(upperPath.status, 400, "case-insensitive Express route cannot bypass the non-JSON guard");
+    assert.match(upperPath.headers.get("content-type") ?? "", /application\/json/);
+
     const malformed = await post(port, "{ broken", { Authorization: "Bearer " + TOKEN });
     assert.equal(malformed.status, 400);
     assert.match(malformed.headers.get("content-type") ?? "", /application\/json/);

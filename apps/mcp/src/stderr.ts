@@ -40,9 +40,10 @@ export function writeRedactedDiagnostic(message: string): void {
 }
 
 /**
- * Sanitize an unknown error for daemon stderr: hide secrets and absolute paths.
+ * Sanitize an unknown error for stderr: hide secrets and absolute paths.
  * Unlike `writeRedactedDiagnostic`, it accepts the error object, so it can be
- * shared by request failures and HTTP server errors.
+ * shared by daemon request failures and HTTP server errors as well as the
+ * standalone request path.
  */
 export function redactDiagnostic(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);

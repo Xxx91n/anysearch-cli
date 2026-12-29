@@ -232,11 +232,13 @@ const REAPER_MAX_AGE_MS = 10_000;
 /** Serialize stale-lock removal so two starters cannot both think they won. */
 function acquireLockReaper(path: string, record: McpServerLockRecord): boolean {
   const reaper = reaperPathFor(path);
+  const claim: McpServerLockRecord = { ...record, startedAt: new Date().toISOString() };
   for (let attempt = 0; attempt < 2; attempt++) {
-    if (createExclusiveRecord(reaper, record) === "created") return true;
+    if (createExclusiveRecord(reaper, claim) === "created") return true;
     const existing = readLockRecord(reaper);
+    const age = existing ? Date.now() - Date.parse(existing.startedAt) : NaN;
     const fresh = existing && existing.host === hostname() && pidIsAlive(existing.pid) &&
-      Date.now() - Date.parse(existing.startedAt) < REAPER_MAX_AGE_MS;
+      age >= 0 && age < REAPER_MAX_AGE_MS;
     if (fresh) return false;
     try { unlinkSync(reaper); } catch { /* raced with another starter */ }
   }
