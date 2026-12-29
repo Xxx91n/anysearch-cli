@@ -231,7 +231,7 @@ export interface ResolvedLlmConfig {
    * and diagnostics here; `warn` stays the human sentence.
    */
   configFiles: Record<"user" | "project", LlmConfigFileState>;
-  /** True when the project layer was skipped (cwd == home or the daemon's neutral dir). */
+  /** 项目配置是否被跳过（不读项目层）。 */
   projectLayerSkipped?: boolean;
   /**
    * Value-level diagnostics: why a value or key is not in effect.

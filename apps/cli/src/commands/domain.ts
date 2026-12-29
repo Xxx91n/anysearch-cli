@@ -41,8 +41,8 @@ function printAvailable(dirs: string[]): void {
 
 // Design: 只在项目 .ans/domains 且不在全局来源里的领域才警告 — CLI 能加载，
 // 共享 daemon 在 ~/.ans/mcp-neutral 看不到；项目目录不在链上或就是 ~/.ans/domains 时不用警告。
-function projectOnlyDomains(dirs: string[], env: NodeJS.ProcessEnv, cwd: string): string[] {
-  const projectDir = ansProjectDomainsDirFor(cwd, env);
+function projectOnlyDomains(dirs: string[], env: NodeJS.ProcessEnv, cwd: string, home: string): string[] {
+  const projectDir = ansProjectDomainsDirFor(cwd, env, home);
   // 中性 cwd 没有项目目录；cwd 是 home 时项目目录就是 ~/.ans/domains，都不用警告。
   if (projectDir === undefined || !dirs.some((dir) => samePath(dir, projectDir)) ||
       samePath(projectDir, ansUserDomainsDir(env))) {
@@ -60,8 +60,8 @@ function projectOnlyDomains(dirs: string[], env: NodeJS.ProcessEnv, cwd: string)
 function warnProjectOnlyDomains(names: string[]): void {
   if (names.length === 0) return;
   process.stderr.write(
-    "警告：领域 " + names.join("、") + " 只在项目 .ans/domains 里；共享 MCP daemon（中性 cwd）启动时没带对应 ANS_DOMAINS_DIR 就看不到它们。\n" +
-    "共享 daemon 使用的领域请放到 ANS_DOMAINS_DIR 或 ~/.ans/domains。\n",
+    "警告：领域 " + names.join("、") + " 只在项目 .ans/domains 里；共享 MCP 服务启动时没带对应 ANS_DOMAINS_DIR 就看不到它们。\n" +
+    "共享服务使用的领域请放到 ANS_DOMAINS_DIR 或 ~/.ans/domains。\n",
   );
 }
 
@@ -82,7 +82,7 @@ export async function runDomain(args: string[]): Promise<number> {
   const dirs = domainSearchDirs(host.env, host.cwd);
   const active = resolveActiveDomain(host.env);
   const current = active.name;
-  const projectOnly = projectOnlyDomains(dirs, host.env, host.cwd);
+  const projectOnly = projectOnlyDomains(dirs, host.env, host.cwd, host.home);
 
   if (args.length === 0) {
     const constraint = resolveDomainConstraint({

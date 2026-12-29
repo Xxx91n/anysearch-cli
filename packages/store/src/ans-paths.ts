@@ -314,9 +314,13 @@ export function ansProjectDomainsDir(cwd: string = process.cwd()): string {
   return join(ansProjectDir(cwd), ANS_DOMAINS_DIR_NAME);
 }
 
-/** Project domains dir for a cwd, or undefined when cwd is the shared daemon's neutral dir. */
-export function ansProjectDomainsDirFor(cwd: string, env: NodeJS.ProcessEnv): string | undefined {
-  if (isMcpNeutralCwd(cwd, resolveConfigHome(undefined, env))) return undefined;
+/** 共享 daemon 固定在 ~/.ans/mcp-neutral 工作；那里不是项目，没有项目级领域目录。 */
+export function ansProjectDomainsDirFor(
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  home: string = resolveConfigHome(undefined, env),
+): string | undefined {
+  if (isMcpNeutralCwd(cwd, home)) return undefined;
   return ansProjectDomainsDir(cwd);
 }
 
