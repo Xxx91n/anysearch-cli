@@ -1,11 +1,11 @@
 // 升级暂停记录（`~/.ans/.upgrade-pause.json`）的共享读取与字段校验。
-// CLI 和 MCP daemon 都要判断升级是否还在暂停：形状只认这一份，避免两处各写一遍。
+// CLI 和 MCP daemon 都读这个文件：形状只认这一份。
 
 import { readFileSync } from "node:fs";
-import { ansUpgradePausePath } from "./ans-paths";
+import { ansUpgradePausePath } from "./ans-paths.js";
 
 /** 一份构建的标识、版本、commit 和构建时间；缺的部分留 null。 */
-export interface UpgradeBuildStamp {
+export interface BuildStamp {
   buildId: string | null;
   version: string | null;
   commit: string | null;
@@ -13,15 +13,15 @@ export interface UpgradeBuildStamp {
 }
 
 /** `ans upgrade wait` 写完收尾后写下的暂停记录。 */
-export interface UpgradePauseRecord {
+export interface PauseRecord {
   version: 1;
   gateId: string;
   gateOpenedAt: string | null;
   drainedAt: string;
-  from: UpgradeBuildStamp;
+  from: BuildStamp;
 }
 
-export function isBuildStamp(value: unknown): value is UpgradeBuildStamp {
+export function isBuildStamp(value: unknown): value is BuildStamp {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const record = value as Record<string, unknown>;
   if (record.buildId !== null && typeof record.buildId !== "string") return false;
@@ -31,11 +31,8 @@ export function isBuildStamp(value: unknown): value is UpgradeBuildStamp {
   return true;
 }
 
-/**
- * 读暂停记录。没有、坏了、形状不对，一律当作「没有」：读不出来的最坏结果是让人
- * 重走一遍 `ans upgrade wait`，比让 `ans upgrade status` 跟着挂掉好。
- */
-export function readUpgradePauseRecord(env: NodeJS.ProcessEnv = process.env): UpgradePauseRecord | undefined {
+/** 读暂停记录；读不到或形状不对就当没有。 */
+export function readUpgradePauseRecord(env: NodeJS.ProcessEnv = process.env): PauseRecord | undefined {
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(ansUpgradePausePath(env), "utf8"));

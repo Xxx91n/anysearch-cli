@@ -281,8 +281,8 @@ export async function withMcpTask<R>(
   if (tracking.refusal) return refusalResult(toolName, tracking.refusal) as unknown as R;
   // 在途任务期间重置 daemon 的空闲倒计时。
   inFlightTasks += 1;
+  notifyIdleActivity();
   try {
-    try { notifyIdleActivity(); } catch { /* 通知失败不拦住工具调用 */ }
     const identity = tracking.identity;
     let result: R;
     try {
@@ -317,6 +317,6 @@ export async function withMcpTask<R>(
     }
   } finally {
     inFlightTasks -= 1;
-    try { notifyIdleActivity(); } catch { /* 通知失败不拦住工具调用 */ }
+    notifyIdleActivity();
   }
 }

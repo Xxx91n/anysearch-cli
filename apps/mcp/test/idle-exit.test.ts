@@ -126,6 +126,20 @@ test("a throwing guard does not crash the timer and keeps polling", (t) => {
   watch.stop();
 });
 
+test("a throwing late-settlement guard still gets one idle cycle of grace", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let fired = 0;
+  const watch = startIdleExit(idleOptions({
+    lateSettlementPending: () => { throw new Error("counter broke"); },
+    shutdown: () => { fired += 1; },
+  }));
+  t.mock.timers.tick(100);
+  assert.equal(fired, 0, "the unreadable late counter gets one grace cycle");
+  t.mock.timers.tick(100);
+  assert.equal(fired, 1, "the grace is not renewed");
+  watch.stop();
+});
+
 test("activity notifications reach every live watch, and a stopped watch is dropped", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let first = 0;
@@ -283,6 +297,31 @@ test("runIdleShutdown waits for active=0 before ending the record, and a failing
     clearDiscovery: () => { calls.push("clearDiscovery"); throw new Error("clear failed"); },
     activeCount: () => active,
     waitForIdle: async () => { calls.push("waitForIdle"); active = 0; },
+    endProcessRecord: () => { calls.push("endProcessRecord"); },
+    runTeardown: () => { calls.push("runTeardown"); },
+    releaseLock: () => { calls.push("releaseLock"); },
+    exit: () => { calls.push("exit"); },
+  });
+  assert.deepEqual(calls, [
+    "stopTimer",
+    "closeServer",
+    "clearDiscovery",
+    "waitForIdle",
+    "endProcessRecord",
+    "runTeardown",
+    "releaseLock",
+    "exit",
+  ]);
+});
+
+test("runIdleShutdown treats an unreadable active count as still active", async () => {
+  const calls: string[] = [];
+  await runIdleShutdown({
+    stopTimer: () => { calls.push("stopTimer"); },
+    closeServer: async () => { calls.push("closeServer"); },
+    clearDiscovery: () => { calls.push("clearDiscovery"); },
+    activeCount: () => { throw new Error("counter broke"); },
+    waitForIdle: async () => { calls.push("waitForIdle"); },
     endProcessRecord: () => { calls.push("endProcessRecord"); },
     runTeardown: () => { calls.push("runTeardown"); },
     releaseLock: () => { calls.push("releaseLock"); },

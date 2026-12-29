@@ -60,7 +60,11 @@ async function main(transport: McpTransport, port: number, daemon: boolean, port
         portSpecified,
         fatal: (error) => failStartup(error),
         idleExit: {
-          endProcessRecord: () => { processRecord?.end(); processRecord = undefined; },
+          endProcessRecord: () => {
+            const record = processRecord;
+            processRecord = undefined;
+            record?.end();
+          },
           exit: () => { process.exit(0); },
         },
       });

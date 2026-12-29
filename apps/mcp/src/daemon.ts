@@ -58,7 +58,7 @@ export interface StartDaemonOptions {
   warn?: (message: string) => void;
   /** Post-listen server errors take the same startup-failure exit path. */
   fatal?: (error: unknown) => void;
-  /** 空闲退出钩子：服务关闭、在途归零后先结束进程记录，最后再退出进程。 */
+  /** 空闲退出钩子：先结束进程记录，最后退出进程。 */
   idleExit?: {
     endProcessRecord(): void;
     exit(code: number): void;
@@ -275,11 +275,11 @@ export async function startDaemon(
   const disposeDiscovery = registerTeardown(clearDiscovery);
   const disposeLock = registerTeardown(releaseLock);
   const disposeTeardown = (): void => {
-    try { disposeClose(); } finally {
-      try { disposeDiscovery(); } finally { disposeLock(); }
-    }
+    disposeClose();
+    disposeDiscovery();
+    disposeLock();
   };
-  // 空闲判定的活动：POST /mcp 从解析 body 前算到 handler finally，/health 不算。
+  // POST /mcp 从解析 body 前算活动，handler finally 才算完；/health 不算。
   let idleWatch: IdleExitWatch | undefined;
   let inFlightHttpRequests = 0;
   const requestActivity = {
@@ -300,14 +300,14 @@ export async function startDaemon(
   const upgradePaused = (): boolean => {
     try {
       const store = engine?.store as { createTaskRegistry?: () => TaskRegistry } | undefined;
-      if (store?.createTaskRegistry?.()?.gateState?.()) return true;
+      const registry = store?.createTaskRegistry?.();
+      if (registry?.gateState?.()) return true;
     } catch {
-      // 读不到 gate 就按升级还没结束处理，避免误退出。
+      // 读不到升级状态就当升级还没结束，先不退。
       return true;
     }
     return hasUpgradePauseRecord(env);
   };
-  // 先关监听并断开空闲 keep-alive；有残留连接时 1 秒后再强制断开，避免 close() 一直挂着。
   const closeServer = async (): Promise<void> => {
     const activeServer = httpServer;
     if (!activeServer || !activeServer.listening) return;
@@ -318,15 +318,8 @@ export async function startDaemon(
         resolve();
       }
     });
-    try { activeServer.closeIdleConnections?.(); } catch { /* optional on older Node */ }
-    const force = setTimeout(() => {
-      try { activeServer.closeAllConnections?.(); } catch { /* optional on older Node */ }
-    }, 1000);
-    try {
-      await closed;
-    } finally {
-      clearTimeout(force);
-    }
+    try { activeServer.closeIdleConnections?.(); } catch { /* 旧版 Node 没有这个方法 */ }
+    await closed;
   };
 
   try {
@@ -407,8 +400,10 @@ export async function startDaemon(
           clearDiscovery,
           activeCount,
           waitForIdle: async () => {
-            const deadline = Date.now() + 5000;
-            while (activeCount() > 0 && Date.now() < deadline) {
+            for (;;) {
+              let active = 1;
+              try { active = activeCount(); } catch { /* 读不到就按还有活等 */ }
+              if (active === 0) return;
               await new Promise<void>((resolve) => setTimeout(resolve, 25));
             }
           },

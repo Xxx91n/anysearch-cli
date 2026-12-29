@@ -114,7 +114,7 @@ export function createHttpApp(
   const app = express();
   // 通过鉴权的 POST /mcp 从解析 body 前开始算活动，到 handler finally 里 await server.close() 结束；
   // 没到 handler 的响应在 finish/close 时释放。403/401 从不计数。
-  const trackedRequests = new WeakMap<Response, { release: () => void; handled: boolean; released: boolean }>();
+  const trackedRequests = new WeakMap<Response, { release: () => void; handled: boolean }>();
 
   if (daemon) {
     app.disable("x-powered-by");
@@ -156,15 +156,21 @@ export function createHttpApp(
     if (activity) {
       app.use((req, res, next) => {
         if (req.method === "POST" && /^\/mcp\/?$/i.test(req.path)) {
-          const tracked = { release: activity.begin(), handled: false, released: false };
-          trackedRequests.set(res, tracked);
+          const rawRelease = activity.begin();
+          let released = false;
+          const releaseOnce = (): void => {
+            if (released) return;
+            released = true;
+            rawRelease();
+          };
+          const tracked = { release: releaseOnce, handled: false };
           const releaseIfUnhandled = (): void => {
-            if (tracked.handled || tracked.released) return;
-            tracked.released = true;
+            if (tracked.handled || released) return;
             res.off("finish", releaseIfUnhandled);
             res.off("close", releaseIfUnhandled);
-            tracked.release();
+            releaseOnce();
           };
+          trackedRequests.set(res, tracked);
           res.once("finish", releaseIfUnhandled);
           res.once("close", releaseIfUnhandled);
         }

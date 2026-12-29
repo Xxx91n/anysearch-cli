@@ -1,9 +1,9 @@
-// 共享 MCP daemon 的空闲退出：进程内计时器，Windows 上信号不可靠，靠它优雅退出。
-// 只有真实活动才重置倒计时，`/health` 不算；升级准入关着或暂停记录还在时不退。
-// 退出顺序固定在 `runIdleShutdown` 一处，避免关闭服务、清发现、结束记录、teardown、放锁走偏。
+// 共享 MCP daemon 的空闲退出：默认关闭，设置 ANS_MCP_IDLE_MS 才开启。
+// 进程内计时器在 Windows 上比信号可靠；只有真实活动才重置倒计时，/health 不算。
+// 升级没结束时不退。退出按固定顺序走 runIdleShutdown。
 import { readUpgradePauseRecord } from "@anysearch-cli/store/upgrade-pause";
 
-/** Phase 2a 还没有 bridge：空闲退出默认关闭。 */
+/** 默认关闭，设置 ANS_MCP_IDLE_MS 才开启空闲退出。 */
 export const DEFAULT_MCP_IDLE_MS = 0;
 
 /** Largest delay setTimeout accepts without collapsing to 1 ms. */
@@ -24,7 +24,7 @@ export function parseIdleMs(
   if (raw === undefined || raw.trim() === "") return defaultMs;
   const parsed = Number(raw);
   if (!Number.isInteger(parsed) || parsed < 0 || parsed > MAX_TIMEOUT_MS) {
-    write("ANS_MCP_IDLE_MS=" + raw + " is not a non-negative integer; using " + defaultMs + "ms");
+    write("anysearch MCP server: ANS_MCP_IDLE_MS=" + raw + " is not a non-negative integer; using " + defaultMs + "ms");
     return defaultMs;
   }
   return parsed;
@@ -66,13 +66,10 @@ interface ActiveWatch {
 // 同进程可能跑多个 daemon（测试就会），活动通知和 stop 都按集合维护。
 const activeIdleWatches = new Set<ActiveWatch>();
 
-/**
- * 给没有 watch 实例的模块（MCP task wrapper）用：通知所有在跑的 daemon 刷新倒计时。
- * stdio 或空闲退出关闭时是空操作。
- */
+/** 通知在跑的 daemon 刷新空闲倒计时；stdio 或未开启时什么都不做。 */
 export function notifyIdleActivity(): void {
   for (const watch of activeIdleWatches) {
-    try { watch.touch(); } catch { /* 一次刷新失败不该拦住其它 daemon */ }
+    try { watch.touch(); } catch { /* 继续通知其它 watch */ }
   }
 }
 
@@ -125,12 +122,12 @@ export function startIdleExit(opts: IdleExitOptions): IdleExitWatch {
       return;
     }
     if (safe(() => opts.upgradePaused(), true)) {
-      // 准入稍后会放开；按空闲节奏再看，不空转。
+      // 升级结束前按空闲间隔再看一次。
       schedule();
       return;
     }
-    if (safe(() => opts.lateSettlementPending(), false) && !lateGraceUsed) {
-      // 晚结算给一个空闲周期的宽限；之后还没写完就照常退。
+    if (safe(() => opts.lateSettlementPending(), true) && !lateGraceUsed) {
+      // 晚结算先多等一轮，还不完就照常退。
       lateGraceUsed = true;
       schedule();
       return;
@@ -168,23 +165,22 @@ export interface IdleShutdownSteps {
 }
 
 /**
- * 退出顺序只写在一处：
+ * 退出按这个顺序来：
  *   停 timer → server.close() + closeIdleConnections → 清自己的发现记录 →
  *   确认 active=0 → processRecord.end() → runTeardown() → 释放单例锁 → exit 0。
- *
- * 每一步都单独兜错：某一步失败也不能跳过放锁或最后的退出。
+ * 某一步报错也继续往下走。
  */
 export async function runIdleShutdown(steps: IdleShutdownSteps): Promise<void> {
   const run = (step: () => void): void => {
-    try { step(); } catch { /* a failing step must not stop the exit sequence */ }
+    try { step(); } catch { /* 继续下一步 */ }
   };
   run(() => steps.stopTimer());
-  try { await steps.closeServer(); } catch { /* the handle is already gone */ }
+  try { await steps.closeServer(); } catch { /* 服务已经关了 */ }
   run(() => steps.clearDiscovery());
-  let active = 0;
-  try { active = steps.activeCount(); } catch { /* unknown count: proceed */ }
+  let active = 1;
+  try { active = steps.activeCount(); } catch { /* 读不到就按还有活等 */ }
   if (active > 0) {
-    try { await steps.waitForIdle(); } catch { /* proceed to exit */ }
+    try { await steps.waitForIdle(); } catch { /* 继续退出 */ }
   }
   run(() => steps.endProcessRecord());
   run(() => steps.runTeardown());

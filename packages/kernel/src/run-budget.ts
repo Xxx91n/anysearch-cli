@@ -133,8 +133,6 @@ export class RunBudgetCycle {
   private lateSettlement?: Promise<void>;
   private latePending = false;
   private lateWriteFailed = false;
-  /** 每个已排队的晚结算写；全部结束才把这个 run 从全局集合里移走。 */
-  private lateWrites = new Set<Promise<void>>();
 
   /** The exit path settles once; a second call must not book the same spend. */
   private finalized = false;
@@ -355,7 +353,7 @@ export class RunBudgetCycle {
     const clearIfStillOurs = (): void => {
       if (this.lateSettlement !== pending) return;
       this.lateSettlement = undefined;
-      this.clearPendingIfNoWrites();
+      this.finishLateWrite();
       // The failure was reported by the call that got here; a second drain must
       // not repeat it, or the book would never be pruned.
       this.lateWriteFailed = false;
@@ -397,27 +395,18 @@ export class RunBudgetCycle {
       // pruned while that spend was never written.
       this.lateWriteFailed = !tokensOk || !usdOk;
     };
-    let write: Promise<void>;
-    write = prompt.then(settleDelta, settleDelta).then(
+    this.lateSettlement = prompt.then(settleDelta, settleDelta).then(
       // The write landed: a host that never drains must still see it as done,
       // or this run's books would be kept forever.
-      () => { this.finishLateWrite(write); },
+      () => { this.finishLateWrite(); },
       // settleDelta does not throw; this keeps a surprise rejection from becoming
       // an unhandled one in a host that never drains.
-      () => { this.lateWriteFailed = true; this.finishLateWrite(write); },
+      () => { this.lateWriteFailed = true; this.finishLateWrite(); },
     );
-    this.lateWrites.add(write);
-    this.lateSettlement = write;
   }
 
-  /** 一个晚结算写完；同一 run 还有别的在写就继续算 pending。 */
-  private finishLateWrite(write: Promise<void>): void {
-    this.lateWrites.delete(write);
-    this.clearPendingIfNoWrites();
-  }
-
-  private clearPendingIfNoWrites(): void {
-    if (this.lateWrites.size > 0) return;
+  /** 晚结算写完就把这个 run 从全局 pending 集合里移走。 */
+  private finishLateWrite(): void {
     this.latePending = false;
     cyclesWithPendingLateSettlement.delete(this);
   }
