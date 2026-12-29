@@ -351,6 +351,57 @@ test("an unhealthy discovery record with a live pid lets the new daemon take ove
   }
 });
 
+test("a healthy responder with another instanceId is treated as a stale record", { timeout: 120000 }, async (t) => {
+  const { home, dbPath, cleanup } = tempHome("healthy-mismatch");
+  t.after(cleanup);
+  const env = sandboxEnv(home, dbPath);
+  const fakePort = await freePort();
+  const fake = createHttpServer((_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({
+      status: "ok",
+      server: "anysearch-mcp",
+      version: "0.0.0",
+      buildId: null,
+      commit: null,
+      builtAt: null,
+      pid: process.pid,
+      startedAt: new Date().toISOString(),
+      instanceId: randomUUID(),
+      domain: "default",
+    }));
+  });
+  await new Promise<void>((resolve, reject) => {
+    fake.once("error", reject);
+    fake.listen(fakePort, "127.0.0.1", () => resolve());
+  });
+  t.after(() => new Promise<void>((resolve) => fake.close(() => resolve())));
+  const staleDiscovery = discoveryPath(home);
+  mkdirSync(dirname(staleDiscovery), { recursive: true });
+  writeFileSync(staleDiscovery, JSON.stringify({
+    version: 1,
+    url: "http://127.0.0.1:" + fakePort,
+    pid: process.pid,
+    startedAt: new Date().toISOString(),
+    buildId: null,
+    domain: "default",
+    host: hostname(),
+    instanceId: randomUUID(),
+  }) + "\n", "utf8");
+  const port = await freePort();
+  const daemon = spawnDaemon(["--port", String(port)], env);
+  t.after(() => { if (daemon.child.exitCode === null && daemon.child.signalCode === null) daemon.child.kill(); });
+  try {
+    const readyPort = await waitForDaemonReady(daemon.child, daemon.stderr);
+    assert.equal(readyPort, port, daemon.stderr());
+    const discovery = readDiscovery(home);
+    assert.equal(discovery.pid, daemon.child.pid, "the mismatched record is replaced");
+    assert.equal(discovery.url, "http://127.0.0.1:" + port);
+  } finally {
+    await stopDaemon(daemon.child);
+  }
+});
+
 test("a different bearer refuses without stealing the healthy daemon's lock or discovery", { timeout: 120000 }, async (t) => {
   const { home, dbPath, cleanup } = tempHome("token-mismatch");
   t.after(cleanup);

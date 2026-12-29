@@ -215,10 +215,14 @@ export async function startDaemon(
       const matches = healthProbe.instanceId === existing.instanceId &&
         healthProbe.domain === existing.domain &&
         healthProbe.pid === existing.pid;
-      throw new Error(
-        "a shared MCP daemon is already running for domain \"" + domain + "\" at " + existing.url +
-        (matches ? " (pid " + existing.pid + ")" : " (healthy responder at the recorded address)"),
-      );
+      if (matches) {
+        throw new Error(
+          "a shared MCP daemon is already running for domain \"" + domain + "\" at " + existing.url +
+          " (pid " + existing.pid + ")",
+        );
+      }
+      // A healthy responder with another instanceId is a stale record, not
+      // the recorded daemon; fall through without bypassing a live lock.
     }
     if (outcome.kind === "unauthorized") {
       throw new Error(
@@ -226,7 +230,7 @@ export async function startDaemon(
         " but rejected this process's bearer token",
       );
     }
-    stalePid = existing.pid;
+    if (outcome.kind === "unhealthy") stalePid = existing.pid;
   }
 
   // Design: acquire the per-domain singleton lock after the healthy-daemon
