@@ -16,6 +16,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
 import { openTaskRegistry, pendingTeardowns } from "@anysearch-cli/store";
+import { MemoryPipeline, pendingMemoryWrites } from "@anysearch-cli/kernel";
 import { startDaemon } from "../src/daemon.js";
 import { withMcpTask } from "../src/mcp-task.js";
 import { createMcpToolState } from "../src/tool-state.js";
@@ -428,6 +429,77 @@ test("in-process idle exit ends the process record, runs teardown to zero and re
     assert.equal(existsSync(discoveryPath(home)), false, "discovery is already cleared at exit(0)");
     assert.equal(existsSync(discoveryPath(home) + ".lock"), false, "the singleton lock is released before exit(0)");
     assert.equal(handle.server.listening, false);
+  } finally {
+    await handle.close();
+  }
+});
+
+test("a pending background memory write blocks idle exit until it lands", { timeout: 30000 }, async (t) => {
+  const { home, cleanup } = tempHome("pending-write");
+  t.after(cleanup);
+  const env = { HOME: home, USERPROFILE: home, ANS_MCP_IDLE_MS: "120" } as NodeJS.ProcessEnv;
+  let exitedAt: number | undefined;
+  const { promise: exited, resolve: resolveExit } = Promise.withResolvers<number>();
+  const handle = await startDaemon(createMockEngine() as never, createMcpToolState(), {
+    port: 0,
+    portSpecified: true,
+    env,
+    warn: () => {},
+    idleExit: {
+      endProcessRecord: () => {},
+      exit: (code) => { exitedAt = Date.now(); resolveExit(code); },
+    },
+  });
+  try {
+    const { promise: anchorGate, resolve: releaseAnchor } = Promise.withResolvers<void>();
+    const store = {
+      getAnchors() { return []; },
+      async saveAnchor(_s: string, type: string) { if (type === "l2_recall") await anchorGate; },
+      searchMemory() { return Promise.resolve([{ content: "hit" }]); },
+    };
+    const retriever = {
+      async search(q: { query: string; mode?: string }) {
+        return {
+          query: q.query,
+          mode: q.mode || "fast",
+          results: [{ url: "https://example.com/1", title: "R1", snippet: "S1", source: "tavily", score: 1 }],
+        };
+      },
+    };
+    const domain = {
+      sources: { enabled: ["tavily"] },
+      prompts: [],
+      skills: { active: ["search"] },
+      hooks: { toolWhitelist: ["search"] },
+      rag: { adapter: "none" },
+    };
+    const streamFn = () => ({
+      async *[Symbol.asyncIterator]() { yield { type: "text", text: "reuse" }; },
+    });
+    const pipeline = new MemoryPipeline({
+      store: store as never,
+      models: undefined,
+      retriever: retriever as never,
+      domain: domain as never,
+      model: { id: "test" } as never,
+      streamFn: streamFn as never,
+      sessionId: "s1",
+    });
+    const msgs = [
+      { role: "assistant", content: [{ type: "tool_use", name: "search", input: { query: "AI research" } }] },
+      ...Array.from({ length: 5 }, (_, j) => ({ role: "user", content: "msg" + j })),
+    ];
+    await pipeline.consolidate(msgs as never, 1000, true);
+    assert.ok(pendingMemoryWrites() > 0, "the in-flight background write is process activity");
+    await delay(500);
+    assert.equal(exitedAt, undefined, "the pending background write blocks idle exit");
+    assert.equal(existsSync(discoveryPath(home)), true);
+
+    releaseAnchor();
+    await pipeline.flush();
+    const code = await exited;
+    assert.equal(code, 0);
+    assert.ok(exitedAt !== undefined);
   } finally {
     await handle.close();
   }

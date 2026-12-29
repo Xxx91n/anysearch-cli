@@ -112,27 +112,15 @@ export function createHttpApp(
   daemon?: DaemonHttpOptions,
 ): Express {
   const app = express();
-  // #1124: in-flight /mcp requests are daemon idle-exit activity. A request
-  // counts from before body parsing until the handler's finally has awaited
-  // server.close(); responses that never reach the handler (403/401/400/413/404)
-  // release on finish/close.
+  // #1124: in-flight /mcp requests are daemon idle-exit activity. An authorized
+  // request counts from before body parsing until the handler's finally has
+  // awaited server.close(); authenticated responses that never reach the
+  // handler (400/413/404) release on finish/close. 403/401 never count.
   const trackedRequests = new WeakMap<Response, { release: () => void; handled: boolean }>();
 
   if (daemon) {
     app.disable("x-powered-by");
     const activity = daemon.activity;
-    if (activity) {
-      app.use((req, res, next) => {
-        if (req.method === "POST" && req.path === "/mcp") {
-          const tracked = { release: activity.begin(), handled: false };
-          trackedRequests.set(res, tracked);
-          const releaseIfUnhandled = (): void => { if (!tracked.handled) tracked.release(); };
-          res.once("finish", releaseIfUnhandled);
-          res.once("close", releaseIfUnhandled);
-        }
-        next();
-      });
-    }
     // Design: Host/Origin runs before auth (403-before-401) — a cross-site
     // caller never learns whether a token would pass. CORS reflects a loopback
     // Origin only, never "*"; OPTIONS answers before auth so a browser
@@ -165,6 +153,22 @@ export function createHttpApp(
       }
       next();
     });
+    // #1124: an authorized POST /mcp is idle activity from before body parsing
+    // until the handler's finally has awaited server.close(). Rejected
+    // 403/401 requests never reach here, so polling with a wrong bearer cannot
+    // keep the daemon alive.
+    if (activity) {
+      app.use((req, res, next) => {
+        if (req.method === "POST" && req.path === "/mcp") {
+          const tracked = { release: activity.begin(), handled: false };
+          trackedRequests.set(res, tracked);
+          const releaseIfUnhandled = (): void => { if (!tracked.handled) tracked.release(); };
+          res.once("finish", releaseIfUnhandled);
+          res.once("close", releaseIfUnhandled);
+        }
+        next();
+      });
+    }
     // Reject non-JSON bodies before parsing and only route JSON media types
     // through the 1 MiB parser.
     app.use((req, res, next) => {

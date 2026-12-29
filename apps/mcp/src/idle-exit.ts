@@ -38,10 +38,21 @@ export function parseIdleMs(
   return parsed;
 }
 
+function isBuildStamp(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const stamp = value as Record<string, unknown>;
+  if (stamp.buildId !== null && typeof stamp.buildId !== "string") return false;
+  for (const key of ["version", "commit", "builtAt"]) {
+    if (stamp[key] !== null && typeof stamp[key] !== "string") return false;
+  }
+  return true;
+}
+
 /**
  * True while `ans upgrade wait` has published its pause record. Mirrors the
- * CLI's `readPauseRecord` shape check without importing the CLI package: a
- * corrupt or partial file reads as absent, never throws.
+ * CLI's `readPauseRecord` shape check without importing the CLI package
+ * (version 1, gateId/drainedAt strings, BuildStamp `from`): a corrupt or
+ * partial file reads as absent, never throws.
  */
 export function hasUpgradePauseRecord(env: NodeJS.ProcessEnv = process.env): boolean {
   try {
@@ -50,8 +61,7 @@ export function hasUpgradePauseRecord(env: NodeJS.ProcessEnv = process.env): boo
     const record = parsed as Record<string, unknown>;
     if (record.version !== 1) return false;
     if (typeof record.gateId !== "string" || typeof record.drainedAt !== "string") return false;
-    if (!record.from || typeof record.from !== "object" || Array.isArray(record.from)) return false;
-    return true;
+    return isBuildStamp(record.from);
   } catch {
     return false;
   }

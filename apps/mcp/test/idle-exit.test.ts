@@ -65,6 +65,8 @@ test("hasUpgradePauseRecord reads the CLI pause record; corrupt files read as ab
   assert.equal(hasUpgradePauseRecord(env), false, "wrong version reads as absent");
   writeFileSync(path, JSON.stringify({ version: 1, gateId: "g" }), "utf8");
   assert.equal(hasUpgradePauseRecord(env), false, "partial record reads as absent");
+  writeFileSync(path, JSON.stringify({ ...valid, from: {} }), "utf8");
+  assert.equal(hasUpgradePauseRecord(env), false, "a malformed BuildStamp reads as absent");
 });
 
 function idleOptions(overrides: Partial<Parameters<typeof startIdleExit>[0]> = {}) {

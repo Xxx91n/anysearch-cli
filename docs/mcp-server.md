@@ -58,7 +58,8 @@ different selection needs a new process (see below).
 
 `--daemon` (or `ans mcp --daemon`) starts one shared HTTP daemon for the
 resolution of the Active Domain. It implies `--transport http`, binds
-`127.0.0.1` only, and stays up until its process is stopped.
+`127.0.0.1` only, and exits on its own after `ANS_MCP_IDLE_MS` of inactivity
+(Phase 2a default `0`: disabled) or when its process is stopped.
 
 - **Discovery** — the daemon writes `~/.ans/mcp/<domain>.json` with
   `{ version: 1, url, pid, startedAt, buildId, domain, host, instanceId }`

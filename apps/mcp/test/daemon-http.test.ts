@@ -340,6 +340,58 @@ test("startDaemon owns its server handle: post-listen errors reach fatal and clo
   }
 });
 
+test("daemon activity counts only authorized POST /mcp until the handler releases", { timeout: 30000 }, async () => {
+  const health = daemonHealth();
+  let begins = 0;
+  let ends = 0;
+  const app = createHttpApp(createMockEngine() as never, createMcpToolState(), {
+    token: TOKEN,
+    health: () => health,
+    activity: {
+      begin: () => {
+        begins += 1;
+        let done = false;
+        return () => { if (!done) { done = true; ends += 1; } };
+      },
+    },
+  });
+  const { server, port } = await listen(app);
+  const waitFor = async (cond: () => boolean): Promise<void> => {
+    for (let i = 0; i < 100 && !cond(); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  };
+  try {
+    const unauth = await post(port, JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }));
+    assert.equal(unauth.status, 401);
+    await unauth.body?.cancel();
+    assert.equal(begins, 0, "a rejected 401 request is not idle activity");
+
+    const healthRes = await fetch("http://127.0.0.1:" + port + "/health", {
+      headers: { Authorization: "Bearer " + TOKEN },
+    });
+    assert.equal(healthRes.status, 200);
+    await healthRes.body?.cancel();
+    assert.equal(begins, 0, "/health is not idle activity");
+
+    const ok = await post(port, JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }), {
+      Authorization: "Bearer " + TOKEN,
+    });
+    assert.equal(ok.status, 200);
+    await ok.json();
+    assert.equal(begins, 1, "an authorized POST /mcp counts before body parsing");
+    await waitFor(() => ends === 1);
+    assert.equal(ends, 1, "released after the handler's finally awaited server.close()");
+
+    const bad = await post(port, "{not json", { Authorization: "Bearer " + TOKEN });
+    assert.equal(bad.status, 400);
+    await bad.body?.cancel();
+    assert.equal(begins, 2);
+    await waitFor(() => ends === 2);
+    assert.equal(ends, 2, "a body-parser rejection releases on finish");
+  } finally {
+    await close(server);
+  }
+});
+
 test("standalone /health keeps the three-field shape and anonymous access by default", { timeout: 30000 }, async () => {
   const previous = process.env.ANS_MCP_KEY;
   delete process.env.ANS_MCP_KEY;
