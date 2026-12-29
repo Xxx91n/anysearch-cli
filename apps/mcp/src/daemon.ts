@@ -9,6 +9,7 @@
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import { hostname } from "node:os";
+import { isAbsolute, resolve } from "node:path";
 import type { Express } from "express";
 import type { CompositionResult } from "@anysearch-cli/kernel";
 import { buildId, ensureMcpNeutralDir, registerTeardown, type BuildInfo } from "@anysearch-cli/store";
@@ -61,11 +62,31 @@ export interface DaemonHandle {
   close(): Promise<void>;
 }
 
+const DAEMON_PATH_ENV_KEYS = [
+  "ANS_DB_PATH",
+  "ANS_DOMAINS_DIR",
+  "ANS_PI_SESSION_DIR",
+  "ANS_MODEL_CACHE",
+  "ANS_MCP_SERVER_REGISTRY",
+  "ANS_SERVER_REGISTRY",
+] as const;
+
 /**
- * Create the daemon's neutral cwd and switch this process into it. Must run
- * BEFORE the engine is built so `captureHostEnv().cwd` and every later
- * `process.cwd()` read (memory-pipeline preferences) see the neutral dir.
+ * Resolve relative path env values against the launch directory. The daemon
+ * switches cwd to ~/.ans/mcp-neutral, so a relative ANS_DB_PATH would
+ * otherwise split the process record and the engine across two databases.
  */
+export function anchorDaemonPathEnv(
+  env: NodeJS.ProcessEnv = process.env,
+  base: string = process.cwd(),
+): void {
+  for (const key of DAEMON_PATH_ENV_KEYS) {
+    const value = env[key]?.trim();
+    if (value && !isAbsolute(value)) env[key] = resolve(base, value);
+  }
+}
+
+/** Create ~/.ans/mcp-neutral and switch the process into it before the engine is built. */
 export function enterDaemonNeutralCwd(
   env: NodeJS.ProcessEnv = process.env,
   warn: (message: string) => void = (message) => process.stderr.write(message),

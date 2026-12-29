@@ -5,7 +5,7 @@
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { buildServer, createDefaultEngine } from "./server.js";
 import { createHttpApp } from "./http.js";
-import { enterDaemonNeutralCwd, startDaemon } from "./daemon.js";
+import { anchorDaemonPathEnv, enterDaemonNeutralCwd, startDaemon } from "./daemon.js";
 import { createMcpToolState } from "./tool-state.js";
 import { markHttpTransport } from "./transport-mode.js";
 import { ansDurableDbPath } from "@anysearch-cli/store";
@@ -26,6 +26,13 @@ function failStartup(error: unknown): never {
 }
 
 async function main(transport: McpTransport, port: number, daemon: boolean, portSpecified: boolean) {
+  // The shared daemon moves into ~/.ans/mcp-neutral. Anchor relative path env
+  // values to the launch dir first, and switch before the process record and
+  // engine resolve the database, so both open the same file.
+  if (daemon) {
+    anchorDaemonPathEnv(process.env);
+    enterDaemonNeutralCwd();
+  }
   // #311: this entry's lifetime is a process record, so an upgrade can see that a
   // resident server is still executing the build it started on. Registration
   // failures only warn — a broken registry must not cost the host its MCP server.
@@ -50,10 +57,6 @@ async function main(transport: McpTransport, port: number, daemon: boolean, port
     // better-sqlite3 handles, so connections grew with request count.
     // This process serves many callers, so its cwd is not their project (S3).
     markHttpTransport();
-    // #1123: shared daemon runs in ~/.ans/mcp-neutral, switched in before the
-    // engine snapshot so host.cwd and memory-pipeline see the neutral dir;
-    // standalone HTTP keeps its launch cwd.
-    if (daemon) enterDaemonNeutralCwd();
     const engine = createDefaultEngine();
     if (daemon) {
       // #1122: shared daemon for the Active Domain. It owns discovery, the

@@ -3,7 +3,7 @@
 // refusal, port failure/fallback, one entry=mcp process row, and exit cleanup.
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createServer } from "node:net";
@@ -14,7 +14,7 @@ import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import Database from "better-sqlite3";
 import { captureHostEnv } from "@anysearch-cli/kernel";
-import { enterDaemonNeutralCwd } from "../src/daemon.js";
+import { anchorDaemonPathEnv, enterDaemonNeutralCwd } from "../src/daemon.js";
 
 const MCP_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const ENTRY = join(MCP_DIR, "src", "index.ts");
@@ -611,13 +611,46 @@ test("multi-domain daemons publish separate discovery files and honor ANS_MCP_SE
   }
 });
 
+test("anchorDaemonPathEnv resolves relative path env vars against the launch dir", () => {
+  const base = join(tmpdir(), "ans-launch-anchor");
+  const rel: NodeJS.ProcessEnv = {
+    ANS_DB_PATH: "data/ans.db",
+    ANS_DOMAINS_DIR: "domains",
+    ANS_PI_SESSION_DIR: "./sessions",
+    ANS_MODEL_CACHE: "models",
+    ANS_MCP_SERVER_REGISTRY: "mcp.json",
+    ANS_SERVER_REGISTRY: "server.json",
+    ANS_DOMAIN: "docs",
+    ANS_LLM_PROVIDER: "openai",
+  };
+  anchorDaemonPathEnv(rel, base);
+  assert.equal(rel.ANS_DB_PATH, join(base, "data", "ans.db"));
+  assert.equal(rel.ANS_DOMAINS_DIR, join(base, "domains"));
+  assert.equal(rel.ANS_PI_SESSION_DIR, join(base, "sessions"));
+  assert.equal(rel.ANS_MODEL_CACHE, join(base, "models"));
+  assert.equal(rel.ANS_MCP_SERVER_REGISTRY, join(base, "mcp.json"));
+  assert.equal(rel.ANS_SERVER_REGISTRY, join(base, "server.json"));
+  assert.equal(rel.ANS_DOMAIN, "docs", "non-path env is untouched");
+  assert.equal(rel.ANS_LLM_PROVIDER, "openai", "non-path env is untouched");
+
+  const untouched: NodeJS.ProcessEnv = {
+    ANS_DB_PATH: join(base, "abs.db"),
+    ANS_DOMAINS_DIR: "   ",
+  };
+  anchorDaemonPathEnv(untouched, base);
+  assert.equal(untouched.ANS_DB_PATH, join(base, "abs.db"), "absolute paths stay as given");
+  assert.equal(untouched.ANS_DOMAINS_DIR, "   ", "blank values stay blank");
+});
+
 test("enterDaemonNeutralCwd creates ~/.ans/mcp-neutral owner-only and moves process cwd", { timeout: 60000 }, () => {
   const { home, cleanup } = tempHome("neutral-unit");
   const previous = process.cwd();
   try {
     const env = sandboxEnv(home, join(home, "ans.db"));
-    const dir = enterDaemonNeutralCwd(env, () => {});
-    assert.equal(dir, join(home, ".ans", "mcp-neutral"));
+    const dir = join(home, ".ans", "mcp-neutral");
+    mkdirSync(dir, { recursive: true, mode: 0o755 });
+    if (process.platform !== "win32") chmodSync(dir, 0o755);
+    assert.equal(enterDaemonNeutralCwd(env, () => {}), dir);
     assert.equal(existsSync(dir), true);
     assert.equal(process.cwd(), dir, "process.cwd() is the neutral dir");
     assert.equal(captureHostEnv().cwd, dir, "a HostEnv captured after the switch sees the neutral dir");
@@ -630,7 +663,7 @@ test("enterDaemonNeutralCwd creates ~/.ans/mcp-neutral owner-only and moves proc
   }
 });
 
-test("daemon runs in ~/.ans/mcp-neutral, so a project config in its launch cwd is ignored", { timeout: 90000 }, async (t) => {
+test("daemon runs in ~/.ans/mcp-neutral: launch project config is ignored and relative paths anchor to the launch dir", { timeout: 90000 }, async (t) => {
   const { home, dbPath, cleanup } = tempHome("neutral");
   t.after(cleanup);
   const project = join(home, "launch-project");
@@ -638,7 +671,25 @@ test("daemon runs in ~/.ans/mcp-neutral, so a project config in its launch cwd i
   // If the daemon kept the launch cwd, this project config would supply a
   // provider/model and ans_chat would not report "LLM not configured".
   writeFileSync(join(project, ".ans", "config.toml"), '[llm]\nprovider = "openai"\nmodel = "gpt-5"\n', "utf8");
-  const env = sandboxEnv(home, dbPath);
+  const relativeDomains = join(project, "rel-domains");
+  mkdirSync(relativeDomains, { recursive: true });
+  writeFileSync(join(relativeDomains, "rel.toml"), [
+    'name = "rel"',
+    "[sources]",
+    "enabled = []",
+    "[skills]",
+    'active = ["search"]',
+    "[hooks]",
+    'toolWhitelist = ["search"]',
+    "[rag]",
+    'adapter = "none"',
+    "",
+  ].join("\n"), "utf8");
+  const env = sandboxEnv(home, dbPath, {
+    ANS_DOMAIN: "rel",
+    ANS_DOMAINS_DIR: "rel-domains",
+    ANS_DB_PATH: "rel.db",
+  });
   const port = await freePort();
   const daemon = spawnDaemon(["--port", String(port)], env, project);
   t.after(() => { if (daemon.child.exitCode === null) daemon.child.kill(); });
@@ -649,6 +700,17 @@ test("daemon runs in ~/.ans/mcp-neutral, so a project config in its launch cwd i
     if (process.platform !== "win32") {
       assert.equal(statSync(neutral).mode & 0o777, 0o700, "the neutral dir is owner-only");
     }
+    const discovery = readDiscovery(home, "rel");
+    assert.equal(discovery.domain, "rel", "relative ANS_DOMAINS_DIR resolved against the launch dir");
+    assert.equal(discovery.pid, daemon.child.pid);
+
+    const launchDb = join(project, "rel.db");
+    assert.equal(existsSync(launchDb), true, "relative ANS_DB_PATH resolved against the launch dir");
+    assert.equal(existsSync(join(neutral, "rel.db")), false, "no second DB in the neutral dir");
+    const rows = processRows(launchDb);
+    assert.equal(rows.length, 1, JSON.stringify(rows));
+    assert.equal(rows[0]!.entry, "mcp");
+    assert.equal(rows[0]!.endedAt, null);
 
     const token = fileToken(home);
     const response = await fetch("http://127.0.0.1:" + port + "/mcp", {

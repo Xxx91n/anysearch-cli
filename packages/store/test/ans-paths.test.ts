@@ -10,6 +10,7 @@ import {
   ansDbPath,
   ansHomeDir,
   ansMcpNeutralDir,
+  ansMcpNeutralDirFor,
   ansPiSessionsDir,
   ansProjectConfigPath,
   ansProjectDir,
@@ -57,6 +58,7 @@ function assertLegacyFallbackResolversUnderAns(box: Sandbox): void {
   assert.equal(ansServerTokenPath(box.env), join(box.home, ".ans", "server-token"));
   assert.equal(ansServerRegistryPath(box.env), join(box.home, ".ans", "server.json"));
   assert.equal(ansMcpNeutralDir(box.env), join(box.home, ".ans", "mcp-neutral"));
+  assert.equal(ansMcpNeutralDirFor(box.home), join(box.home, ".ans", "mcp-neutral"));
   assert.equal(ansUserDomainsDir(box.env), join(box.home, ".ans", "domains"));
   assert.equal(ansSessionPath(box.env), join(box.home, ".ans", "session"));
   assert.equal(ansUserSkillsDirFor(box.home), join(box.home, ".ans", "skills"));

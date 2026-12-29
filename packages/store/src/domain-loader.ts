@@ -6,7 +6,15 @@ import { parse as tomlParse } from "smol-toml";
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { resolve, validate, type DomainSchema, type RawDomain } from "./domain-schema";
 import { join } from "node:path";
-import { ANS_DOMAINS_DIR_NAME, ansProjectDomainsDir, ansUserDomainsDir, dedupeDirs, findRepoCheckoutRoot } from "./ans-paths.js";
+import {
+  ANS_DOMAINS_DIR_NAME,
+  ansMcpNeutralDir,
+  ansProjectDomainsDir,
+  ansUserDomainsDir,
+  dedupeDirs,
+  findRepoCheckoutRoot,
+  samePath,
+} from "./ans-paths.js";
 import { assertDomainName, tryDomainName } from "./domain-name";
 
 // Parse a TOML string into a RawDomain object.
@@ -179,15 +187,15 @@ export function loadDomainByNameIn(
   throw domainNotFound(domainName, domainsDirs);
 }
 
-// Default domains-dir chain head: ANS_DOMAINS_DIR (a directory containing tomls
-// directly), then the project convention dir, then the user-level
-// `~/.ans/domains` (#1123). Callers with package-shipped or repo-root fallback
-// dirs append them after this list (see hostDomainsDirs) — the
-// env → project → user head order is the single shared contract.
+// Default domains-dir chain head: ANS_DOMAINS_DIR, the project convention dir
+// and ~/.ans/domains. Callers with package-shipped or repo-root fallback dirs
+// append them after this list (see hostDomainsDirs).
 export function defaultDomainsDirs(env: NodeJS.ProcessEnv, cwd: string): string[] {
   const dirs: string[] = [];
   if (env.ANS_DOMAINS_DIR?.trim()) dirs.push(env.ANS_DOMAINS_DIR.trim());
-  dirs.push(ansProjectDomainsDir(cwd));
+  // The shared daemon's neutral cwd has no project layer; its .ans dir holds
+  // daemon state (hitl.pending etc.), not project domains.
+  if (!samePath(cwd, ansMcpNeutralDir(env))) dirs.push(ansProjectDomainsDir(cwd));
   dirs.push(ansUserDomainsDir(env));
   return dedupeDirs(dirs);
 }

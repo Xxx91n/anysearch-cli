@@ -29,7 +29,7 @@ import { parse as tomlParse, stringify as tomlStringify, TomlError } from "smol-
 import { parseTomlRoot, tomlParseDetail } from "./config-toml.js";
 import { configWriteSeam } from "./config-llm-seam.js";
 import { sweepStaleWorkFiles } from "./stale-work-files.js";
-import { ansCredentialsPathFor, ansProjectConfigPath, ansUserConfigPathFor, samePath } from "./ans-paths.js";
+import { ansCredentialsPathFor, ansMcpNeutralDirFor, ansProjectConfigPath, ansUserConfigPathFor, samePath } from "./ans-paths.js";
 import {
   credentialProvider,
   isPrintableEndpoint,
@@ -546,11 +546,13 @@ export function resolveLlmConfig(opts: ResolveLlmOpts = {}): ResolvedLlmConfig {
   const userConfigFile = userConfigPath(home);
   const projectConfigFile = projectConfigPath(cwd);
   const userFile = loadFile(userConfigFile, "user", warn);
-  // Design: when cwd IS the user home, projectConfigPath(cwd) is the user's own
-  // config.toml. Reading it again as the project layer made the user's
-  // base_url/api/env_key trigger project-whitelist warnings and labeled values
-  // "project" — so the project layer is absent there (#1123).
-  const projectFile: LoadedLlmFile = samePath(cwd, home)
+  // Design: the project layer is skipped when it would read the user's own
+  // config.toml (cwd == home) or when the shared daemon runs in its neutral
+  // cwd. Reading the user file twice used to fire project-whitelist warnings
+  // and label its values "project".
+  const skipProject = samePath(projectConfigFile, userConfigFile) ||
+    samePath(cwd, ansMcpNeutralDirFor(home));
+  const projectFile: LoadedLlmFile = skipProject
     ? { layer: "project", config: {}, status: "missing", present: [], diagnostics: [] }
     : loadFile(projectConfigFile, "project", warn);
   const user = userFile.config;

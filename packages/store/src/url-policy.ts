@@ -8,8 +8,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync, renameSync, mkdirSync, statSync, existsSync, realpathSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { ansProjectDomainsDir, ansUserDomainsDir, dedupeDirs } from "./ans-paths.js";
-import { loadDomain, loadRawDomain, tryLoadRawDomain } from "./domain-loader";
+import { ansProjectDomainsDir, dedupeDirs } from "./ans-paths.js";
+import { defaultDomainsDirs, loadDomain, loadRawDomain, tryLoadRawDomain } from "./domain-loader";
 import { assertDomainName, tryDomainName } from "./domain-name";
 import { resolveActiveDomain } from "./local-service";
 import { isDomainNotFoundError, type DomainSchema } from "./domain-schema";
@@ -126,26 +126,21 @@ export function domainTomlPath(
   // supplied name is authoritative and must be valid, including an empty one.
   const domainName = assertDomainName(name ?? resolveActiveDomain(env).name);
   // Same chain-head order as defaultDomainsDirs: ANS_DOMAINS_DIR first, then
-  // the caller's dirs (which already carry env + project + root/package).
+  // the caller's dirs (which already carry env + project + user + builtins).
   const envDir = env.ANS_DOMAINS_DIR?.trim();
   if (envDir) {
     const envPath = join(envDir, domainName + ".toml");
     if (existsSync(envPath)) return envPath;
   }
-  for (const dir of extraDomainsDirs ?? []) {
+  const chain = extraDomainsDirs && extraDomainsDirs.length > 0
+    ? extraDomainsDirs
+    : defaultDomainsDirs(env, cwd);
+  for (const dir of chain) {
     if (!dir) continue;
     const candidate = join(dir, domainName + ".toml");
     if (existsSync(candidate)) return candidate;
   }
-  const projectCandidate = join(ansProjectDomainsDir(cwd), domainName + ".toml");
-  // No caller chain: the default chain continues project -> user (#1123), then
-  // falls back to the project convention path for the reloader.
-  if (!extraDomainsDirs || extraDomainsDirs.length === 0) {
-    if (existsSync(projectCandidate)) return projectCandidate;
-    const userCandidate = join(ansUserDomainsDir(env), domainName + ".toml");
-    if (existsSync(userCandidate)) return userCandidate;
-  }
-  return projectCandidate;
+  return join(ansProjectDomainsDir(cwd), domainName + ".toml");
 }
 
 /**
@@ -196,19 +191,12 @@ export interface PolicySourceVersion {
 }
 
 // The dirs a chain walk probes when the caller handed no list of its own:
-// the ANS_DOMAINS_DIR override first, then the TOML's own dir, then the cwd
-// convention, then the user-level `~/.ans/domains` (#1123). One definition,
-// because the reloader and the cache envelope must watch exactly the same list
-// — a `base` living only in ANS_DOMAINS_DIR was invisible to the envelope while
-// the reloader re-read it, which is the stale cache this check exists to
-// prevent.
+// the default chain with the TOML's own dir inserted after ANS_DOMAINS_DIR.
+// One definition, because the reloader and the cache envelope must watch
+// exactly the same list.
 function defaultChainDirs(tomlPath: string, env: NodeJS.ProcessEnv, cwd: string): string[] {
-  const dirs: string[] = [];
-  const envDir = env.ANS_DOMAINS_DIR?.trim();
-  if (envDir) dirs.push(envDir);
-  dirs.push(dirname(tomlPath));
-  dirs.push(ansProjectDomainsDir(cwd));
-  dirs.push(ansUserDomainsDir(env));
+  const dirs = defaultDomainsDirs(env, cwd);
+  dirs.splice(env.ANS_DOMAINS_DIR?.trim() ? 1 : 0, 0, dirname(tomlPath));
   return dedupeDirs(dirs);
 }
 

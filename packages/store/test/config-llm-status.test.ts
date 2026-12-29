@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { ansMcpNeutralDirFor } from "../src/ans-paths.js";
 import {
   PROJECT_LLM_KEYS,
   REQUIRED_LLM_KEYS,
@@ -294,6 +295,30 @@ test("cwd == home: the user config is not read again as the project layer", () =
 });
 
 // ── #580: five value-level diagnostic kinds ─────────────────────────────
+
+test("neutral daemon cwd: the project layer is skipped even if a file is there", () => {
+  const home = mkdtempSync(join(tmpdir(), "ans-status-neutral-"));
+  try {
+    const neutral = ansMcpNeutralDirFor(home);
+    writeToml(join(neutral, ".ans", "config.toml"),
+      '[llm]\nprovider = "openai"\nmodel = "gpt-5"\nbase_url = "https://neutral.example/v1"\n');
+    const warnings: string[] = [];
+    const cfg = resolveLlmConfig({
+      home,
+      cwd: neutral,
+      env: {},
+      credentials: false,
+      warn: (m: string) => warnings.push(m),
+    });
+    assert.equal(cfg.provider, undefined, "neutral dir config is not a project layer");
+    assert.equal(cfg.model, undefined);
+    assert.equal(cfg.configFiles.project.status, "missing");
+    assert.deepEqual(cfg.configFiles.project.present, []);
+    assert.deepEqual(warnings, [], "no project-whitelist warning from the neutral dir");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
 
 test("值级诊断：api 值非法，只带提供值的层", () => {
   const box = makeBox();

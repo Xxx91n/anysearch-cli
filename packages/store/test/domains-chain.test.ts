@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
+  ansMcpNeutralDir,
   ansUserDomainsDir,
   defaultDomainsDirs,
   domainSourceVersions,
@@ -55,6 +56,16 @@ test("defaultDomainsDirs: cwd == home and duplicate env dirs are collapsed", () 
       [userDir, join(f.cwd, ".ans", "domains")],
       "an env dir equal to the user dir keeps its first position",
     );
+  } finally { f.done(); }
+});
+
+test("defaultDomainsDirs: the shared daemon's neutral cwd has no project layer", () => {
+  const f = fixture();
+  try {
+    const neutral = ansMcpNeutralDir(f.env);
+    mkdirSync(join(neutral, ".ans", "domains"), { recursive: true });
+    assert.deepEqual(defaultDomainsDirs(f.env, neutral), [ansUserDomainsDir(f.env)],
+      "domains under ~/.ans/mcp-neutral/.ans/domains are not a project layer");
   } finally { f.done(); }
 });
 

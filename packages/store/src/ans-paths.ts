@@ -52,8 +52,8 @@ export function samePath(left: string, right: string): boolean {
 
 /**
  * Drop repeat entries from a directory chain, keeping the first spelling.
- * Compares through `samePath`, so a symlink, a Windows short name and a
- * different drive-letter case count as one directory.
+ * Compares through `samePath` (case, and links on the nearest existing
+ * ancestor, count as the same directory).
  */
 export function dedupeDirs(dirs: readonly string[]): string[] {
   const kept: string[] = [];
@@ -185,13 +185,14 @@ export function ansMcpServerRegistryPath(env: NodeJS.ProcessEnv = process.env, d
   return override ? override : join(ansMcpDir(env), name + ".json");
 }
 
-/**
- * Neutral working directory of the shared MCP daemon: `~/.ans/mcp-neutral`.
- * The daemon serves every project in the account, so it runs here instead of
- * in whichever checkout launched it.
- */
+/** Neutral working directory of the shared MCP daemon for one home: `<home>/.ans/mcp-neutral`. */
+export function ansMcpNeutralDirFor(home: string): string {
+  return join(home, ANS_DIR_NAME, "mcp-neutral");
+}
+
+/** Neutral working directory of the shared MCP daemon: `~/.ans/mcp-neutral`. */
 export function ansMcpNeutralDir(env: NodeJS.ProcessEnv = process.env): string {
-  return join(ansHomeDir(env), "mcp-neutral");
+  return ansMcpNeutralDirFor(homeOf(env));
 }
 
 export function ansSessionPath(env: NodeJS.ProcessEnv = process.env): string {

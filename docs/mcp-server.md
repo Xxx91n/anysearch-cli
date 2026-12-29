@@ -79,6 +79,11 @@ resolution of the Active Domain. It implies `--transport http`, binds
   on the global chain (`ANS_DOMAINS_DIR` or `~/.ans/domains/`); `ans domain`
   warns about project-only domains. Under the neutral cwd, the `ans_chat`
   missing-config hint names only the env vars and `~/.ans/config.toml`.
+  Relative path env values (`ANS_DB_PATH`, `ANS_DOMAINS_DIR`,
+  `ANS_PI_SESSION_DIR`, `ANS_MODEL_CACHE`, discovery/registry overrides) are
+  resolved against the launch directory before switching cwd, so the process
+  record, engine and domains agree on the same paths. Permission tightening
+  failure stops daemon startup.
 - **Port** — default `3001`. An explicit `--port <n>` whose port is taken fails
   with exit 1; when the default port is taken and no `--port` was given, the
   daemon binds an ephemeral port and publishes the actual address. Invalid

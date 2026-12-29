@@ -74,6 +74,17 @@ test("ans domain warns about project-only domains and still exits 0", async () =
     assert.match(switched.out, /领域已换成：proj-only/);
     assert.match(switched.err, /只在项目 \.ans\/domains 里/);
     assert.match(switched.err, /proj-only/);
+
+    // The fatal display branch (a declared domain that does not resolve) still
+    // names the project-only domains the user can see in the available list.
+    process.env.ANS_DOMAIN = "nobody-here";
+    const fatal = await capture(() => runDomain([]));
+    assert.equal(fatal.code, 1, "a declared domain that cannot resolve still fails");
+    assert.match(fatal.err, /没建起来/);
+    assert.match(fatal.err, /只在项目 \.ans\/domains 里/);
+    assert.match(fatal.err, /proj-only/);
+    assert.match(fatal.err, /ANS_DOMAINS_DIR/);
+    delete process.env.ANS_DOMAIN;
   } finally {
     process.chdir(previousCwd);
     for (const key of ENV_KEYS) {

@@ -39,15 +39,13 @@ function printAvailable(dirs: string[]): void {
   if (names.size > 0) console.log("可选：" + [...names].join(", "));
 }
 
-// Domains that exist only in the project's `.ans/domains`. The CLI (cwd =
-// project) can load them, but the shared MCP daemon runs in `~/.ans/mcp-neutral`
-// and its chain has no project dir, so a daemon pinned to one of these fails
-// at startup (#1123).
+// Domains that exist only in the project's `.ans/domains`: the CLI sees them,
+// but the shared daemon runs in ~/.ans/mcp-neutral and cannot.
 function projectOnlyDomains(dirs: string[], env: NodeJS.ProcessEnv, cwd: string): string[] {
   const projectDir = ansProjectDomainsDir(cwd);
   const envDir = env.ANS_DOMAINS_DIR?.trim();
-  // cwd == home (or ANS_DOMAINS_DIR points at the project dir): the "project"
-  // dir IS a user-level chain link, so nothing there is project-only.
+  // When the project dir IS a global chain link (cwd == home, or
+  // ANS_DOMAINS_DIR points at it), the daemon sees those domains too.
   if (samePath(projectDir, ansUserDomainsDir(env)) || (envDir !== undefined && samePath(projectDir, envDir))) {
     return [];
   }
@@ -103,6 +101,7 @@ export async function runDomain(args: string[]): Promise<number> {
       // must not exit non-zero over it.
       if (constraint.fatal) {
         process.stderr.write(describeDomainFailure(constraint) + "\n");
+        warnProjectOnlyDomains(projectOnly);
         printAvailable(dirs);
         return 1;
       }

@@ -1,29 +1,36 @@
-// Shared MCP daemon neutral working directory (#1123).
+// Shared MCP daemon neutral working directory.
 //
-// Design: the shared daemon serves every project in the account, so it must
-// not run in whichever checkout launched it. `~/.ans/mcp-neutral` is created
-// owner-only at startup and becomes process.cwd(), so both
-// `listPreferences(process.cwd())` and project-scoped config resolve against a
-// neutral directory instead of the launching shell's project.
+// Design: the daemon serves every project in the account, so it runs in
+// ~/.ans/mcp-neutral instead of whichever checkout launched it. The directory
+// is created owner-only before it becomes the process cwd; a permission
+// failure stops startup rather than running from a readable directory.
 import { chmodSync, mkdirSync } from "node:fs";
 import { ansMcpNeutralDir } from "./ans-paths.js";
+import { applyOwnerOnly } from "./file-protection.js";
 import { ensureUserRootProtected } from "./user-root-permissions.js";
 
 /** Create `~/.ans/mcp-neutral` owner-only (0700 / owner-only ACL) and return it. */
 export function ensureMcpNeutralDir(
   env: NodeJS.ProcessEnv = process.env,
-  warn: (message: string) => void = () => {},
+  warn: (message: string) => void = (message) => process.stderr.write(message),
 ): string {
   const dir = ansMcpNeutralDir(env);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (process.platform === "win32") {
-    // `~/.ans` carries the owner-only inheritable DACL; the child inherits it.
-    try { ensureUserRootProtected(env); } catch { /* best effort; the daemon still needs its cwd */ }
+    // ~/.ans carries the owner-only inheritable DACL; the child inherits it.
+    // If the root pass could not tighten it, protect the child directly.
+    const root = ensureUserRootProtected(env, warn);
+    if (!root.ok) {
+      const applied = applyOwnerOnly(dir, "directory", "win32");
+      if (!applied.ok) throw new Error("cannot protect " + dir + ": " + applied.reason);
+    }
   } else {
     try {
       chmodSync(dir, 0o700);
     } catch (error) {
-      warn("[warn] " + dir + " 没能收紧权限（" + (error instanceof Error ? error.message : String(error)) + "）\n");
+      throw new Error(
+        "cannot protect " + dir + ": " + (error instanceof Error ? error.message : String(error)),
+      );
     }
   }
   return dir;

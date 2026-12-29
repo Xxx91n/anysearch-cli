@@ -322,6 +322,10 @@ async function main() {
         "bad project TOML: missing user config keeps the existing message");
       assert(textOf(res).includes("The project config file (.ans/config.toml) is broken"),
         "bad project TOML: the project file is named (#581)");
+      assert(textOf(res).includes("or write provider/model in ~/.ans/config.toml (user)."),
+        "bad project TOML: the hint stays on env and the user file");
+      assert(!textOf(res).includes("or .ans/config.toml (project)"),
+        "bad project TOML: the hint does not tell the user to write into the broken file");
       assert(!textOf(res).includes(fix.cwd),
         "bad project TOML: the project is named by its relative path, never the absolute one");
       assert(!textOf(res).includes("LLM config file is broken"),
