@@ -33,7 +33,7 @@ export type McpArgsResult =
 export const MCP_USAGE =
   "Usage: ans-mcp [command] [options]\n\n" +
   "Commands:\n" +
-  "  status                 Read-only status for the Active Domain (discovery, /health, entry=mcp rows, open mcp.* tasks, admission gate)\n\n" +
+  "  status                 Read-only status for the Active Domain (discovery, /health, entry=mcp rows, open mcp.* tasks, upgrade admission)\n\n" +
   "Options:\n" +
   "  --transport stdio|http  Transport mode (default: stdio)\n" +
   "  --port <n>             HTTP port (default: 3001)\n" +

@@ -541,7 +541,7 @@ test("ans mcp status is read-only on a fresh home and reports a running daemon",
   assert.equal(fresh.status, 0, fresh.stderr || String(fresh.error));
   assert.match(fresh.stdout, /没有发现记录/);
   assert.match(fresh.stdout, /entry=mcp 进程行：0 条/);
-  assert.match(fresh.stdout, /准入 gate：开/);
+  assert.match(fresh.stdout, /升级准入：开/);
   assert.match(fresh.stdout, /暂停记录：无/);
   assert.equal(existsSync(freshDb), false, "status must not create the registry DB");
   assert.equal(existsSync(join(freshHome, ".ans", "server-token")), false, "status must not mint a token");
@@ -574,7 +574,7 @@ test("ans mcp status is read-only on a fresh home and reports a running daemon",
     assert.match(status.stdout, /instanceId 一致/);
     assert.match(status.stdout, /entry=mcp 进程行：1 条/);
     assert.ok(status.stdout.includes("pid " + child.pid), status.stdout);
-    assert.match(status.stdout, /准入 gate：开/);
+    assert.match(status.stdout, /升级准入：开/);
     assert.match(status.stdout, /暂停记录：无/);
 
     const rows = processRows(dbPath);

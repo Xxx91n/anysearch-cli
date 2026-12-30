@@ -30,7 +30,7 @@ import {
 import { resolveDbPath } from "@anysearch-cli/kernel";
 import { crashedEntry, type DiagEntry } from "../../diagnostics";
 import { BACKFILL_COMMAND } from "../memory";
-import { DEFAULT_SERVER_URL, readServerRegistry, readServerToken } from "@anysearch-cli/store/local-service";
+import { DEFAULT_SERVER_URL, probeLocalHealth, readServerRegistry, readServerToken } from "@anysearch-cli/store/local-service";
 import type { DbPathState, DoctorContext } from "./context";
 
 type DataContext = Pick<DoctorContext, "env" | "repair"> & {
@@ -361,53 +361,44 @@ async function pluginServiceRow(ctx: DataContext): Promise<DiagEntry> {
     };
   }
   const url = publishedUrl ?? DEFAULT_SERVER_URL;
-  let response: Response;
-  try {
-    response = await fetch(url + "/health", {
-      headers: { Authorization: "Bearer " + token },
-      signal: AbortSignal.timeout(PLUGIN_HEALTH_TIMEOUT_MS),
-    });
-  } catch (error) {
+  const probe = await probeLocalHealth(url, token, PLUGIN_HEALTH_TIMEOUT_MS);
+  if (probe.kind === "network") {
     return {
       layer: "data",
       name: "常驻插件服务",
       state: "failed",
       mode: "live",
-      detail: `连不上 ${url}/health：${errorText(error).slice(0, 160)}`,
+      detail: `连不上 ${url}/health：${probe.message.slice(0, 160)}`,
     };
   }
-  if (response.status === 401 || response.status === 403) {
-    try { await response.body?.cancel(); } catch { /* already closed */ }
+  if (probe.kind === "unauthorized") {
     return {
       layer: "data",
       name: "常驻插件服务",
       state: "failed",
       mode: "live",
-      detail: `插件服务 ${url}/health 返回 HTTP ${response.status}：令牌对不上（核对 ANS_SERVER_TOKEN 或 ~/.ans/server-token，必要时重启插件服务）`,
+      detail: `插件服务 ${url}/health 返回 HTTP ${probe.status}：令牌对不上（核对 ANS_SERVER_TOKEN 或 ~/.ans/server-token，必要时重启插件服务）`,
     };
   }
-  if (!response.ok) {
-    try { await response.body?.cancel(); } catch { /* already closed */ }
+  if (probe.kind === "http") {
     return {
       layer: "data",
       name: "常驻插件服务",
       state: "failed",
       mode: "live",
-      detail: `插件服务 ${url}/health 返回 HTTP ${response.status}`,
+      detail: `插件服务 ${url}/health 返回 HTTP ${probe.status}`,
     };
   }
-  let parsed: unknown;
-  try {
-    parsed = await response.json();
-  } catch (error) {
+  if (probe.kind === "invalid") {
     return {
       layer: "data",
       name: "常驻插件服务",
       state: "failed",
       mode: "live",
-      detail: `插件服务 ${url}/health 回包不是合法 JSON：${errorText(error).slice(0, 160)}`,
+      detail: `插件服务 ${url}/health 回包不是合法 JSON：${probe.message.slice(0, 160)}`,
     };
   }
+  const parsed = probe.body;
   const healthy = !!parsed && typeof parsed === "object" && !Array.isArray(parsed) &&
     "status" in parsed && parsed.status === "ok";
   if (!healthy) {

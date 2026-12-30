@@ -31,7 +31,7 @@ starting the server or registering a process row. Unknown arguments, invalid
 `ans mcp status` is the read-only diagnostic for the Active Domain: it reads
 the discovery file (`~/.ans/mcp/<domain>.json`), probes a recorded daemon's
 `/health` with the read-only token, lists open `entry=mcp` process rows, open
-`mcp.*` task rows, the admission gate and the upgrade pause record. It never
+`mcp.*` task rows, the upgrade admission and the upgrade pause record. It never
 starts or stops a server, kills a process, mints a token, or writes the
 database. `ans mcp stop` is not implemented; unknown subcommands exit 2.
 

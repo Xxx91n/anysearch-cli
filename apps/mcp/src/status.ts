@@ -9,13 +9,13 @@
 import { existsSync } from "node:fs";
 import { hostname } from "node:os";
 import type Database from "better-sqlite3";
-import { openDatabase } from "@anysearch-cli/store";
+import { errorText, openDatabase } from "@anysearch-cli/store";
 import { ansDurableDbPath, ansMcpServerRegistryPath } from "@anysearch-cli/store/paths";
 import {
   readMcpServerRegistry,
   type McpServerRegistryEntry,
 } from "@anysearch-cli/store/mcp-server-registry";
-import { readServerToken, resolveActiveDomain } from "@anysearch-cli/store/local-service";
+import { probeLocalHealth, readServerToken, resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import { readUpgradePauseRecord, type PauseRecord } from "@anysearch-cli/store/upgrade-pause";
 import { pidIsAlive } from "@anysearch-cli/store/process-liveness";
 
@@ -80,10 +80,6 @@ export interface McpStatusReport {
   pause: PauseRecord | undefined;
 }
 
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 function probeOwnerState(ownerHost: string, pid: number): OwnerState {
   if (ownerHost !== hostname()) return "unknown";
   return pidIsAlive(pid) ? "alive" : "dead";
@@ -104,29 +100,20 @@ async function probeHealth(
 ): Promise<StatusHealth> {
   const token = probeToken(env);
   if (!token) return { ok: false, reason: "没有可用的令牌，没探" };
-  let response: Response;
-  try {
-    response = await fetch(entry.url.replace(/\/+$/, "") + "/health", {
-      headers: { Authorization: "Bearer " + token },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-  } catch (error) {
-    return { ok: false, reason: "连不上：" + errorText(error).slice(0, 160) };
+  const probe = await probeLocalHealth(entry.url, token, timeoutMs);
+  if (probe.kind === "network") {
+    return { ok: false, reason: "连不上：" + probe.message.slice(0, 160) };
   }
-  if (response.status === 401 || response.status === 403) {
-    try { await response.body?.cancel(); } catch { /* already closed */ }
-    return { ok: false, reason: "HTTP " + response.status + "：令牌被拒" };
+  if (probe.kind === "unauthorized") {
+    return { ok: false, reason: "HTTP " + probe.status + "：令牌被拒" };
   }
-  if (!response.ok) {
-    try { await response.body?.cancel(); } catch { /* already closed */ }
-    return { ok: false, reason: "HTTP " + response.status };
+  if (probe.kind === "http") {
+    return { ok: false, reason: "HTTP " + probe.status };
   }
-  let raw: unknown;
-  try {
-    raw = await response.json();
-  } catch (error) {
-    return { ok: false, reason: "回包不是合法 JSON：" + errorText(error).slice(0, 160) };
+  if (probe.kind === "invalid") {
+    return { ok: false, reason: "回包不是合法 JSON：" + probe.message.slice(0, 160) };
   }
+  const raw = probe.body;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return { ok: false, reason: "回包不是 JSON 对象" };
   }
@@ -262,15 +249,7 @@ function readRegistryRows(dbPath: string): RegistryReadResult {
   }
 }
 
-export interface CollectMcpStatusOptions {
-  /** Probe timeout for `/health`; tests may shorten it. */
-  healthTimeoutMs?: number;
-}
-
-export async function collectMcpStatus(
-  env: NodeJS.ProcessEnv = process.env,
-  opts: CollectMcpStatusOptions = {},
-): Promise<McpStatusReport> {
+export async function collectMcpStatus(env: NodeJS.ProcessEnv = process.env): Promise<McpStatusReport> {
   const domain = resolveActiveDomain(env).name;
   const discoveryPath = ansMcpServerRegistryPath(env, domain);
   const discoveryPresent = existsSync(discoveryPath);
@@ -278,7 +257,7 @@ export async function collectMcpStatus(
   const dbPath = ansDurableDbPath(env);
   const registry = readRegistryRows(dbPath);
   const health = discovery
-    ? await probeHealth(discovery, env, opts.healthTimeoutMs ?? HEALTH_TIMEOUT_MS)
+    ? await probeHealth(discovery, env, HEALTH_TIMEOUT_MS)
     : null;
   return {
     domain,
@@ -355,12 +334,12 @@ export function formatMcpStatus(report: McpStatusReport): string {
   }
   if (report.gate) {
     lines.push(
-      "准入 gate：关闭（" + report.gate.gateId + "，开于 " + report.gate.openedAt +
+      "升级准入：关闭（" + report.gate.gateId + "，开于 " + report.gate.openedAt +
       "，pid " + report.gate.openedByPid + "@" + report.gate.openedByHost +
       (report.gate.note ? "，备注 " + report.gate.note : "") + "）",
     );
   } else {
-    lines.push("准入 gate：开");
+    lines.push("升级准入：开");
   }
   if (report.pause) {
     lines.push(
@@ -374,11 +353,9 @@ export function formatMcpStatus(report: McpStatusReport): string {
 }
 
 export async function runMcpStatus(
-  opts: { env?: NodeJS.ProcessEnv; stdout?: (text: string) => void; healthTimeoutMs?: number } = {},
+  opts: { env?: NodeJS.ProcessEnv; stdout?: (text: string) => void } = {},
 ): Promise<number> {
-  const report = await collectMcpStatus(opts.env ?? process.env, {
-    ...(opts.healthTimeoutMs === undefined ? {} : { healthTimeoutMs: opts.healthTimeoutMs }),
-  });
+  const report = await collectMcpStatus(opts.env ?? process.env);
   const write = opts.stdout ?? ((text: string) => { process.stdout.write(text); });
   write(formatMcpStatus(report));
   return 0;

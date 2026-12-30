@@ -364,6 +364,44 @@ export interface ServerEndpoint {
   source: "env" | "registry" | "default";
 }
 
+/** 本机 HTTP 服务 `/health` 探测的几种结果；只做请求和 JSON 解析，不认具体回包字段。 */
+export type LocalHealthProbe =
+  | { kind: "ok"; body: unknown }
+  | { kind: "unauthorized"; status: number }
+  | { kind: "http"; status: number }
+  | { kind: "network"; message: string }
+  | { kind: "invalid"; message: string };
+
+/**
+ * 带 Bearer 探本机服务的 `/health`，固定超时，不抛异常。
+ * Design: doctor 的插件服务和 `ans mcp status` 的 daemon 探测共用这一份
+ * fetch/取消 body/JSON 解析，各自只校验回包字段和写自己的文案。
+ */
+export async function probeLocalHealth(url: string, token: string, timeoutMs: number): Promise<LocalHealthProbe> {
+  let response: Response;
+  try {
+    response = await fetch(url.replace(/\/+$/, "") + "/health", {
+      headers: { Authorization: "Bearer " + token },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (error) {
+    return { kind: "network", message: errorText(error) };
+  }
+  if (response.status === 401 || response.status === 403) {
+    try { await response.body?.cancel(); } catch { /* already closed */ }
+    return { kind: "unauthorized", status: response.status };
+  }
+  if (!response.ok) {
+    try { await response.body?.cancel(); } catch { /* already closed */ }
+    return { kind: "http", status: response.status };
+  }
+  try {
+    return { kind: "ok", body: await response.json() };
+  } catch (error) {
+    return { kind: "invalid", message: errorText(error) };
+  }
+}
+
 /** Explicit env wins, then the published address, then the documented default. */
 export function resolveServerEndpoint(env: NodeJS.ProcessEnv = process.env): ServerEndpoint {
   const { token } = resolveServerToken(env);

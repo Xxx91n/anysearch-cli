@@ -1,6 +1,6 @@
 // #1126 `ans mcp status`: spawn the real MCP entry's read-only subcommand and
 // check the external report — discovery file, daemon /health probe, entry=mcp
-// process rows, open mcp.* tasks, admission gate and pause record — plus the
+// process rows, open mcp.* tasks, upgrade admission and pause record — plus the
 // promises that it never starts a service, kills anything, mints a token or
 // writes the database.
 import assert from "node:assert/strict";
@@ -181,7 +181,7 @@ test("ans mcp status reports discovery, /health, entry=mcp rows, open tasks, gat
         assert.match(out, /open mcp\.\* task：1 条/);
         assert.ok(out.includes("mcp.recall_memory"), out);
         assert.equal(out.includes("pid " + process.pid + "（本机活着），build build-mcp"), true, out);
-        assert.match(out, /准入 gate：关闭/);
+        assert.match(out, /升级准入：关闭/);
         assert.ok(out.includes(gateId), out);
         assert.match(out, /暂停记录：有/);
         assert.match(out, /当时 build old-build/);
@@ -219,7 +219,7 @@ test("ans mcp status on a fresh home creates no DB, token, or discovery and repo
     assert.match(out, /登记库：.*（还没有/);
     assert.match(out, /entry=mcp 进程行：0 条/);
     assert.match(out, /open mcp\.\* task：0 条/);
-    assert.match(out, /准入 gate：开/);
+    assert.match(out, /升级准入：开/);
     assert.match(out, /暂停记录：无/);
     assert.equal(existsSync(dbPath), false, "status must not create the registry DB");
     assert.equal(existsSync(join(home, ".ans", "server-token")), false, "status must not create a token");
