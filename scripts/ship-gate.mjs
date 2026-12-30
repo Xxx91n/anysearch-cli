@@ -267,10 +267,10 @@ function stepStaticAssertions() {
   // 1d.: stdout purity — apps/mcp/src + packages/kernel/src must
   // not call console.* / process.stdout.* (server stdio purity contract).
   // Plugin hooks legitimately write stdout (host contract); they are out of scope.
-  // `ans mcp status` is the one MCP subcommand that prints its report to stdout;
-  // it runs only in status mode, never alongside the stdio transport, so its
-  // module is exempt from this scan.
-  const stdoutExempt = new Set(["apps/mcp/src/status.ts"]);
+  // `ans mcp status` prints its report to stdout in status mode; allow exactly
+  // that known literal in status.ts, so any other stdout/console write there
+  // (or in its imported helpers) still fails this scan.
+  const stdoutAllowed = new Map([["apps/mcp/src/status.ts", ["process.stdout.write(text)"]]]);
   const dirty = [];
   for (const dir of ["apps/mcp/src", "packages/kernel/src"]) {
     const abs = path.join(ROOT, dir);
@@ -283,8 +283,8 @@ function stepStaticAssertions() {
         if (e.isDirectory()) stack.push(p);
         else if (/\.(ts|mts|cts)$/.test(e.name)) {
           const rel = path.relative(ROOT, p).split(path.sep).join("/");
-          if (stdoutExempt.has(rel)) continue;
-          const src = fs.readFileSync(p, "utf8");
+          let src = fs.readFileSync(p, "utf8");
+          for (const literal of stdoutAllowed.get(rel) ?? []) src = src.split(literal).join("");
           const re = /(console\.(log|info|warn|error)|process\.stdout\.(write|dir))\b/g;
           let m;
           while ((m = re.exec(src))) {
@@ -301,7 +301,7 @@ function stepStaticAssertions() {
       "Use process.stderr.write / console.error redirected to stderr."
     );
   }
-  report("pass", "no console.log | stdout.write in apps/mcp/src + packages/kernel/src (exempt: " + [...stdoutExempt].join(", ") + ")");
+  report("pass", "no console.log | stdout.write in apps/mcp/src + packages/kernel/src");
 
   // Design: source-text occurrence counts are not gate assertions — the same
   // count can land on one schema while another stays open. The real per-tool

@@ -15,8 +15,6 @@ import {
 import { probeLocalHealth, readServerToken, resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import { readUpgradePauseRecord, type PauseRecord } from "@anysearch-cli/store/upgrade-pause";
 
-const HEALTH_TIMEOUT_MS = 2000;
-
 type OwnerState = "alive" | "dead" | "unknown";
 
 export interface StatusProcessRow {
@@ -75,25 +73,22 @@ export interface McpStatusReport {
 }
 
 function probeToken(env: NodeJS.ProcessEnv): string | null {
-  // 客户端令牌优先级：ANS_MCP_KEY，然后 ANS_SERVER_TOKEN / 令牌文件；只读，不创建令牌。
+  // 按 daemon 的优先级只读拿令牌，不新建：ANS_MCP_KEY > ANS_SERVER_TOKEN > 令牌文件。
   const key = env.ANS_MCP_KEY?.trim();
   if (key) return key;
   return readServerToken(env);
 }
 
-async function probeHealth(
-  entry: McpServerRegistryEntry,
-  env: NodeJS.ProcessEnv,
-  timeoutMs: number,
-): Promise<StatusHealth> {
+async function probeHealth(entry: McpServerRegistryEntry, env: NodeJS.ProcessEnv): Promise<StatusHealth> {
   const token = probeToken(env);
   if (!token) return { ok: false, reason: "没有可用的令牌，未探测" };
-  const probe = await probeLocalHealth(entry.url, token, timeoutMs);
+  const probe = await probeLocalHealth(entry.url, token);
   if (probe.kind === "network") {
     return { ok: false, reason: "连不上：" + probe.message.slice(0, 160) };
   }
   if (probe.kind === "unauthorized") {
-    return { ok: false, reason: "HTTP 401：令牌被拒" };
+    const hint = env.ANS_MCP_KEY?.trim() ? "（客户端用了 ANS_MCP_KEY，确认和 daemon 一致）" : "";
+    return { ok: false, reason: "HTTP 401：令牌被拒" + hint };
   }
   if (probe.kind === "http") {
     return { ok: false, reason: "HTTP " + probe.status };
@@ -198,10 +193,10 @@ export async function collectMcpStatus(env: NodeJS.ProcessEnv = process.env): Pr
   const discoveryPresent = discoveryPath !== null && existsSync(discoveryPath);
   const discovery = domain === null ? null : readMcpServerRegistry(env, domain);
   const dbPath = ansDurableDbPath(env);
-  const registry = readRegistryRows(dbPath);
-  const health = discovery
-    ? await probeHealth(discovery, env, HEALTH_TIMEOUT_MS)
-    : null;
+  const registry = domain === null
+    ? { processes: [], tasks: [], gate: null, error: null }
+    : readRegistryRows(dbPath);
+  const health = discovery ? await probeHealth(discovery, env) : null;
   return {
     domain,
     domainError,
@@ -244,7 +239,7 @@ export function formatMcpStatus(report: McpStatusReport): string {
     } else if (report.discoveryPresent) {
       lines.push("  文件在，但没有可用的记录（坏了、别的机器、pid 不在或不是 loopback）");
     } else {
-      lines.push("  没有发现记录（当前领域没有共享 daemon 在跑）");
+      lines.push("  没有发现记录");
     }
   }
   const entry = report.discovery;
@@ -262,36 +257,44 @@ export function formatMcpStatus(report: McpStatusReport): string {
       lines.push("/health：" + (health ? health.reason : "没探"));
     }
   }
-  if (!report.dbPresent) {
-    lines.push("进程登记库：" + report.dbPath + "（还没有；没有进程行和任务行可读）");
+  if (report.domainError) {
+    lines.push("进程登记库：没读（领域名不合法）");
+  } else if (report.dbError) {
+    lines.push("进程登记库读不了：" + report.dbError);
+    lines.push("entry=mcp 进程行：没读（库读不了）");
+    lines.push("未收尾的 mcp.* 任务：没读（库读不了）");
+    lines.push("升级准入：没读（库读不了）");
   } else {
-    lines.push("进程登记库：" + report.dbPath);
-  }
-  if (report.dbError) lines.push("进程登记库读不了：" + report.dbError);
-  lines.push("entry=mcp 进程行：" + report.processes.length + " 条");
-  for (const row of report.processes) {
-    lines.push(
-      "  pid " + row.pid + "（" + ownerText(row.ownerState) + "），build " +
-      (row.build ?? "没有构建记录") + "，起于 " + row.startedAt,
-    );
-  }
-  lines.push("未收尾的 mcp.* 任务：" + report.tasks.length + " 条");
-  for (const task of report.tasks) {
-    lines.push(
-      "  " + task.taskId + " " + task.kind + "（" + task.entry + "，pid " + task.ownerPid +
-      "，" + ownerText(task.ownerState) + "，起于 " + task.startedAt +
-      (task.dismissedAt ? "，已 dismiss 于 " + task.dismissedAt : "") + "）",
-    );
-  }
-  if (report.gate) {
-    lines.push(
-      "升级准入：关闭（" + report.gate.gateId + "，开于 " + report.gate.openedAt +
-      "，pid " + report.gate.openedByPid + "@" + report.gate.openedByHost +
-      "，" + ownerText(report.gate.ownerState) +
-      (report.gate.note ? "，备注 " + report.gate.note : "") + "）",
-    );
-  } else {
-    lines.push("升级准入：开");
+    if (!report.dbPresent) {
+      lines.push("进程登记库：" + report.dbPath + "（还没有；没有进程行和任务行可读）");
+    } else {
+      lines.push("进程登记库：" + report.dbPath);
+    }
+    lines.push("entry=mcp 进程行：" + report.processes.length + " 条");
+    for (const row of report.processes) {
+      lines.push(
+        "  pid " + row.pid + "（" + ownerText(row.ownerState) + "），build " +
+        (row.build ?? "没有构建记录") + "，起于 " + row.startedAt,
+      );
+    }
+    lines.push("未收尾的 mcp.* 任务：" + report.tasks.length + " 条");
+    for (const task of report.tasks) {
+      lines.push(
+        "  " + task.taskId + " " + task.kind + "（" + task.entry + "，pid " + task.ownerPid +
+        "，" + ownerText(task.ownerState) + "，起于 " + task.startedAt +
+        (task.dismissedAt ? "，已 dismiss 于 " + task.dismissedAt : "") + "）",
+      );
+    }
+    if (report.gate) {
+      lines.push(
+        "升级准入：关闭（" + report.gate.gateId + "，开于 " + report.gate.openedAt +
+        "，pid " + report.gate.openedByPid + "@" + report.gate.openedByHost +
+        "，" + ownerText(report.gate.ownerState) +
+        (report.gate.note ? "，备注 " + report.gate.note : "") + "）",
+      );
+    } else {
+      lines.push("升级准入：开");
+    }
   }
   if (report.pause) {
     lines.push(
@@ -301,7 +304,7 @@ export function formatMcpStatus(report: McpStatusReport): string {
   } else {
     lines.push("暂停记录：无");
   }
-  return lines.join("\n") + "\n";
+  return lines.map((line) => line.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ")).join("\n") + "\n";
 }
 
 export async function runMcpStatus(

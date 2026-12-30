@@ -15,10 +15,9 @@
 // The first three need the browser; the fourth is headless by necessity, because
 // a headless profile composes no answerer.
 //
-// Everything happens in one temporary directory: DSH_HOME, HOME/USERPROFILE,
-// the workspace, both local servers, their stores and ANS_SERVER_REGISTRY.
-// Nothing under the real home directory is touched (in particular the policy
-// server must not write the real ~/.ans/server.json), and the directory is
+// All ANS state stays in one temporary directory: DSH_HOME, HOME/USERPROFILE,
+// the workspace, both local servers, their stores and ANS_SERVER_REGISTRY. The
+// policy server must not write the real ~/.ans/server.json. The directory is
 // deleted on exit unless --keep is passed.
 //
 // Prerequisites:
@@ -59,11 +58,11 @@ const results = [];
 const children = [];
 let temp = "";
 
-// Keep the host's ANS_* path overrides out of every child; only the model route
-// (ANS_LLM_*) is inherited, and each spawned process adds its own sandbox paths.
+// Strip the host's ANS_* overrides from every child; only ANS_LLM_* is inherited.
+// Processes that need sandbox paths get ansHomeEnv from the caller.
 const BASE_ENV = Object.fromEntries(
-  Object.entries(process.env).filter(([key, value]) =>
-    value !== undefined && (!key.startsWith("ANS_") || key.startsWith("ANS_LLM_"))),
+  Object.entries(process.env).filter(([key]) =>
+    !key.startsWith("ANS_") || key.startsWith("ANS_LLM_")),
 );
 
 function recordPass(name, detail) {
@@ -468,7 +467,6 @@ async function main() {
     DSH_HOME: dshHome,
     ...ansHomeEnv,
     ANS_SERVER_URL: "",
-    ANS_SERVER_TOKEN: token,
     ANS_MCP_URL: "",
     ANS_DOMAINS_DIR: domains,
     ANS_DB_PATH: join(ansHome, DB_FILENAME),
@@ -523,7 +521,6 @@ async function main() {
     cwd: temp,
     env: {
       ...ansHomeEnv,
-      ANS_SERVER_TOKEN: token,
       ANS_SERVER_PORT: String(policyPort),
       ANS_PROJECT_DB: join(ansHome, "project-index.db"),
       ANS_DB_PATH: join(ansHome, DB_FILENAME),

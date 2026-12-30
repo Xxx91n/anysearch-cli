@@ -240,8 +240,9 @@ test("ans mcp status keeps reporting when ANS_DOMAIN is not a legal domain name"
     assert.match(out, /ans mcp status（领域名不合法）/);
     assert.match(out, /发现文件：没读（领域名不合法/);
     assert.match(out, /\/health：领域名不合法，没探/);
-    assert.match(out, /entry=mcp 进程行：0 条/);
-    assert.match(out, /升级准入：开/);
+    assert.match(out, /进程登记库：没读（领域名不合法）/);
+    assert.doesNotMatch(out, /entry=mcp 进程行/);
+    assert.match(out, /暂停记录：无/);
     assert.equal(existsSync(dbPath), false);
     assert.equal(existsSync(join(home, ".ans", "server-token")), false);
   } finally {
@@ -288,6 +289,74 @@ test("ans mcp status rejects a health reply whose identity does not match the di
       );
     }
   } finally {
+    cleanup();
+  }
+});
+
+test("ans mcp status says the registry was not read when the DB cannot be opened", { timeout: 60000 }, async () => {
+  const { home, cleanup } = tempHome("bad-db");
+  const dbPath = join(home, "ans.db");
+  writeFileSync(dbPath, "this is not a sqlite database");
+  try {
+    const result = await spawnStatus(sandboxEnv(home, { ANS_DB_PATH: dbPath }));
+    assert.equal(result.code, 0, result.stderr || result.stdout);
+    const out = result.stdout;
+    assert.match(out, /进程登记库读不了：/);
+    assert.match(out, /entry=mcp 进程行：没读（库读不了）/);
+    assert.match(out, /未收尾的 mcp\.\* 任务：没读（库读不了）/);
+    assert.match(out, /升级准入：没读（库读不了）/);
+    assert.doesNotMatch(out, /升级准入：开/);
+    assert.doesNotMatch(out, /entry=mcp 进程行：0 条/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("ans mcp status classifies unhealthy /health replies", async () => {
+  const { home, cleanup } = tempHome("unhealthy");
+  const env = sandboxEnv(home, { ANS_SERVER_TOKEN: "status-token" });
+  const instanceId = randomUUID();
+  let reply = { status: 500, body: JSON.stringify({ error: "boom" }) };
+  const server = createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      res.writeHead(reply.status, { "content-type": "application/json" }).end(reply.body);
+    });
+  });
+  const listening = Promise.withResolvers<void>();
+  server.listen(0, "127.0.0.1", () => listening.resolve());
+  await listening.promise;
+  const address = server.address();
+  const port = address && typeof address === "object" ? address.port : 0;
+  try {
+    const url = "http://127.0.0.1:" + port;
+    writeMcpServerRegistry({
+      version: 1, url, pid: process.pid, startedAt: "2026-12-30T00:00:00.000Z",
+      buildId: null, domain: "default", host: hostname(), instanceId,
+    }, env);
+    const healthy = JSON.stringify({
+      status: "ok", server: "anysearch-mcp", version: "1", buildId: null,
+      pid: process.pid, instanceId, domain: "default",
+    });
+    const cases: Array<{ reply: { status: number; body: string }; reason: RegExp }> = [
+      { reply: { status: 500, body: "{}" }, reason: /HTTP 500/ },
+      { reply: { status: 403, body: "{}" }, reason: /HTTP 403/ },
+      { reply: { status: 200, body: "{bad json" }, reason: /回包不是合法 JSON/ },
+      { reply: { status: 200, body: JSON.stringify({ status: "ok", server: "other" }) }, reason: /不是 anysearch-mcp/ },
+      { reply: { status: 200, body: healthy }, reason: /^$/ },
+    ];
+    for (const item of cases) {
+      reply = item.reply;
+      const report = await collectMcpStatus(env);
+      assert.equal(report.health?.ok, item.reason.source === "^$");
+      if (item.reason.source !== "^$") {
+        assert.match(report.health?.ok === false ? report.health.reason : "", item.reason);
+      }
+    }
+  } finally {
+    const closed = Promise.withResolvers<void>();
+    server.close(() => closed.resolve());
+    await closed.promise;
     cleanup();
   }
 });

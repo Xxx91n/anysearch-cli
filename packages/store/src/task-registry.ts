@@ -27,7 +27,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { openDatabase } from "./db";
+import { openDatabase, tableHasColumns } from "./db";
 import { beginInit, endInit, execDdlAtomically, isDuplicateColumnError, withInitBusyRetry } from "./sqlite-init";
 import { pidIsAlive } from "./process-liveness";
 import { SCHEMA_SQL } from "./schema-content";
@@ -745,6 +745,7 @@ export class TaskRegistry {
   /** The owner probe both open-lists share: alive / dead / unknown, no guess. */
   private probeOwnerState(host: string, pid: number): "alive" | "dead" | "unknown" {
     const self = this.owner.host;
+    // 空 host 是旧数据的兼容口径；Windows 机器名大小写不敏感。
     const sameHost = host.length === 0 || host === self ||
       (process.platform === "win32" && host.toLowerCase() === self.toLowerCase());
     if (!sameHost) return "unknown";
@@ -837,6 +838,14 @@ function requirePositiveDays(days: number): number {
 export function openTaskRegistryReadonly(dbPath: string, opts: TaskRegistryOptions = {}): TaskRegistry {
   const db = openDatabase(dbPath, { readonly: true, fileMustExist: true, timeout: 1000 });
   try {
+    const required: Array<[string, string[]]> = [
+      ["task_records", ["task_id", "kind", "entry", "owner_pid", "owner_host", "started_at", "ended_at", "dismissed_at"]],
+      ["process_records", ["pid", "owner_host", "entry", "build", "started_at", "ended_at"]],
+      ["upgrade_gate", ["gate_id", "opened_at", "opened_by_pid", "opened_by_host", "note"]],
+    ];
+    for (const [table, columns] of required) {
+      if (!tableHasColumns(db, table, columns)) throw new Error("old registry schema: missing " + table + " columns");
+    }
     return new TaskRegistry(db, { ...opts, ownsConnection: true });
   } catch (error) {
     try { db.close(); } catch { /* best effort */ }

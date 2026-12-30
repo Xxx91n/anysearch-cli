@@ -364,7 +364,7 @@ export interface ServerEndpoint {
   source: "env" | "registry" | "default";
 }
 
-/** 本机 HTTP 服务 `/health` 探测的几种结果；只做请求、JSON 解析和通用的 `status: ok` 核对，具体服务字段由调用方校验。 */
+/** 本机 HTTP 服务 `/health` 探测的结果。 */
 export type LocalHealthProbe =
   | { kind: "ok"; body: object }
   | { kind: "not_ok" }
@@ -373,12 +373,8 @@ export type LocalHealthProbe =
   | { kind: "network"; message: string }
   | { kind: "invalid"; message: string };
 
-/**
- * 带 Bearer 探本机服务的 `/health`，固定超时，不抛异常。
- * Design: doctor 的插件服务和 `ans mcp status` 的 daemon 探测共用这一份
- * fetch/取消 body/JSON 解析，各自只校验回包字段和写自己的文案。
- */
-export async function probeLocalHealth(url: string, token: string, timeoutMs: number): Promise<LocalHealthProbe> {
+/** 带 Bearer 探本机 /health，默认 2 秒超时，不抛异常。 */
+export async function probeLocalHealth(url: string, token: string, timeoutMs = 2000): Promise<LocalHealthProbe> {
   const origin = loopbackUrl(url);
   if (!origin) return { kind: "network", message: "不是 loopback 地址，没探" };
   let response: Response;
@@ -390,16 +386,21 @@ export async function probeLocalHealth(url: string, token: string, timeoutMs: nu
   } catch (error) {
     return { kind: "network", message: errorText(error) };
   }
+  const discard = async () => {
+    try {
+      await response.body?.cancel();
+    } catch { /* already closed */ }
+  };
   if (response.status === 403) {
-    try { await response.body?.cancel(); } catch { /* already closed */ }
+    await discard();
     return { kind: "http", status: 403 };
   }
   if (response.status === 401) {
-    try { await response.body?.cancel(); } catch { /* already closed */ }
+    await discard();
     return { kind: "unauthorized", status: 401 };
   }
   if (!response.ok) {
-    try { await response.body?.cancel(); } catch { /* already closed */ }
+    await discard();
     return { kind: "http", status: response.status };
   }
   let parsed: unknown;
