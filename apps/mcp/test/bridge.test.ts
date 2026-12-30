@@ -613,6 +613,16 @@ test("notifications/cancelled aborts the in-flight HTTP request; long requests k
           res.end("event: message\n" + payload.split("\n").map((line) => "data: " + line).join("\n") + "\n\n");
           return;
         }
+        if (body?.id === 15) {
+          // A result arrives, then the stream breaks: the bridge must emit
+          // exactly one frame, never a second error frame for the same id.
+          res.writeHead(200, { "content-type": "text/event-stream" });
+          res.write(
+            "data: " + JSON.stringify({ jsonrpc: "2.0", id: 15, result: { content: [{ type: "text", text: "sse-then-break" }] } }) + "\n\n",
+            () => { res.socket?.destroy(); },
+          );
+          return;
+        }
         if (body?.id === 8) {
           slowRequests += 1;
           setTimeout(() => {
@@ -668,6 +678,14 @@ test("notifications/cancelled aborts the in-flight HTTP request; long requests k
     const multi = await bridge.rpc("tools/call", { name: "search_web", arguments: { query: "multi" } }, 14);
     assert.equal(multi.id, 14);
     assert.equal(multi.result?.content?.[0]?.text, "multi-ok", "multi-line SSE data joins into one event");
+
+    const broken = await bridge.rpc("tools/call", { name: "search_web", arguments: { query: "break" } }, 15);
+    assert.equal(broken.id, 15);
+    assert.equal(broken.result?.content?.[0]?.text, "sse-then-break", "a result before the break is kept");
+    await sleep(200);
+    const id15 = bridge.frames.filter((frame) => frame.id === 15);
+    assert.equal(id15.length, 1, "a stream broken after a result emits exactly one frame");
+    assert.equal(id15[0]?.error, undefined, "no error frame follows an emitted result");
 
     const slow = await bridge.rpc("tools/call", { name: "search_web", arguments: { query: "slow" } }, 8);
     assert.equal(slow.id, 8);

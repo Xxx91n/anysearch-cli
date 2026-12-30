@@ -434,6 +434,11 @@ export async function runBridge(): Promise<void> {
     if (connection === conn) connection = null;
   }
 
+  function failRequest(conn: BridgeConnection, id: unknown, message: string): void {
+    invalidateConnection(conn);
+    writeFrame(errorResponse(id, RPC_INTERNAL_ERROR, message));
+  }
+
   async function ensureConnection(): Promise<BridgeConnection> {
     if (connection) return connection;
     if (!connecting) {
@@ -608,8 +613,7 @@ export async function runBridge(): Promise<void> {
       response = await postToDaemon(conn, message, aborter.signal);
     } catch (error) {
       if (aborter.signal.aborted) return;
-      invalidateConnection(conn);
-      writeFrame(errorResponse(id, RPC_INTERNAL_ERROR, "anysearch MCP daemon unreachable: " + errorText(error)));
+      failRequest(conn, id, "anysearch MCP daemon unreachable: " + errorText(error));
       return;
     }
     if (response.status === 202 || response.status === 204) {
@@ -637,17 +641,17 @@ export async function runBridge(): Promise<void> {
         const { emitted, failure } = await readSse(response, isInitialize, id);
         if (aborter.signal.aborted) return;
         if (failure !== null) {
-          invalidateConnection(conn);
           // A result already emitted is final; a broken stream after it must
           // not produce a second frame for the same id.
           if (emitted === 0 && id !== undefined && id !== null) {
-            writeFrame(errorResponse(id, RPC_INTERNAL_ERROR, "anysearch MCP daemon response failed: " + errorText(failure)));
+            failRequest(conn, id, "anysearch MCP daemon response failed: " + errorText(failure));
+          } else {
+            invalidateConnection(conn);
           }
           return;
         }
         if (emitted === 0 && id !== undefined && id !== null) {
-          invalidateConnection(conn);
-          writeFrame(errorResponse(id, RPC_INTERNAL_ERROR, "anysearch MCP daemon closed the response stream without a result"));
+          failRequest(conn, id, "anysearch MCP daemon closed the response stream without a result");
         }
         return;
       }
@@ -656,20 +660,17 @@ export async function runBridge(): Promise<void> {
         parsed = await response.json();
       } catch {
         if (!aborter.signal.aborted) {
-          invalidateConnection(conn);
-          writeFrame(errorResponse(id, RPC_INTERNAL_ERROR, "anysearch MCP daemon returned invalid JSON"));
+          failRequest(conn, id, "anysearch MCP daemon returned invalid JSON");
         }
         return;
       }
       if (aborter.signal.aborted) return;
       if (emitFrame(parsed, isInitialize, id) === 0 && id !== undefined && id !== null) {
-        invalidateConnection(conn);
-        writeFrame(errorResponse(id, RPC_INTERNAL_ERROR, "anysearch MCP daemon returned no JSON-RPC response"));
+        failRequest(conn, id, "anysearch MCP daemon returned no JSON-RPC response");
       }
     } catch (error) {
       if (aborter.signal.aborted) return;
-      invalidateConnection(conn);
-      writeFrame(errorResponse(id, RPC_INTERNAL_ERROR, "anysearch MCP daemon response failed: " + errorText(error)));
+      failRequest(conn, id, "anysearch MCP daemon response failed: " + errorText(error));
     }
   }
 
