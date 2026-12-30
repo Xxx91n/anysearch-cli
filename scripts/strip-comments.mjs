@@ -29,7 +29,11 @@ export function stripComments(src, options = {}) {
     if (regex) {
       if (ch === "\\") {
         const escaped = next ?? "";
-        out += maskRegex ? (escaped === "\n" ? " \n" : " ".repeat(1 + escaped.length)) : ch + escaped;
+        if (maskRegex) {
+          out += escaped === "\n" ? " \n" : " ".repeat(1 + escaped.length);
+        } else {
+          out += ch + escaped;
+        }
         i++;
         continue;
       }
@@ -37,6 +41,7 @@ export function stripComments(src, options = {}) {
         out += "\n";
         regex = false;
         inClass = false;
+        prev = "";
         continue;
       }
       if (ch === "[") inClass = true;

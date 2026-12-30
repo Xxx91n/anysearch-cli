@@ -230,8 +230,8 @@ test("the scan really sees both host trees and their allowed imports", () => {
     kernelImports.get("apps/cli/src/db.ts")?.includes("createEngineForActiveDomain"),
     "the CLI engine shell wraps createEngineForActiveDomain",
   );
-  const maskRegex = { maskRegex: true };
-  const entryServerText = stripComments(readFileSync(join(repoRoot, "apps/mcp/src/entry-server.ts"), "utf8"), maskRegex);
+  const stripOptions = { maskRegex: true };
+  const entryServerText = stripComments(readFileSync(join(repoRoot, "apps/mcp/src/entry-server.ts"), "utf8"), stripOptions);
   const runServer = functionBody(entryServerText, "runServer");
   assert.notEqual(runServer, "", "runServer exists");
   const drainStart = runServer.search(/registerExitDrain\s*\(\s*\{/);
@@ -246,7 +246,7 @@ test("the scan really sees both host trees and their allowed imports", () => {
   const tryBlock = braceBlock(runServer, tryMatch ? tryMatch.index + tryMatch[0].length - 1 : -1);
   assert.match(tryBlock, /registerExitDrain\s*\(/, "exit drain registers inside try");
   assert.match(runServer, /await\s+main\(options\)/, "runServer runs main(options)");
-  const entryText = stripComments(readFileSync(join(repoRoot, "apps/mcp/src/index.ts"), "utf8"), maskRegex);
+  const entryText = stripComments(readFileSync(join(repoRoot, "apps/mcp/src/index.ts"), "utf8"), stripOptions);
   const bridgeBranch = entryText.search(/if\s*\(\s*options\.bridge\s*\)/);
   const bridgeOpen = bridgeBranch >= 0 ? entryText.indexOf("{", bridgeBranch) : -1;
   const bridgeBlock = braceBlock(entryText, bridgeOpen);

@@ -44,6 +44,8 @@ test("maskRegex hides regex bodies from brace scanners", () => {
 test("maskRegex keeps same-line regex, division and comment boundaries", () => {
   const out = stripComments('const a = /}/; const b = /\\//; const c = a / 2; // note', { maskRegex: true });
   assert.equal(out.includes("}"), false);
+  assert.match(out, /const a = \/ {2};/);
+  assert.match(out, /const b = \/ {3};/);
   assert.match(out, /const c = a \/ 2;/);
   assert.equal(out.includes("// note"), false);
   assert.equal(out.split("\n").length, 1);
