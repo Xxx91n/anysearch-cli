@@ -237,18 +237,36 @@ test("produceData：有安装令牌和已发布地址、没 --live 时常驻插�
   });
 });
 
-test("produceData：有安装令牌但注册表里没有已发布地址时，不把默认地址说成已发布", async () => {
+test("produceData：有安装令牌但注册表里没有已发布地址时报未配置，live 也不探默认端口", async () => {
   await withRoot(async (root) => {
     mkdirSync(join(root, ".ans"), { recursive: true });
     writeFileSync(join(root, ".ans", "server-token"), "token-only\n", "utf8");
 
-    const entries = await produceData({ env: envAt(root), repair: {} });
+    for (const live of [false, true]) {
+      const entries = await produceData({ env: envAt(root), repair: {}, live });
+      const row = entries.find((entry) => entry.name === "常驻插件服务");
+      assert.equal(row?.state, "unconfigured");
+      assert.equal(row?.mode, "offline");
+      assert.match(row?.detail ?? "", /没有已发布地址/);
+      assert.doesNotMatch(row?.detail ?? "", /已发布地址 http/);
+    }
+  });
+});
+
+test("produceData：ANS_SERVER_URL 不是 loopback 地址时不回显原始串也不探", async () => {
+  await withRoot(async (root) => {
+    mkdirSync(join(root, ".ans"), { recursive: true });
+    writeFileSync(join(root, ".ans", "server-token"), "doctor-secret\n", "utf8");
+    const env = envAt(root, { ANS_SERVER_URL: "http://user:secret@example.com:33333/path" });
+
+    const entries = await produceData({ env, repair: {}, live: true });
 
     const row = entries.find((entry) => entry.name === "常驻插件服务");
     assert.equal(row?.state, "unchecked");
     assert.equal(row?.mode, "offline");
-    assert.match(row?.detail ?? "", /没有已发布地址/);
-    assert.doesNotMatch(row?.detail ?? "", /已发布地址 http/);
+    assert.match(row?.detail ?? "", /不是 loopback 地址/);
+    assert.equal((row?.detail ?? "").includes("secret"), false);
+    assert.equal((row?.detail ?? "").includes("example.com"), false);
   });
 });
 
@@ -287,6 +305,28 @@ test("produceData --live：常驻插件服务带令牌探 /health，200 报可�
       assert.equal(row?.state, "failed");
       assert.equal(row?.mode, "live");
       assert.match(row?.detail ?? "", /HTTP 500/);
+    });
+
+    await withPluginServer((req, res) => {
+      assert.equal(req.authorization, "Bearer plugin-doctor-token");
+      res.writeHead(403, { "content-type": "application/json" }).end(JSON.stringify({ error: "forbidden" }));
+    }, async (url) => {
+      seedPluginService(root, url);
+      const entries = await produceData({ env: envAt(root), repair: {}, live: true });
+      const row = entries.find((entry) => entry.name === "常驻插件服务");
+      assert.equal(row?.state, "failed");
+      assert.match(row?.detail ?? "", /HTTP 403/);
+      assert.doesNotMatch(row?.detail ?? "", /令牌/);
+    });
+
+    await withPluginServer((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ status: "ok" }));
+    }, async (url) => {
+      seedPluginService(root, url);
+      const entries = await produceData({ env: envAt(root), repair: {}, live: true });
+      const row = entries.find((entry) => entry.name === "常驻插件服务");
+      assert.equal(row?.state, "failed");
+      assert.match(row?.detail ?? "", /缺少 timestamp/);
     });
   });
 });

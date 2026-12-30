@@ -17,6 +17,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import Database from "better-sqlite3";
 import { openTaskRegistry } from "@anysearch-cli/store";
 import { writeMcpServerRegistry, type McpServerRegistryEntry } from "@anysearch-cli/store/mcp-server-registry";
+import { collectMcpStatus, formatMcpStatus } from "../src/status.js";
 
 const MCP_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const ENTRY = join(MCP_DIR, "src", "index.ts");
@@ -178,10 +179,10 @@ test("ans mcp status reports discovery, /health, entry=mcp rows, open tasks, gat
         assert.match(out, /entry=mcp 进程行：1 条/);
         assert.ok(out.includes("build build-mcp"), out);
         assert.match(out, /本机活着/);
-        assert.match(out, /open mcp\.\* task：1 条/);
+        assert.match(out, /未收尾的 mcp\.\* 任务：1 条/);
         assert.ok(out.includes("mcp.recall_memory"), out);
         assert.equal(out.includes("pid " + process.pid + "（本机活着），build build-mcp"), true, out);
-        assert.match(out, /升级准入：关闭/);
+        assert.match(out, /升级准入：关闭（[^）]*本机活着/);
         assert.ok(out.includes(gateId), out);
         assert.match(out, /暂停记录：有/);
         assert.match(out, /当时 build old-build/);
@@ -215,15 +216,77 @@ test("ans mcp status on a fresh home creates no DB, token, or discovery and repo
     assert.equal(result.code, 0, result.stderr || result.stdout);
     const out = result.stdout;
     assert.match(out, /没有发现记录/);
-    assert.match(out, /\/health：没有可用的发现记录，没探/);
-    assert.match(out, /登记库：.*（还没有/);
+    assert.match(out, /\/health：没有可用的发现记录，未探测/);
+    assert.match(out, /进程登记库：.*（还没有/);
     assert.match(out, /entry=mcp 进程行：0 条/);
-    assert.match(out, /open mcp\.\* task：0 条/);
+    assert.match(out, /未收尾的 mcp\.\* 任务：0 条/);
     assert.match(out, /升级准入：开/);
     assert.match(out, /暂停记录：无/);
     assert.equal(existsSync(dbPath), false, "status must not create the registry DB");
     assert.equal(existsSync(join(home, ".ans", "server-token")), false, "status must not create a token");
     assert.equal(existsSync(join(home, ".ans", "mcp", "default.json")), false, "status must not write discovery");
+  } finally {
+    cleanup();
+  }
+});
+
+test("ans mcp status keeps reporting when ANS_DOMAIN is not a legal domain name", { timeout: 60000 }, async () => {
+  const { home, cleanup } = tempHome("bad-domain");
+  const dbPath = join(home, "ans.db");
+  try {
+    const result = await spawnStatus(sandboxEnv(home, { ANS_DB_PATH: dbPath, ANS_DOMAIN: "a/b" }));
+    assert.equal(result.code, 0, result.stderr || result.stdout);
+    const out = result.stdout;
+    assert.match(out, /ans mcp status（领域名不合法）/);
+    assert.match(out, /发现文件：没读（领域名不合法/);
+    assert.match(out, /\/health：领域名不合法，没探/);
+    assert.match(out, /entry=mcp 进程行：0 条/);
+    assert.match(out, /升级准入：开/);
+    assert.equal(existsSync(dbPath), false);
+    assert.equal(existsSync(join(home, ".ans", "server-token")), false);
+  } finally {
+    cleanup();
+  }
+});
+
+test("ans mcp status rejects a health reply whose identity does not match the discovery record", async () => {
+  const { home, cleanup } = tempHome("mismatch");
+  const env = sandboxEnv(home, { ANS_SERVER_TOKEN: "status-token" });
+  const instanceId = randomUUID();
+  try {
+    for (const wrong of [{ instanceId: randomUUID(), domain: "default" }, { instanceId, domain: "other" }]) {
+      await withFakeHealth(
+        () => ({
+          status: 200,
+          body: JSON.stringify({
+            status: "ok",
+            server: "anysearch-mcp",
+            version: "1.2.3",
+            buildId: "build-mcp",
+            pid: process.pid,
+            instanceId: wrong.instanceId,
+            domain: wrong.domain,
+          }),
+        }),
+        async (url) => {
+          writeMcpServerRegistry({
+            version: 1,
+            url,
+            pid: process.pid,
+            startedAt: "2026-12-30T00:00:00.000Z",
+            buildId: "build-mcp",
+            domain: "default",
+            host: hostname(),
+            instanceId,
+          }, env);
+          const report = await collectMcpStatus(env);
+          assert.equal(report.health?.ok, false);
+          const text = formatMcpStatus(report);
+          assert.doesNotMatch(text, /\/health：ok/);
+          assert.match(text, /\/health：发现记录和 \/health 对不上：/);
+        },
+      );
+    }
   } finally {
     cleanup();
   }
@@ -239,7 +302,7 @@ test("ans mcp status reports a corrupt discovery file and a 401 /health without 
     const corrupt = await spawnStatus(env);
     assert.equal(corrupt.code, 0, corrupt.stderr || corrupt.stdout);
     assert.match(corrupt.stdout, /文件在，但没有可用的记录/);
-    assert.match(corrupt.stdout, /\/health：没有可用的发现记录，没探/);
+    assert.match(corrupt.stdout, /\/health：没有可用的发现记录，未探测/);
     assert.equal(existsSync(dbPath), false);
 
     const instanceId = randomUUID();
@@ -259,7 +322,7 @@ test("ans mcp status reports a corrupt discovery file and a 401 /health without 
         writeMcpServerRegistry(entry, env);
         const noToken = await spawnStatus(sandboxEnv(home, { ANS_DB_PATH: dbPath }));
         assert.equal(noToken.code, 0, noToken.stderr || noToken.stdout);
-        assert.match(noToken.stdout, /\/health：没有可用的令牌，没探/);
+        assert.match(noToken.stdout, /\/health：没有可用的令牌，未探测/);
         assert.equal(requests.length, 0, "without a token status does not probe /health");
         assert.equal(existsSync(join(home, ".ans", "server-token")), false);
 

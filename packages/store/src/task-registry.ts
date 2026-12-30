@@ -744,7 +744,10 @@ export class TaskRegistry {
 
   /** The owner probe both open-lists share: alive / dead / unknown, no guess. */
   private probeOwnerState(host: string, pid: number): "alive" | "dead" | "unknown" {
-    if (host !== this.owner.host) return "unknown";
+    const self = this.owner.host;
+    const sameHost = host.length === 0 || host === self ||
+      (process.platform === "win32" && host.toLowerCase() === self.toLowerCase());
+    if (!sameHost) return "unknown";
     return this.isOwnerAlive(pid) ? "alive" : "dead";
   }
 
@@ -824,6 +827,21 @@ function requirePositiveDays(days: number): number {
     throw new Error("history retention must be a positive number of days (got " + String(days) + ")");
   }
   return days;
+}
+
+/**
+ * Open an existing registry database read-only for diagnostics. Unlike
+ * `openTaskRegistry` this never creates the file, migrates columns or writes
+ * pragmas; a missing file or old schema fails to the caller.
+ */
+export function openTaskRegistryReadonly(dbPath: string, opts: TaskRegistryOptions = {}): TaskRegistry {
+  const db = openDatabase(dbPath, { readonly: true, fileMustExist: true, timeout: 1000 });
+  try {
+    return new TaskRegistry(db, { ...opts, ownsConnection: true });
+  } catch (error) {
+    try { db.close(); } catch { /* best effort */ }
+    throw error;
+  }
 }
 
 /**

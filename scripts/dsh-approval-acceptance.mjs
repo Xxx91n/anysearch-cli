@@ -59,6 +59,13 @@ const results = [];
 const children = [];
 let temp = "";
 
+// Keep the host's ANS_* path overrides out of every child; only the model route
+// (ANS_LLM_*) is inherited, and each spawned process adds its own sandbox paths.
+const BASE_ENV = Object.fromEntries(
+  Object.entries(process.env).filter(([key, value]) =>
+    value !== undefined && (!key.startsWith("ANS_") || key.startsWith("ANS_LLM_"))),
+);
+
 function recordPass(name, detail) {
   results.push({ name, detail });
   console.log(`PASS  ${name} — ${detail}`);
@@ -82,7 +89,7 @@ function run(cmd, args, options = {}) {
     cwd: options.cwd ?? REPO,
     encoding: "utf8",
     shell: true,
-    env: { ...process.env, ...(options.env ?? {}) },
+    env: { ...BASE_ENV, ...(options.env ?? {}) },
     timeout: options.timeout ?? 600_000,
   });
   if (res.error) throw res.error;
@@ -101,7 +108,7 @@ function start(cmd, args, options = {}) {
   const line = shellLine([cmd, ...args]);
   const child = spawn(line, {
     cwd: options.cwd ?? REPO,
-    env: { ...process.env, ...(options.env ?? {}) },
+    env: { ...BASE_ENV, ...(options.env ?? {}) },
     shell: true,
     stdio: ["ignore", "pipe", "pipe"],
     detached: process.platform !== "win32",
@@ -455,6 +462,7 @@ async function main() {
     HOME: ansHome,
     USERPROFILE: ansHome,
     ANS_SERVER_REGISTRY: join(ansHome, "server.json"),
+    ANS_SERVER_TOKEN: token,
   };
   const dshEnv = {
     DSH_HOME: dshHome,

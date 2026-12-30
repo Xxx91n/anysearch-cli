@@ -1,14 +1,6 @@
-// Strict argument parsing for the MCP entry (`ans-mcp` and the `ans mcp`
-// launcher route).
-//
-// Design: unknown flags, bad transport/port values, unknown subcommands and
-// conflicting mode flags are usage errors (exit 2) — instead of silently
-// falling back to stdio/3001. `--daemon` is the shared HTTP daemon mode and
-// implies `--transport http`; `--bridge` is recognised so conflicting
-// combinations fail before the server starts, but is not available yet.
-// `status` is the read-only diagnostic subcommand and accepts no serve flags.
-// All arguments are validated even when --help is present; only the
-// not-implemented bridge check yields to --help.
+// MCP 入口参数解析（ans-mcp 和 ans mcp）。
+// 参数错了退 2，不猜默认值；status 只看状态、不带启动参数；默认命令是 serve。
+// --daemon 隐含 http；--bridge 还没实现，冲突组合先报错；--help 也校验其它参数。
 import { parseDecimalInt } from "@anysearch-cli/retriever/num";
 
 export type McpTransport = "stdio" | "http";
@@ -24,7 +16,7 @@ export type McpOptions =
     daemon: boolean;
     help: boolean;
   }
-  | { command: "status" };
+  | { command: "status"; help: boolean };
 
 export type McpArgsResult =
   | { ok: true; options: McpOptions }
@@ -33,7 +25,7 @@ export type McpArgsResult =
 export const MCP_USAGE =
   "Usage: ans-mcp [command] [options]\n\n" +
   "Commands:\n" +
-  "  status                 Read-only status for the Active Domain (discovery, /health, entry=mcp rows, open mcp.* tasks, upgrade admission)\n\n" +
+  "  status                 Read-only status for the current domain (no serve options); serve is the default\n\n" +
   "Options:\n" +
   "  --transport stdio|http  Transport mode (default: stdio)\n" +
   "  --port <n>             HTTP port (default: 3001)\n" +
@@ -44,8 +36,12 @@ export const MCP_USAGE =
 export function parseMcpArgs(argv: readonly string[]): McpArgsResult {
   if (argv[0] === "status") {
     const extra = argv[1];
+    if (extra === "--help" || extra === "-h") {
+      if (argv.length > 2) return { ok: false, error: "unknown argument: " + argv[2] };
+      return { ok: true, options: { command: "status", help: true } };
+    }
     if (extra !== undefined) return { ok: false, error: "unknown argument: " + extra };
-    return { ok: true, options: { command: "status" } };
+    return { ok: true, options: { command: "status", help: false } };
   }
   let transport: McpTransport = "stdio";
   let transportSet = false;

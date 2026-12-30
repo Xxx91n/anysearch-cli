@@ -1,15 +1,12 @@
-// `ans mcp status` — read-only status for the Active Domain's shared daemon.
-//
-// Design: every fact comes from a read-only source — the discovery file, one
-// `/health` probe when a usable record names a live daemon, a readonly SQLite
-// connection for `entry=mcp` process rows and open `mcp.*` task rows, and the
-// upgrade pause file. It never starts or stops a server, kills a process,
-// mints a token, or writes the database: a missing DB or token is reported as
-// absent instead of created.
+// `ans mcp status`：只读打印当前领域的发现文件、daemon /health、进程/任务登记、升级准入和暂停记录。
+// 缺文件就报缺，不新建；只有找到只读令牌才探 /health。
 import { existsSync } from "node:fs";
-import { hostname } from "node:os";
-import type Database from "better-sqlite3";
-import { errorText, openDatabase } from "@anysearch-cli/store";
+import {
+  errorText,
+  openTaskRegistryReadonly,
+  tryDomainName,
+  type TaskRegistry,
+} from "@anysearch-cli/store";
 import { ansDurableDbPath, ansMcpServerRegistryPath } from "@anysearch-cli/store/paths";
 import {
   readMcpServerRegistry,
@@ -17,7 +14,6 @@ import {
 } from "@anysearch-cli/store/mcp-server-registry";
 import { probeLocalHealth, readServerToken, resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import { readUpgradePauseRecord, type PauseRecord } from "@anysearch-cli/store/upgrade-pause";
-import { pidIsAlive } from "@anysearch-cli/store/process-liveness";
 
 const HEALTH_TIMEOUT_MS = 2000;
 
@@ -48,6 +44,7 @@ export interface StatusGate {
   openedByPid: number;
   openedByHost: string;
   note: string | null;
+  ownerState: OwnerState;
 }
 
 export type StatusHealth =
@@ -55,16 +52,16 @@ export type StatusHealth =
       ok: true;
       version: string;
       buildId: string | null;
-      pid: number | null;
+      pid: number;
       instanceId: string;
       domain: string;
-      instanceMatches: boolean;
     }
   | { ok: false; reason: string };
 
 export interface McpStatusReport {
-  domain: string;
-  discoveryPath: string;
+  domain: string | null;
+  domainError: string | null;
+  discoveryPath: string | null;
   discoveryPresent: boolean;
   discovery: McpServerRegistryEntry | null;
   health: StatusHealth | null;
@@ -77,14 +74,8 @@ export interface McpStatusReport {
   pause: PauseRecord | undefined;
 }
 
-function probeOwnerState(ownerHost: string, pid: number): OwnerState {
-  if (ownerHost !== hostname()) return "unknown";
-  return pidIsAlive(pid) ? "alive" : "dead";
-}
-
 function probeToken(env: NodeJS.ProcessEnv): string | null {
-  // Same read-only priority as the daemon client: ANS_MCP_KEY, then
-  // ANS_SERVER_TOKEN, then the token file. Never mints one.
+  // 客户端令牌优先级：ANS_MCP_KEY，然后 ANS_SERVER_TOKEN / 令牌文件；只读，不创建令牌。
   const key = env.ANS_MCP_KEY?.trim();
   if (key) return key;
   return readServerToken(env);
@@ -96,19 +87,19 @@ async function probeHealth(
   timeoutMs: number,
 ): Promise<StatusHealth> {
   const token = probeToken(env);
-  if (!token) return { ok: false, reason: "没有可用的令牌，没探" };
+  if (!token) return { ok: false, reason: "没有可用的令牌，未探测" };
   const probe = await probeLocalHealth(entry.url, token, timeoutMs);
   if (probe.kind === "network") {
     return { ok: false, reason: "连不上：" + probe.message.slice(0, 160) };
   }
   if (probe.kind === "unauthorized") {
-    return { ok: false, reason: "HTTP " + probe.status + "：令牌被拒" };
+    return { ok: false, reason: "HTTP 401：令牌被拒" };
   }
   if (probe.kind === "http") {
     return { ok: false, reason: "HTTP " + probe.status };
   }
   if (probe.kind === "invalid") {
-    return { ok: false, reason: "回包不是合法 JSON：" + probe.message.slice(0, 160) };
+    return { ok: false, reason: "回包不是合法 JSON" };
   }
   if (probe.kind === "not_ok") {
     return { ok: false, reason: "回包不是 anysearch-mcp 的 /health" };
@@ -122,16 +113,20 @@ async function probeHealth(
   const buildId = "buildId" in raw && typeof raw.buildId === "string" ? raw.buildId : null;
   const pidValue: unknown = "pid" in raw ? raw.pid : undefined;
   const instanceId = "instanceId" in raw && typeof raw.instanceId === "string" ? raw.instanceId : "";
-  const domain = "domain" in raw && typeof raw.domain === "string" ? raw.domain : entry.domain;
-  return {
-    ok: true,
-    version,
-    buildId,
-    pid: typeof pidValue === "number" ? pidValue : null,
-    instanceId,
-    domain,
-    instanceMatches: instanceId === entry.instanceId,
-  };
+  const domain = "domain" in raw && typeof raw.domain === "string" ? raw.domain : "";
+  if (!version || !instanceId || !domain || typeof pidValue !== "number") {
+    return { ok: false, reason: "回包不是 anysearch-mcp 的 /health" };
+  }
+  if (instanceId !== entry.instanceId) {
+    return { ok: false, reason: "发现记录和 /health 对不上：instanceId 不一致" };
+  }
+  if (domain !== entry.domain) {
+    return { ok: false, reason: "发现记录和 /health 对不上：domain 不一致" };
+  }
+  if (pidValue !== entry.pid) {
+    return { ok: false, reason: "发现记录和 /health 对不上：pid 不一致" };
+  }
+  return { ok: true, version, buildId, pid: pidValue, instanceId, domain };
 }
 
 interface RegistryReadResult {
@@ -141,109 +136,67 @@ interface RegistryReadResult {
   error: string | null;
 }
 
-function tableExists(db: Database.Database, table: string): boolean {
-  const row = db.prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
-  return row !== undefined;
-}
-
 function readRegistryRows(dbPath: string): RegistryReadResult {
   const empty: RegistryReadResult = { processes: [], tasks: [], gate: null, error: null };
   if (dbPath === ":memory:" || !existsSync(dbPath)) return empty;
-  let db: Database.Database;
+  let registry: TaskRegistry;
   try {
-    db = openDatabase(dbPath, { readonly: true, fileMustExist: true, timeout: 1000 });
+    registry = openTaskRegistryReadonly(dbPath);
   } catch (error) {
     return { ...empty, error: errorText(error).slice(0, 200) };
   }
+  let error: string | null = null;
+  function capture<T>(fn: () => T, fallback: T): T {
+    try {
+      return fn();
+    } catch (cause) {
+      error ??= errorText(cause).slice(0, 200);
+      return fallback;
+    }
+  }
   try {
-    const processes: StatusProcessRow[] = [];
-    if (tableExists(db, "process_records")) {
-      const rows = db.prepare(
-        "SELECT pid, owner_host AS ownerHost, entry, build, started_at AS startedAt FROM process_records " +
-        "WHERE ended_at IS NULL AND entry = 'mcp' ORDER BY started_at",
-      ).all() as unknown[];
-      for (const row of rows) {
-        if (!row || typeof row !== "object" || Array.isArray(row) || !("pid" in row) || !("entry" in row)) continue;
-        const pid = row.pid;
-        const entry = row.entry;
-        if (typeof pid !== "number" || typeof entry !== "string") continue;
-        const ownerHost = "ownerHost" in row && typeof row.ownerHost === "string" ? row.ownerHost : "";
-        const build = "build" in row && typeof row.build === "string" ? row.build : null;
-        const startedAt = "startedAt" in row && typeof row.startedAt === "string" ? row.startedAt : "";
-        processes.push({
-          pid,
-          entry,
-          build,
-          startedAt,
-          ownerState: probeOwnerState(ownerHost, pid),
-        });
-      }
-    }
-    const tasks: StatusTaskRow[] = [];
-    if (tableExists(db, "task_records")) {
-      const rows = db.prepare(
-        "SELECT task_id AS taskId, kind, entry, owner_pid AS ownerPid, owner_host AS ownerHost, " +
-        "started_at AS startedAt, dismissed_at AS dismissedAt FROM task_records " +
-        "WHERE ended_at IS NULL AND kind LIKE 'mcp.%' ORDER BY started_at",
-      ).all() as unknown[];
-      for (const row of rows) {
-        if (!row || typeof row !== "object" || Array.isArray(row) || !("taskId" in row) || !("kind" in row)) continue;
-        const taskId = row.taskId;
-        const kind = row.kind;
-        const ownerPid = "ownerPid" in row ? row.ownerPid : undefined;
-        if (typeof taskId !== "string" || typeof kind !== "string" || typeof ownerPid !== "number") continue;
-        const entry = "entry" in row && typeof row.entry === "string" ? row.entry : "";
-        const ownerHost = "ownerHost" in row && typeof row.ownerHost === "string" ? row.ownerHost : "";
-        const startedAt = "startedAt" in row && typeof row.startedAt === "string" ? row.startedAt : "";
-        const dismissedAt = "dismissedAt" in row && typeof row.dismissedAt === "string" ? row.dismissedAt : null;
-        tasks.push({
-          taskId,
-          kind,
-          entry,
-          ownerPid,
-          ownerHost,
-          startedAt,
-          dismissedAt,
-          ownerState: probeOwnerState(ownerHost, ownerPid),
-        });
-      }
-    }
-    let gate: StatusGate | null = null;
-    if (tableExists(db, "upgrade_gate")) {
-      const row = db.prepare(
-        "SELECT gate_id AS gateId, opened_at AS openedAt, opened_by_pid AS openedByPid, " +
-        "opened_by_host AS openedByHost, note FROM upgrade_gate WHERE id = 1",
-      ).get();
-      if (row && typeof row === "object" && !Array.isArray(row)) {
-        const gateId = "gateId" in row ? row.gateId : undefined;
-        const openedAt = "openedAt" in row ? row.openedAt : undefined;
-        const openedByPid = "openedByPid" in row ? row.openedByPid : undefined;
-        const openedByHost = "openedByHost" in row ? row.openedByHost : undefined;
-        if (typeof gateId === "string" && typeof openedAt === "string" &&
-          typeof openedByPid === "number" && typeof openedByHost === "string") {
-          gate = {
-            gateId,
-            openedAt,
-            openedByPid,
-            openedByHost,
-            note: "note" in row && typeof row.note === "string" ? row.note : null,
-          };
-        }
-      }
-    }
-    return { processes, tasks, gate, error: null };
-  } catch (error) {
-    return { ...empty, error: errorText(error).slice(0, 200) };
+    const processes = capture(
+      () => registry.openProcesses()
+        .filter((row) => row.entry === "mcp")
+        .map((row) => ({
+          pid: row.pid,
+          entry: row.entry,
+          build: row.build,
+          startedAt: row.startedAt,
+          ownerState: row.ownerState,
+        })),
+      [],
+    );
+    const tasks = capture(
+      () => registry.openTasks()
+        .filter((row) => row.kind.startsWith("mcp."))
+        .map((row) => ({
+          taskId: row.taskId,
+          kind: row.kind,
+          entry: row.entry,
+          ownerPid: row.ownerPid,
+          ownerHost: row.ownerHost,
+          startedAt: row.startedAt,
+          dismissedAt: row.dismissedAt,
+          ownerState: row.ownerState,
+        })),
+      [],
+    );
+    const gateState = capture(() => registry.gateOwnerState(), null);
+    const gate: StatusGate | null = gateState ? { ...gateState.gate, ownerState: gateState.ownerState } : null;
+    return { processes, tasks, gate, error };
   } finally {
-    db.close();
+    registry.close();
   }
 }
 
 export async function collectMcpStatus(env: NodeJS.ProcessEnv = process.env): Promise<McpStatusReport> {
-  const domain = resolveActiveDomain(env).name;
-  const discoveryPath = ansMcpServerRegistryPath(env, domain);
-  const discoveryPresent = existsSync(discoveryPath);
-  const discovery = readMcpServerRegistry(env, domain);
+  const active = resolveActiveDomain(env);
+  const domain = tryDomainName(active.name);
+  const domainError = domain === null ? "领域名不合法（不能是 . 或 ..，也不能带 / 或 \\）" : null;
+  const discoveryPath = domain === null ? null : ansMcpServerRegistryPath(env, domain);
+  const discoveryPresent = discoveryPath !== null && existsSync(discoveryPath);
+  const discovery = domain === null ? null : readMcpServerRegistry(env, domain);
   const dbPath = ansDurableDbPath(env);
   const registry = readRegistryRows(dbPath);
   const health = discovery
@@ -251,6 +204,7 @@ export async function collectMcpStatus(env: NodeJS.ProcessEnv = process.env): Pr
     : null;
   return {
     domain,
+    domainError,
     discoveryPath,
     discoveryPresent,
     discovery,
@@ -268,53 +222,60 @@ export async function collectMcpStatus(env: NodeJS.ProcessEnv = process.env): Pr
 function ownerText(state: OwnerState): string {
   if (state === "alive") return "本机活着";
   if (state === "dead") return "本机已不在";
-  return "别的机器，确认不了";
+  return "别的机器，无法确认";
 }
 
 export function formatMcpStatus(report: McpStatusReport): string {
   const lines: string[] = [];
-  lines.push("ans mcp status（领域 " + report.domain + "）");
-  lines.push("发现文件：" + report.discoveryPath);
-  const entry = report.discovery;
-  if (entry) {
-    lines.push(
-      "  已发布 " + entry.url + "（pid " + entry.pid + "，起于 " + entry.startedAt +
-      "，build " + (entry.buildId ?? "没记是哪一版") + "，host " + entry.host +
-      "，instanceId " + entry.instanceId + "）",
-    );
-  } else if (report.discoveryPresent) {
-    lines.push("  文件在，但没有可用的记录（坏了、别的机器、pid 不在或不是 loopback）");
+  lines.push(report.domainError
+    ? "ans mcp status（领域名不合法）"
+    : "ans mcp status（领域 " + report.domain + "）");
+  if (report.domainError) {
+    lines.push("发现文件：没读（" + report.domainError + "）");
   } else {
-    lines.push("  没有发现记录（当前领域没有共享 daemon 在跑）");
+    lines.push("发现文件：" + report.discoveryPath);
+    const entry = report.discovery;
+    if (entry) {
+      lines.push(
+        "  已发布 " + entry.url + "（pid " + entry.pid + "，起于 " + entry.startedAt +
+        "，build " + (entry.buildId ?? "没有构建记录") + "，host " + entry.host +
+        "，instanceId " + entry.instanceId + "）",
+      );
+    } else if (report.discoveryPresent) {
+      lines.push("  文件在，但没有可用的记录（坏了、别的机器、pid 不在或不是 loopback）");
+    } else {
+      lines.push("  没有发现记录（当前领域没有共享 daemon 在跑）");
+    }
   }
+  const entry = report.discovery;
   if (!entry) {
-    lines.push("/health：没有可用的发现记录，没探");
+    lines.push(report.domainError ? "/health：领域名不合法，没探" : "/health：没有可用的发现记录，未探测");
   } else {
     const health = report.health;
     if (health && health.ok) {
       lines.push(
-        "/health：ok（pid " + (health.pid === null ? "未知" : health.pid) + "，version " + health.version +
+        "/health：ok（pid " + health.pid + "，version " + health.version +
         "，buildId " + (health.buildId ?? "null") + "，domain " + health.domain +
-        "，instanceId " + (health.instanceMatches ? "一致" : "不一致") + "）",
+        "，instanceId 一致）",
       );
     } else {
       lines.push("/health：" + (health ? health.reason : "没探"));
     }
   }
   if (!report.dbPresent) {
-    lines.push("登记库：" + report.dbPath + "（还没有；没有进程行和任务行可读）");
+    lines.push("进程登记库：" + report.dbPath + "（还没有；没有进程行和任务行可读）");
   } else {
-    lines.push("登记库：" + report.dbPath);
+    lines.push("进程登记库：" + report.dbPath);
   }
-  if (report.dbError) lines.push("登记库读不了：" + report.dbError);
+  if (report.dbError) lines.push("进程登记库读不了：" + report.dbError);
   lines.push("entry=mcp 进程行：" + report.processes.length + " 条");
   for (const row of report.processes) {
     lines.push(
       "  pid " + row.pid + "（" + ownerText(row.ownerState) + "），build " +
-      (row.build ?? "没记是哪一版") + "，起于 " + row.startedAt,
+      (row.build ?? "没有构建记录") + "，起于 " + row.startedAt,
     );
   }
-  lines.push("open mcp.* task：" + report.tasks.length + " 条");
+  lines.push("未收尾的 mcp.* 任务：" + report.tasks.length + " 条");
   for (const task of report.tasks) {
     lines.push(
       "  " + task.taskId + " " + task.kind + "（" + task.entry + "，pid " + task.ownerPid +
@@ -326,6 +287,7 @@ export function formatMcpStatus(report: McpStatusReport): string {
     lines.push(
       "升级准入：关闭（" + report.gate.gateId + "，开于 " + report.gate.openedAt +
       "，pid " + report.gate.openedByPid + "@" + report.gate.openedByHost +
+      "，" + ownerText(report.gate.ownerState) +
       (report.gate.note ? "，备注 " + report.gate.note : "") + "）",
     );
   } else {
@@ -334,7 +296,7 @@ export function formatMcpStatus(report: McpStatusReport): string {
   if (report.pause) {
     lines.push(
       "暂停记录：有（gate " + report.pause.gateId + "，排空于 " + report.pause.drainedAt +
-      "，当时 build " + (report.pause.from.buildId ?? "没打标") + "）",
+      "，当时 build " + (report.pause.from.buildId ?? "没有构建记录") + "）",
     );
   } else {
     lines.push("暂停记录：无");

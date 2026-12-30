@@ -301,7 +301,7 @@ function stepStaticAssertions() {
       "Use process.stderr.write / console.error redirected to stderr."
     );
   }
-  report("pass", "no console.log | stdout.write in apps/mcp/src + packages/kernel/src");
+  report("pass", "no console.log | stdout.write in apps/mcp/src + packages/kernel/src (exempt: " + [...stdoutExempt].join(", ") + ")");
 
   // Design: source-text occurrence counts are not gate assertions — the same
   // count can land on one schema while another stays open. The real per-tool

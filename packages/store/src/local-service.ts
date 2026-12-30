@@ -379,18 +379,24 @@ export type LocalHealthProbe =
  * fetch/取消 body/JSON 解析，各自只校验回包字段和写自己的文案。
  */
 export async function probeLocalHealth(url: string, token: string, timeoutMs: number): Promise<LocalHealthProbe> {
+  const origin = loopbackUrl(url);
+  if (!origin) return { kind: "network", message: "不是 loopback 地址，没探" };
   let response: Response;
   try {
-    response = await fetch(url.replace(/\/+$/, "") + "/health", {
+    response = await fetch(origin + "/health", {
       headers: { Authorization: "Bearer " + token },
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {
     return { kind: "network", message: errorText(error) };
   }
-  if (response.status === 401 || response.status === 403) {
+  if (response.status === 403) {
     try { await response.body?.cancel(); } catch { /* already closed */ }
-    return { kind: "unauthorized", status: response.status };
+    return { kind: "http", status: 403 };
+  }
+  if (response.status === 401) {
+    try { await response.body?.cancel(); } catch { /* already closed */ }
+    return { kind: "unauthorized", status: 401 };
   }
   if (!response.ok) {
     try { await response.body?.cancel(); } catch { /* already closed */ }
@@ -400,6 +406,12 @@ export async function probeLocalHealth(url: string, token: string, timeoutMs: nu
   try {
     parsed = await response.json();
   } catch (error) {
+    const errorName = error && typeof error === "object" && "name" in error && typeof error.name === "string"
+      ? error.name
+      : "";
+    if (errorName === "TimeoutError" || errorName === "AbortError") {
+      return { kind: "network", message: errorText(error) };
+    }
     return { kind: "invalid", message: errorText(error) };
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { kind: "not_ok" };

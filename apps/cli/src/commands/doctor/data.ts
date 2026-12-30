@@ -3,7 +3,7 @@
 // Design: 库路径和迁移状态的解析各包一个 try——抛了只让对应那一行记「未检查」，
 // 同层后面几行和另外三层照常出结果。这一层只读：不跑子进程、不迁移、不写文件；
 // 权限那一行读的是修复步骤（repair.ts）留下的记录，环境和修复结果都经 ctx 传进来。
-// 常驻插件服务那行默认只读令牌和已发布地址，不联网、不创建令牌；--live 才带令牌探 /health。
+// 常驻插件服务那行 --live 才带令牌探 /health。
 
 import { existsSync, accessSync, constants } from "node:fs";
 import path from "node:path";
@@ -30,7 +30,8 @@ import {
 import { resolveDbPath } from "@anysearch-cli/kernel";
 import { crashedEntry, type DiagEntry } from "../../diagnostics";
 import { BACKFILL_COMMAND } from "../memory";
-import { DEFAULT_SERVER_URL, probeLocalHealth, readServerRegistry, readServerToken } from "@anysearch-cli/store/local-service";
+import { probeLocalHealth, readServerRegistry, readServerToken } from "@anysearch-cli/store/local-service";
+import { loopbackUrl } from "@anysearch-cli/store/loopback";
 import type { DbPathState, DoctorContext } from "./context";
 
 type DataContext = Pick<DoctorContext, "env" | "repair"> & {
@@ -332,7 +333,7 @@ function accessRows(ctx: DataContext): DiagEntry[] {
 
 const PLUGIN_HEALTH_TIMEOUT_MS = 2000;
 
-/** 常驻插件服务（ans-plugin-server）：默认只读本机记录，不联网、不创建令牌；--live 才探 /health。 */
+/** 常驻插件服务（ans-plugin-server）：默认只读令牌和已发布地址；--live 才探 /health。 */
 async function pluginServiceRow(ctx: DataContext): Promise<DiagEntry> {
   const token = readServerToken(ctx.env);
   if (!token) {
@@ -341,70 +342,78 @@ async function pluginServiceRow(ctx: DataContext): Promise<DiagEntry> {
       name: "常驻插件服务",
       state: "unconfigured",
       mode: "offline",
-      detail: "还没有安装令牌（常驻插件服务没运行过）；需要项目索引回退时手动启动 ans-plugin-server",
+      detail: "没找到安装令牌；需要项目索引回退时手动启动 ans-plugin-server",
     };
   }
-  // Design: 配到的地址分三种来源：显式 ANS_SERVER_URL、注册表里的已发布地址，
-  // 都没有时不把默认 33333 冒充成「已发布地址」——离线行只说没有已发布地址，
-  // --live 才按默认地址去探。
-  const explicitUrl = ctx.env.ANS_SERVER_URL?.trim().replace(/\/+$/, "") || null;
-  const publishedUrl = explicitUrl ?? readServerRegistry(ctx.env)?.url ?? null;
-  if (!ctx.live) {
+  // 地址来源：显式 ANS_SERVER_URL 或注册表；只认 loopback origin，原始串不回显。
+  let explicitUrl: string | null = null;
+  let explicitInvalid = false;
+  const explicitRaw = ctx.env.ANS_SERVER_URL?.trim();
+  if (explicitRaw) {
+    const normalized = loopbackUrl(explicitRaw);
+    if (normalized) explicitUrl = normalized;
+    else explicitInvalid = true;
+  }
+  if (explicitInvalid) {
     return {
       layer: "data",
       name: "常驻插件服务",
       state: "unchecked",
       mode: "offline",
-      detail: publishedUrl
-        ? `${explicitUrl ? "ANS_SERVER_URL 指向" : "已发布地址"} ${publishedUrl}；常驻插件服务要手动启动；加 --live 才带令牌探 /health`
-        : "有安装令牌，但没有已发布地址（注册表里没有记录）；常驻插件服务要手动启动；加 --live 才带令牌探 /health",
+      detail: "ANS_SERVER_URL 不是 loopback 地址；常驻插件服务只探本机已发布地址",
     };
   }
-  const url = publishedUrl ?? DEFAULT_SERVER_URL;
+  const publishedUrl = explicitUrl ?? readServerRegistry(ctx.env)?.url ?? null;
+  if (!publishedUrl) {
+    return {
+      layer: "data",
+      name: "常驻插件服务",
+      state: "unconfigured",
+      mode: "offline",
+      detail: "有安装令牌，但没有已发布地址（注册表里没有记录）；需要时手动启动 ans-plugin-server",
+    };
+  }
+  if (!ctx.live) {
+    const address = explicitUrl !== null ? `ANS_SERVER_URL 指向 ${publishedUrl}` : `已发布地址 ${publishedUrl}`;
+    return {
+      layer: "data",
+      name: "常驻插件服务",
+      state: "unchecked",
+      mode: "offline",
+      detail: `${address}；常驻插件服务要手动启动；加 --live 才带令牌探 /health`,
+    };
+  }
+  const url = publishedUrl;
   const probe = await probeLocalHealth(url, token, PLUGIN_HEALTH_TIMEOUT_MS);
-  if (probe.kind === "network") {
-    return {
-      layer: "data",
-      name: "常驻插件服务",
-      state: "failed",
-      mode: "live",
-      detail: `连不上 ${url}/health：${probe.message.slice(0, 160)}`,
-    };
+  if (probe.kind !== "ok") {
+    let detail: string;
+    switch (probe.kind) {
+      case "network":
+        detail = `连不上 ${url}/health：${probe.message.slice(0, 160)}`;
+        break;
+      case "unauthorized":
+        detail = `插件服务 ${url}/health 返回 HTTP ${probe.status}：令牌被拒（核对 ANS_SERVER_TOKEN 或 ~/.ans/server-token，必要时重启插件服务）`;
+        break;
+      case "http":
+        detail = `插件服务 ${url}/health 返回 HTTP ${probe.status}`;
+        break;
+      case "invalid":
+        detail = `插件服务 ${url}/health 回包不是合法 JSON`;
+        break;
+      case "not_ok":
+        detail = `插件服务 ${url}/health 回包不是 status: ok`;
+        break;
+    }
+    return { layer: "data", name: "常驻插件服务", state: "failed", mode: "live", detail };
   }
-  if (probe.kind === "unauthorized") {
+  const timestampValue: unknown = "timestamp" in probe.body ? probe.body.timestamp : undefined;
+  if (typeof timestampValue !== "number" || !Number.isFinite(timestampValue)) {
     return {
       layer: "data",
       name: "常驻插件服务",
       state: "failed",
       mode: "live",
-      detail: `插件服务 ${url}/health 返回 HTTP ${probe.status}：令牌对不上（核对 ANS_SERVER_TOKEN 或 ~/.ans/server-token，必要时重启插件服务）`,
-    };
-  }
-  if (probe.kind === "http") {
-    return {
-      layer: "data",
-      name: "常驻插件服务",
-      state: "failed",
-      mode: "live",
-      detail: `插件服务 ${url}/health 返回 HTTP ${probe.status}`,
-    };
-  }
-  if (probe.kind === "invalid") {
-    return {
-      layer: "data",
-      name: "常驻插件服务",
-      state: "failed",
-      mode: "live",
-      detail: `插件服务 ${url}/health 回包不是合法 JSON：${probe.message.slice(0, 160)}`,
-    };
-  }
-  if (probe.kind === "not_ok") {
-    return {
-      layer: "data",
-      name: "常驻插件服务",
-      state: "failed",
-      mode: "live",
-      detail: `插件服务 ${url}/health 回包不是 status: ok`,
+      detail: `插件服务 ${url}/health 回包缺少 timestamp（不像 ans-plugin-server）`,
     };
   }
   return {
@@ -412,9 +421,7 @@ async function pluginServiceRow(ctx: DataContext): Promise<DiagEntry> {
     name: "常驻插件服务",
     state: "ready",
     mode: "live",
-    detail: publishedUrl
-      ? `插件服务在 ${url} 响应（/health 200）`
-      : `插件服务在默认地址 ${url} 响应（/health 200；注册表里没有记录）`,
+    detail: `插件服务在 ${url} 响应（/health 200）`,
   };
 }
 
@@ -455,6 +462,10 @@ export async function produceData(ctx: DataContext, reads: DataReads = READ_DB):
   }
 
   entries.push(...accessRows(ctx));
-  entries.push(await pluginServiceRow(ctx));
+  try {
+    entries.push(await pluginServiceRow(ctx));
+  } catch (error) {
+    entries.push(crashedEntry("data", "常驻插件服务", "插件服务状态没查出来，这一步没查成：" + errorText(error).slice(0, 160)));
+  }
   return entries;
 }
