@@ -95,8 +95,6 @@
     "src/capabilities.ts",
     "src/host-catalog.ts",
     "src/host-matchers.ts",
-    "src/hooks/server-token.ts",
-    "src/server/token.ts",
     "configs",
     "hooks",
     ".claude-plugin",

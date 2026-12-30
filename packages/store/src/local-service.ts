@@ -139,7 +139,7 @@ function explicitMcpBearer(env: NodeJS.ProcessEnv): string | null {
   return serverToken || null;
 }
 
-/** Read-only MCP Bearer: `ANS_MCP_KEY` > `ANS_SERVER_TOKEN` > `~/.ans/server-token`; never creates the token file. */
+/** Read-only MCP Bearer: `ANS_MCP_KEY` > `ANS_SERVER_TOKEN` > `~/.ans/server-token`; does not create the token file. */
 export function readMcpBearer(env: NodeJS.ProcessEnv = process.env): string | null {
   return explicitMcpBearer(env) ?? readServerToken(env);
 }

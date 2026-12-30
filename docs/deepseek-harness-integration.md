@@ -124,8 +124,8 @@ when set, otherwise the active domain's live discovery record
 Serve it with `ans-mcp --transport http` (standalone) or
 `ans-mcp --transport http --daemon` (shared daemon for the Active Domain).
 `ANS_MCP_URL` must be an `http(s)` URL. A non-loopback endpoint must use
-`https://` and requires an explicit `ANS_MCP_KEY`; the plugin refuses to send
-the shared install token to a remote endpoint. Loopback endpoints may keep
+`https://` and an explicit `ANS_MCP_KEY` or `ANS_SERVER_TOKEN`; the shared
+token file is only sent to loopback endpoints. Loopback endpoints may keep
 plain `http://`.
 The Bearer token is resolved on every call as `ANS_MCP_KEY > ANS_SERVER_TOKEN >
 ~/.ans/server-token`; the token file is read-only (the bundle never creates

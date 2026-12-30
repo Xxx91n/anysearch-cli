@@ -65,8 +65,10 @@ export async function callServer(
     timeoutMs?: number;
     /** Caller cancellation forwarded into the fetch signal. */
     signal?: AbortSignal;
-    /** Called with the response status when a non-2xx or malformed body returns null. */
+    /** Called with the HTTP status when the response is not 2xx (still returns null). */
     onHttpStatus?: (status: number) => void;
+    /** Called when a 2xx response body is not valid JSON (still returns null). */
+    onMalformedBody?: () => void;
   },
 ): Promise<Record<string, unknown> | null> {
   // single narrow IPC channel to the long-running plugin server.
@@ -95,7 +97,7 @@ export async function callServer(
     try {
       return (text ? JSON.parse(text) : {}) as Record<string, unknown>;
     } catch {
-      opts?.onHttpStatus?.(response.status);
+      opts?.onMalformedBody?.();
       return null;
     }
   } catch {

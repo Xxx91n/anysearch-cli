@@ -1003,12 +1003,16 @@ test('native execute (#1131): handshake cache keeps 8 LRU entries', async () => 
 });
 
 test('native execute (#1131): HTTP failures surface their status and keep healthy channels', async () => {
+  let initMode: 'ok' | 'malformed' = 'ok';
   let ackStatus = 500;
   let toolsMode: '500' | 'bad-json' | 'ok' = '500';
   const { url, srv, reqs } = await fakeAnsServer(({ url, body }) => {
     if (url !== '/mcp') return { status: 404 };
     const rpc = JSON.parse(body) as { method?: string; id?: unknown };
-    if (rpc.method === 'initialize') return { status: 200, body: { jsonrpc: '2.0', id: rpc.id, result: { protocolVersion: '2025-11-25', capabilities: {}, serverInfo: { name: 'fake', version: '0' } } } };
+    if (rpc.method === 'initialize') {
+      if (initMode === 'malformed') return { status: 200, rawBody: 'not json' };
+      return { status: 200, body: { jsonrpc: '2.0', id: rpc.id, result: { protocolVersion: '2025-11-25', capabilities: {}, serverInfo: { name: 'fake', version: '0' } } } };
+    }
     if (rpc.method === 'notifications/initialized') return { status: ackStatus, body: {} };
     if (rpc.method === 'tools/call') {
       if (toolsMode === '500') return { status: 500, body: {} };
@@ -1027,31 +1031,34 @@ test('native execute (#1131): HTTP failures surface their status and keep health
 
     await assert.rejects(() => def!.execute({ query: 'q' }, execCtx()), /MCP initialize handshake failed \(HTTP 500\)/);
     ackStatus = 202;
+    initMode = 'malformed';
+    await assert.rejects(() => def!.execute({ query: 'q' }, execCtx()), /MCP initialize handshake failed \(malformed response\)/);
+    initMode = 'ok';
     await assert.rejects(() => def!.execute({ query: 'q' }, execCtx()), /tools\/call search_web failed at .*HTTP 500/);
     toolsMode = 'bad-json';
-    await assert.rejects(() => def!.execute({ query: 'q' }, execCtx()), /HTTP 200/);
+    await assert.rejects(() => def!.execute({ query: 'q' }, execCtx()), /tools\/call search_web failed at .*malformed response/);
     toolsMode = 'ok';
     assert.equal((await def!.execute({ query: 'q' }, execCtx())).content[0]?.text, 'healthy');
-    assert.equal(initCount(), 2, 'only the failed initialized handshake retried; HTTP tools/call errors kept the channel');
+    assert.equal(initCount(), 3, 'failed handshakes retried on the next call; HTTP tools/call errors kept the channel');
   } finally {
     srv.close();
     delete process.env.ANS_MCP_URL;
   }
 });
 
-test('native execute (#1131): non-loopback ANS_MCP_URL requires an explicit ANS_MCP_KEY', async () => {
+test('native execute (#1131): non-loopback ANS_MCP_URL requires an explicit env bearer', async () => {
   const saved = saveEnv(['ANS_MCP_URL', 'ANS_MCP_KEY', 'ANS_SERVER_TOKEN']);
   try {
     process.env.ANS_MCP_URL = 'https://example.invalid';
     delete process.env.ANS_MCP_KEY;
-    process.env.ANS_SERVER_TOKEN = 'local-install-token';
+    delete process.env.ANS_SERVER_TOKEN;
     const ctx = mockCtx();
     apply(ctx as unknown as Context);
     const def = ctx.tools.get('ans_search_web') as { execute(a: unknown, e: unknown): Promise<unknown> } | undefined;
     assert.ok(def, 'ans_search_web not registered');
     await assert.rejects(
       () => def!.execute({ query: 'q' }, execCtx()),
-      /ANS_MCP_KEY is required for a non-loopback ANS_MCP_URL/,
+      /ANS_MCP_KEY or ANS_SERVER_TOKEN is required for a non-loopback ANS_MCP_URL/,
     );
   } finally {
     restoreEnv(saved);

@@ -156,46 +156,48 @@ const ANS_NATIVE_TOOLS: readonly AnsNativeTool[] = KERNEL_TOOL_NAMES.map((wire) 
 const DEFAULT_MCP_BASE_URL = 'http://127.0.0.1:3001';
 const MCP_ACCEPT = 'application/json, text/event-stream';
 
-/**
- * Design: resolve per call — daemon restarts and domain switches change the endpoint.
- * `ANS_MCP_URL` > active domain live discovery (`~/.ans/mcp/<domain>.json`, pid alive) > default 3001.
- * Explicit URLs must be http(s); non-loopback endpoints require https.
- */
+function validatedMcpBaseUrl(raw: string, label: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error(label + ' is not a valid URL');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(label + ' must be an http(s) URL');
+  }
+  if (loopbackUrl(raw) === null && parsed.protocol !== 'https:') {
+    throw new Error(label + ' must use https for non-loopback endpoints');
+  }
+  return raw.replace(/\/+$/, '');
+}
+
+/** Resolve the endpoint per call: ANS_MCP_URL > active domain discovery > 3001. */
 export function resolveMcpBaseUrl(env: NodeJS.ProcessEnv = process.env): string {
   const explicit = env.ANS_MCP_URL?.trim();
-  if (explicit) {
-    let parsed: URL;
-    try {
-      parsed = new URL(explicit);
-    } catch {
-      throw new Error('ANS_MCP_URL is not a valid URL');
-    }
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      throw new Error('ANS_MCP_URL must be an http(s) URL');
-    }
-    if (loopbackUrl(explicit) === null && parsed.protocol !== 'https:') {
-      throw new Error('ANS_MCP_URL must use https for non-loopback endpoints');
-    }
-    return explicit.replace(/\/+$/, '');
-  }
+  if (explicit) return validatedMcpBaseUrl(explicit, 'ANS_MCP_URL');
   const domain = resolveActiveDomain(env).name;
   const record = readMcpServerRegistry(env, domain);
-  if (record) return record.url;
+  if (record) return validatedMcpBaseUrl(record.url, 'MCP discovery URL');
   return DEFAULT_MCP_BASE_URL;
 }
 
-/**
- * Design: read-only bearer — clients never create the shared install token file.
- * `ANS_MCP_KEY` > `ANS_SERVER_TOKEN` > `~/.ans/server-token` (blank env values count as unset).
- */
+/** Read-only bearer: ANS_MCP_KEY > ANS_SERVER_TOKEN > ~/.ans/server-token. */
 export function resolveMcpBearer(env: NodeJS.ProcessEnv = process.env): string {
   return readMcpBearer(env) ?? '';
+}
+
+function assertRemoteEndpointAllowed(base: string, env: NodeJS.ProcessEnv = process.env): void {
+  if (loopbackUrl(base) !== null) return;
+  if (!env.ANS_MCP_KEY?.trim() && !env.ANS_SERVER_TOKEN?.trim()) {
+    throw new Error('ANS_MCP_KEY or ANS_SERVER_TOKEN is required for a non-loopback ANS_MCP_URL');
+  }
 }
 
 let rpcSeq = 0;
 interface McpChannel { version: string }
 interface ChannelSlot {
-  promise: Promise<McpChannel | null>;
+  promise: Promise<McpChannel>;
   settled: boolean;
   waiters: number;
   controller: AbortController;
@@ -208,28 +210,43 @@ function channelKey(base: string, token: string): string {
   return JSON.stringify([base, token]);
 }
 
-function handshakeUnavailable(base: string, status: number | undefined): Error {
-  return new Error('ans-mcp unavailable at ' + base + ': MCP initialize handshake failed' + (status === undefined ? ' (endpoint down)' : ' (HTTP ' + status + ')'));
+function handshakeUnavailable(base: string, status: number | undefined, malformed: boolean): Error {
+  const reason = malformed ? 'malformed response' : status === undefined ? 'endpoint down' : 'HTTP ' + status;
+  return new Error('ans-mcp unavailable at ' + base + ': MCP initialize handshake failed (' + reason + ')');
 }
 
-async function mcpHandshake(base: string, token: string, signal: AbortSignal): Promise<McpChannel | null> {
-  if (signal.aborted) return null;
+async function mcpHandshake(base: string, token: string, signal: AbortSignal): Promise<McpChannel> {
+  if (signal.aborted) throw new Error('ans-mcp handshake aborted');
   let status: number | undefined;
+  let malformed = false;
   const init = await callServer(base + '/mcp', token, {
     jsonrpc: '2.0', id: ++rpcSeq, method: 'initialize',
     params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'anysearch-dsh-plugin', version: PKG_VERSION } },
-  }, { headers: { Accept: MCP_ACCEPT }, timeoutMs: 15_000, signal, onHttpStatus: (code) => { status = code; } });
-  if (signal.aborted) return null;
+  }, {
+    headers: { Accept: MCP_ACCEPT },
+    timeoutMs: 15_000,
+    signal,
+    onHttpStatus: (code) => { status = code; },
+    onMalformedBody: () => { malformed = true; },
+  });
+  if (signal.aborted) throw new Error('ans-mcp handshake aborted');
   if (status === 401 || status === 403) throw new Error('ans-mcp auth rejected at ' + base + ' (HTTP ' + status + ')');
   const negotiated = (init?.result as { protocolVersion?: unknown } | undefined)?.protocolVersion;
-  if (typeof negotiated !== 'string' || negotiated.length === 0) throw handshakeUnavailable(base, status);
+  if (typeof negotiated !== 'string' || negotiated.length === 0) throw handshakeUnavailable(base, status, malformed);
   status = undefined;
+  malformed = false;
   const ack = await callServer(base + '/mcp', token, {
     jsonrpc: '2.0', method: 'notifications/initialized',
-  }, { headers: { Accept: MCP_ACCEPT, 'MCP-Protocol-Version': negotiated }, timeoutMs: 15_000, signal, onHttpStatus: (code) => { status = code; } });
-  if (signal.aborted) return null;
+  }, {
+    headers: { Accept: MCP_ACCEPT, 'MCP-Protocol-Version': negotiated },
+    timeoutMs: 15_000,
+    signal,
+    onHttpStatus: (code) => { status = code; },
+    onMalformedBody: () => { malformed = true; },
+  });
+  if (signal.aborted) throw new Error('ans-mcp handshake aborted');
   if (status === 401 || status === 403) throw new Error('ans-mcp auth rejected at ' + base + ' (HTTP ' + status + ')');
-  if (ack === null) throw handshakeUnavailable(base, status);
+  if (ack === null) throw handshakeUnavailable(base, status, malformed);
   return { version: negotiated };
 }
 
@@ -241,12 +258,11 @@ function mcpChannel(base: string, token: string): ChannelSlot {
     channels.set(key, existing);
     return existing;
   }
-  // Design: failed handshakes are not cached — the next call retries.
+  // Failed handshakes are not cached so the next call retries.
   const slot = { settled: false, waiters: 0, controller: new AbortController() } as ChannelSlot;
   slot.promise = mcpHandshake(base, token, slot.controller.signal).then(
     (ch) => {
       slot.settled = true;
-      if (!ch && channels.get(key) === slot) channels.delete(key);
       return ch;
     },
     (error) => {
@@ -257,23 +273,19 @@ function mcpChannel(base: string, token: string): ChannelSlot {
   );
   channels.set(key, slot);
   if (channels.size > MAX_CHANNELS) {
-    for (const [staleKey, staleSlot] of channels) {
-      if (staleKey === key || !staleSlot.settled) continue;
-      channels.delete(staleKey);
-      if (channels.size <= MAX_CHANNELS) break;
-    }
-  }
-  if (channels.size > MAX_CHANNELS) {
-    for (const staleKey of channels.keys()) {
-      if (staleKey === key) continue;
-      channels.delete(staleKey);
+    for (const settled of [true, false]) {
+      for (const [staleKey, staleSlot] of channels) {
+        if (staleKey === key || staleSlot.settled !== settled) continue;
+        channels.delete(staleKey);
+        if (channels.size <= MAX_CHANNELS) break;
+      }
       if (channels.size <= MAX_CHANNELS) break;
     }
   }
   return slot;
 }
 
-async function awaitMcpChannel(base: string, token: string, signal: AbortSignal, wire: KernelToolName): Promise<McpChannel | null> {
+async function awaitMcpChannel(base: string, token: string, signal: AbortSignal, wire: KernelToolName): Promise<McpChannel> {
   const key = channelKey(base, token);
   const slot = mcpChannel(base, token);
   slot.waiters++;
@@ -288,17 +300,16 @@ async function awaitMcpChannel(base: string, token: string, signal: AbortSignal,
   }
 }
 
-/** Design: after a transport failure refresh discovery and the handshake in the background for the next call; never replay. */
+/** Refresh discovery and the handshake in the background for the next call; the failed request is not replayed. */
 function rehandshakeAfterTransportFailure(): void {
   try {
     const base = resolveMcpBaseUrl();
+    assertRemoteEndpointAllowed(base);
     const token = resolveMcpBearer();
     channels.delete(channelKey(base, token));
-    void mcpChannel(base, token).promise.catch(() => {
-      /* a failed handshake cleared its own cache entry; the next call retries */
-    });
+    void mcpChannel(base, token).promise.catch(() => {});
   } catch {
-    /* an invalid endpoint is reported by the next call */
+    /* reported by the next call */
   }
 }
 
@@ -323,9 +334,9 @@ interface AnsToolResult { content: ContentBlock[]; taskId?: string }
 
 /**
  * Run one MCP tools/call. Upstream errors throw; an unavailable endpoint or
- * transport failure throws a clear error instead of an empty result. After a
- * transport failure the handshake is refreshed for the next call, never the
- * failed request itself (ans_chat can have side effects).
+ * transport failure throws a clear error instead of an empty result. Transport
+ * failures refresh the handshake for the next call without replaying the failed
+ * request (ans_chat has side effects).
  *
  * The MCP task id from `structuredContent.closeout` rides the tool value so
  * the post-execute index write can name its parent without changing the
@@ -336,17 +347,13 @@ async function callAnsToolOnce(wire: KernelToolName, args: Record<string, unknow
 async function callAnsToolOnce(wire: KernelToolName, args: Record<string, unknown>, root: string | null, exec: ToolRunContext, timeoutMs: number, allowSessionRetry: boolean): Promise<AnsToolResult | null> {
   if (exec.signal.aborted) throw abortError(wire);
   const base = resolveMcpBaseUrl();
-  if (loopbackUrl(base) === null && !process.env.ANS_MCP_KEY?.trim()) {
-    throw new Error('ANS_MCP_KEY is required for a non-loopback ANS_MCP_URL (refusing to send the shared install token)');
-  }
+  assertRemoteEndpointAllowed(base);
   const token = resolveMcpBearer();
   const key = channelKey(base, token);
   const ch = await awaitMcpChannel(base, token, exec.signal, wire);
   if (exec.signal.aborted) throw abortError(wire);
-  if (!ch) {
-    throw new Error('ans-mcp unavailable at ' + base + ': MCP initialize handshake failed (endpoint down)');
-  }
   let httpStatus: number | undefined;
+  let malformed = false;
   const resp = await callServer(base + '/mcp', token, {
     jsonrpc: '2.0', id: ++rpcSeq, method: 'tools/call',
     params: { name: wire, arguments: args },
@@ -362,6 +369,7 @@ async function callAnsToolOnce(wire: KernelToolName, args: Record<string, unknow
     timeoutMs,
     signal: exec.signal,
     onHttpStatus: (status) => { httpStatus = status; },
+    onMalformedBody: () => { malformed = true; },
   });
   if (exec.signal.aborted) throw abortError(wire);
   if (resp === null) {
@@ -369,11 +377,13 @@ async function callAnsToolOnce(wire: KernelToolName, args: Record<string, unknow
       channels.delete(key);
       throw new Error('ans-mcp tools/call ' + wire + ' failed at ' + base + ': HTTP ' + httpStatus + ' (auth rejected)');
     }
+    if (malformed) {
+      throw new Error('ans-mcp tools/call ' + wire + ' failed at ' + base + ': malformed response');
+    }
     if (httpStatus !== undefined) {
       throw new Error('ans-mcp tools/call ' + wire + ' failed at ' + base + ': HTTP ' + httpStatus);
     }
-    // Design: after a transport failure refresh discovery and the handshake
-    // in the background without replaying the request — only the next call retries.
+    // Refresh the handshake in the background for the next call, not this request.
     channels.delete(key);
     rehandshakeAfterTransportFailure();
     throw new Error('ans-mcp tools/call ' + wire + ' failed at ' + base + ': transport error');
