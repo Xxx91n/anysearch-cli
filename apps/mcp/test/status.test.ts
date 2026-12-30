@@ -245,7 +245,7 @@ test("ans mcp status reports a corrupt discovery file and a 401 /health without 
     const instanceId = randomUUID();
     await withFakeHealth(
       () => ({ status: 401, body: JSON.stringify({ error: "unauthorized" }) }),
-      async (url) => {
+      async (url, requests) => {
         const entry: McpServerRegistryEntry = {
           version: 1,
           url,
@@ -257,9 +257,16 @@ test("ans mcp status reports a corrupt discovery file and a 401 /health without 
           instanceId,
         };
         writeMcpServerRegistry(entry, env);
+        const noToken = await spawnStatus(sandboxEnv(home, { ANS_DB_PATH: dbPath }));
+        assert.equal(noToken.code, 0, noToken.stderr || noToken.stdout);
+        assert.match(noToken.stdout, /\/health：没有可用的令牌，没探/);
+        assert.equal(requests.length, 0, "without a token status does not probe /health");
+        assert.equal(existsSync(join(home, ".ans", "server-token")), false);
+
         const denied = await spawnStatus(env);
         assert.equal(denied.code, 0, denied.stderr || denied.stdout);
         assert.match(denied.stdout, /\/health：HTTP 401：令牌被拒/);
+        assert.equal(requests.length, 1);
         assert.equal(existsSync(join(home, ".ans", "server-token")), false);
       },
     );

@@ -30,7 +30,7 @@ import {
 import { resolveDbPath } from "@anysearch-cli/kernel";
 import { crashedEntry, type DiagEntry } from "../../diagnostics";
 import { BACKFILL_COMMAND } from "../memory";
-import { readPublishedServerUrl, readServerToken } from "@anysearch-cli/store/local-service";
+import { DEFAULT_SERVER_URL, readServerRegistry, readServerToken } from "@anysearch-cli/store/local-service";
 import type { DbPathState, DoctorContext } from "./context";
 
 type DataContext = Pick<DoctorContext, "env" | "repair"> & {
@@ -344,16 +344,23 @@ async function pluginServiceRow(ctx: DataContext): Promise<DiagEntry> {
       detail: "还没有安装令牌（常驻插件服务没运行过）；需要项目索引回退时手动启动 ans-plugin-server",
     };
   }
-  const url = readPublishedServerUrl(ctx.env).replace(/\/+$/, "");
+  // Design: 配到的地址分三种来源：显式 ANS_SERVER_URL、注册表里的已发布地址，
+  // 都没有时不把默认 33333 冒充成「已发布地址」——离线行只说没有已发布地址，
+  // --live 才按默认地址去探。
+  const explicitUrl = ctx.env.ANS_SERVER_URL?.trim().replace(/\/+$/, "") || null;
+  const publishedUrl = explicitUrl ?? readServerRegistry(ctx.env)?.url ?? null;
   if (!ctx.live) {
     return {
       layer: "data",
       name: "常驻插件服务",
       state: "unchecked",
       mode: "offline",
-      detail: `已发布地址 ${url}；常驻插件服务要手动启动；加 --live 才带令牌探 /health`,
+      detail: publishedUrl
+        ? `${explicitUrl ? "ANS_SERVER_URL 指向" : "已发布地址"} ${publishedUrl}；常驻插件服务要手动启动；加 --live 才带令牌探 /health`
+        : "有安装令牌，但没有已发布地址（注册表里没有记录）；常驻插件服务要手动启动；加 --live 才带令牌探 /health",
     };
   }
+  const url = publishedUrl ?? DEFAULT_SERVER_URL;
   let response: Response;
   try {
     response = await fetch(url + "/health", {
@@ -417,7 +424,9 @@ async function pluginServiceRow(ctx: DataContext): Promise<DiagEntry> {
     name: "常驻插件服务",
     state: "ready",
     mode: "live",
-    detail: `插件服务在 ${url} 响应（/health 200）`,
+    detail: publishedUrl
+      ? `插件服务在 ${url} 响应（/health 200）`
+      : `插件服务在默认地址 ${url} 响应（/health 200；注册表里没有记录）`,
   };
 }
 

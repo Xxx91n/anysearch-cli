@@ -95,14 +95,7 @@ test("rejects unknown flags and subcommands", () => {
 });
 
 test("accepts the read-only status subcommand alone and rejects serve flags after it", () => {
-  assert.deepEqual(ok(["status"]), {
-    command: "status",
-    transport: "stdio",
-    port: 3001,
-    portSpecified: false,
-    daemon: false,
-    help: false,
-  });
+  assert.deepEqual(ok(["status"]), { command: "status" });
   fails(["status", "--port", "3001"], /unknown argument: --port/);
   fails(["status", "--daemon"], /unknown argument: --daemon/);
   fails(["status", "--help"], /unknown argument: --help/);

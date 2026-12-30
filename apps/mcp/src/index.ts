@@ -99,14 +99,14 @@ async function entry(): Promise<void> {
       return;
     }
     const options = parsed.options;
-    if (options.help) {
-      process.stderr.write(MCP_USAGE);
-      process.exitCode = 0;
-      return;
-    }
     if (options.command === "status") {
       // Read-only diagnostic: no process record, no DB write, no token mint.
       process.exitCode = await runMcpStatus({ env: process.env });
+      return;
+    }
+    if (options.help) {
+      process.stderr.write(MCP_USAGE);
+      process.exitCode = 0;
       return;
     }
 

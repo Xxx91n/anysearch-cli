@@ -13,18 +13,18 @@ import { parseDecimalInt } from "@anysearch-cli/retriever/num";
 
 export type McpTransport = "stdio" | "http";
 
-export type McpCommand = "serve" | "status";
-
-export interface McpOptions {
-  command: McpCommand;
-  transport: McpTransport;
-  port: number;
-  /** True when the operator passed `--port`; the default port may fall back. */
-  portSpecified: boolean;
-  /** Shared HTTP daemon mode (implies `transport: "http"`). */
-  daemon: boolean;
-  help: boolean;
-}
+export type McpOptions =
+  | {
+    command: "serve";
+    transport: McpTransport;
+    port: number;
+    /** True when the operator passed `--port`; the default port may fall back. */
+    portSpecified: boolean;
+    /** Shared HTTP daemon mode (implies `transport: "http"`). */
+    daemon: boolean;
+    help: boolean;
+  }
+  | { command: "status" };
 
 export type McpArgsResult =
   | { ok: true; options: McpOptions }
@@ -45,17 +45,7 @@ export function parseMcpArgs(argv: readonly string[]): McpArgsResult {
   if (argv[0] === "status") {
     const extra = argv[1];
     if (extra !== undefined) return { ok: false, error: "unknown argument: " + extra };
-    return {
-      ok: true,
-      options: {
-        command: "status",
-        transport: "stdio",
-        port: 3001,
-        portSpecified: false,
-        daemon: false,
-        help: false,
-      },
-    };
+    return { ok: true, options: { command: "status" } };
   }
   let transport: McpTransport = "stdio";
   let transportSet = false;

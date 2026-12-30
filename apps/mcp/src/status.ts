@@ -103,10 +103,11 @@ async function probeHealth(
   timeoutMs: number,
 ): Promise<StatusHealth> {
   const token = probeToken(env);
+  if (!token) return { ok: false, reason: "没有可用的令牌，没探" };
   let response: Response;
   try {
     response = await fetch(entry.url.replace(/\/+$/, "") + "/health", {
-      ...(token ? { headers: { Authorization: "Bearer " + token } } : {}),
+      headers: { Authorization: "Bearer " + token },
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {
@@ -114,12 +115,7 @@ async function probeHealth(
   }
   if (response.status === 401 || response.status === 403) {
     try { await response.body?.cancel(); } catch { /* already closed */ }
-    return {
-      ok: false,
-      reason: token
-        ? "HTTP " + response.status + "：令牌被拒"
-        : "HTTP " + response.status + "：本机没有可用的令牌",
-    };
+    return { ok: false, reason: "HTTP " + response.status + "：令牌被拒" };
   }
   if (!response.ok) {
     try { await response.body?.cancel(); } catch { /* already closed */ }

@@ -235,6 +235,21 @@ test("produceData：有安装令牌和已发布地址、没 --live 时常驻插�
   });
 });
 
+test("produceData：有安装令牌但注册表里没有已发布地址时，不把默认地址说成已发布", async () => {
+  await withRoot(async (root) => {
+    mkdirSync(join(root, ".ans"), { recursive: true });
+    writeFileSync(join(root, ".ans", "server-token"), "token-only\n", "utf8");
+
+    const entries = await produceData({ env: envAt(root), repair: {} });
+
+    const row = entries.find((entry) => entry.name === "常驻插件服务");
+    assert.equal(row?.state, "unchecked");
+    assert.equal(row?.mode, "offline");
+    assert.match(row?.detail ?? "", /没有已发布地址/);
+    assert.doesNotMatch(row?.detail ?? "", /已发布地址 http/);
+  });
+});
+
 test("produceData --live：常驻插件服务带令牌探 /health，200 报可用，401/500 报失败", async () => {
   await withRoot(async (root) => {
     await withPluginServer((_req, res) => {
