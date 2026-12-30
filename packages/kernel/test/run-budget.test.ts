@@ -14,7 +14,7 @@ import assert from "node:assert/strict";
 import type { BudgetCaps } from "@anysearch-cli/store";
 import type { BudgetLedgerPort } from "../src/ports";
 import { emptyUsageTotals, type UsageTotals } from "../src/usage";
-import { RunBudgetCycle, resolveTokenReserve, settleStreamUsage, type BudgetForm } from "../src/run-budget";
+import { RunBudgetCycle, pendingLateSettlements, resolveTokenReserve, settleStreamUsage, type BudgetForm } from "../src/run-budget";
 
 interface TokenWrite { reserved: number; actual: number }
 interface CallWrite { reserved: number; actual: number }
@@ -271,6 +271,7 @@ test("drainLateSettlement keeps a still-running tail pending for the next caller
   const ledger = new FakeLedger();
   const budget = cycle(ledger);
   const run = usage(800);
+  const beforePending = pendingLateSettlements();
 
   budget.reserveRun(estimate(1000, 500));
   let releasePrompt: () => void = () => {};
@@ -279,12 +280,15 @@ test("drainLateSettlement keeps a still-running tail pending for the next caller
     run,
     compaction: noUsage(),
   }));
+  assert.equal(pendingLateSettlements(), beforePending + 1, "the late tail is process activity while pending");
 
   assert.equal(await budget.drainLateSettlement(1), "still-running");
+  assert.equal(pendingLateSettlements(), beforePending + 1, "a window that closes first keeps it pending");
   run.totalTokens = 900;
   releasePrompt();
   // The reference survived the expired window, so the delta still lands here.
   assert.equal(await budget.drainLateSettlement(1000), "settled");
+  assert.equal(pendingLateSettlements(), beforePending, "a settled tail is no longer activity");
   assert.deepEqual(ledger.tokenWrites, [
     { reserved: 1500, actual: 800 },
     { reserved: 0, actual: 100 },

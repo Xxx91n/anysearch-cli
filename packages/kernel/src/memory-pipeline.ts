@@ -815,6 +815,14 @@ function lastAnchorOfType<T extends { anchorType: string }>(anchors: T[], anchor
   return found;
 }
 
+/** 所有 MemoryPipeline 还在跑的后台写入数，daemon 用它判断空闲。 */
+let processPendingWrites = 0;
+
+/** 本进程在途的后台记忆写入数。 */
+export function pendingMemoryWrites(): number {
+  return processPendingWrites;
+}
+
 export class MemoryPipeline {
   private deps: MemoryPipelineDeps;
   // rag adapter registry (#35): domain.rag.adapter -> adapter, resolved per
@@ -1861,8 +1869,11 @@ export class MemoryPipeline {
 
   /** Register a background write so flush() can wait for it. */
   private track(p: Promise<unknown>): void {
-    this.pendingWrites.add(p);
-    const done = () => { this.pendingWrites.delete(p); };
+    if (!this.pendingWrites.has(p)) {
+      this.pendingWrites.add(p);
+      processPendingWrites += 1;
+    }
+    const done = () => { if (this.pendingWrites.delete(p)) processPendingWrites -= 1; };
     p.then(done, done);
   }
 

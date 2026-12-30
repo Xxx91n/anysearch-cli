@@ -65,6 +65,13 @@ export interface DaemonHttpOptions {
   health: () => unknown;
   /** Receives unexpected request errors; the caller logs them with redaction. */
   onError?: (error: unknown) => void;
+  /**
+   * 空闲判定活动钩子：鉴权通过的 POST /mcp 在解析 body 前调用 begin()，
+   * 返回的 release 可重复调用。
+   */
+  activity?: {
+    begin(): () => void;
+  };
 }
 
 /**
@@ -105,9 +112,13 @@ export function createHttpApp(
   daemon?: DaemonHttpOptions,
 ): Express {
   const app = express();
+  // 通过鉴权的 POST /mcp 从解析 body 前开始算活动，到 handler finally 里 await server.close() 结束；
+  // 没到 handler 的响应在 finish/close 时释放。403/401 从不计数。
+  const trackedRequests = new WeakMap<Response, { release: () => void; handled: boolean }>();
 
   if (daemon) {
     app.disable("x-powered-by");
+    const activity = daemon.activity;
     // Design: Host/Origin runs before auth (403-before-401) — a cross-site
     // caller never learns whether a token would pass. CORS reflects a loopback
     // Origin only, never "*"; OPTIONS answers before auth so a browser
@@ -140,6 +151,32 @@ export function createHttpApp(
       }
       next();
     });
+    // 鉴权通过的 POST /mcp 在解析 body 前就算活动，直到 handler finally 结束。
+    // 403/401 到不了这里，拿错 token 轮询不会拖住 daemon。
+    if (activity) {
+      app.use((req, res, next) => {
+        if (req.method === "POST" && /^\/mcp\/?$/i.test(req.path)) {
+          const rawRelease = activity.begin();
+          let released = false;
+          const releaseOnce = (): void => {
+            if (released) return;
+            released = true;
+            rawRelease();
+          };
+          const tracked = { release: releaseOnce, handled: false };
+          const releaseIfUnhandled = (): void => {
+            if (tracked.handled || released) return;
+            res.off("finish", releaseIfUnhandled);
+            res.off("close", releaseIfUnhandled);
+            releaseOnce();
+          };
+          trackedRequests.set(res, tracked);
+          res.once("finish", releaseIfUnhandled);
+          res.once("close", releaseIfUnhandled);
+        }
+        next();
+      });
+    }
     // Reject non-JSON bodies before parsing and only route JSON media types
     // through the 1 MiB parser.
     app.use((req, res, next) => {
@@ -171,6 +208,9 @@ export function createHttpApp(
   }
 
   app.post("/mcp", async (req, res) => {
+    // handler 接管后只在 finally 释放活动（await server.close() 之后），不在响应 finish 时释放。
+    const tracked = trackedRequests.get(res);
+    if (tracked) tracked.handled = true;
     // stateless factory pattern: a fresh server per request, sharing the
     // startup engine and process-level tool state (#112, #210).
     // #209: stateless Streamable HTTP cancellation is signalled by closing the
@@ -223,9 +263,13 @@ export function createHttpApp(
     } finally {
       req.off("aborted", abortIfDisconnected);
       res.off("close", abortIfDisconnected);
-      // release the per-request server's listeners on EVERY path; the shared
-      // engine stays open for the next request (#112 — no per-request growth).
-      if (server) await server.close();
+      try {
+        // release the per-request server's listeners on EVERY path; the shared
+        // engine stays open for the next request (#112 — no per-request growth).
+        if (server) await server.close();
+      } finally {
+        trackedRequests.get(res)?.release();
+      }
     }
   });
 

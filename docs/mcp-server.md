@@ -58,7 +58,8 @@ different selection needs a new process (see below).
 
 `--daemon` (or `ans mcp --daemon`) starts one shared HTTP daemon for the
 resolution of the Active Domain. It implies `--transport http`, binds
-`127.0.0.1` only, and stays up until its process is stopped.
+`127.0.0.1` only, and exits on its own after `ANS_MCP_IDLE_MS` of inactivity
+(Phase 2a default `0`: disabled) or when its process is stopped.
 
 - **Discovery** — the daemon writes `~/.ans/mcp/<domain>.json` with
   `{ version: 1, url, pid, startedAt, buildId, domain, host, instanceId }`
@@ -1022,6 +1023,7 @@ file's definition and protection, `docs/ans-layout.md` its position.
 | `ANYSEARCH_ENDPOINT` | anysearch adapter | Upstream MCP endpoint override (default `https://api.anysearch.com/mcp`). A value ending in `/v1/search` is rewritten to `<base>/mcp` once per process with a stderr warning. Snapshotted at startup. |
 | `ANS_MCP_KEY` | HTTP transport | Standalone: when set, every HTTP request must send `Authorization: Bearer <key>`; unset leaves HTTP unauthenticated (still bound to `127.0.0.1`). Shared daemon: trimmed non-empty value is the only accepted bearer (strictly overrides the install token); blank counts as unset. Wrong/missing tokens return 401 with `{error:{code:-32001, message:"Unauthorized"}}` (an error object, not a full JSON-RPC response). |
 | `ANS_MCP_SERVER_REGISTRY` | shared daemon discovery | Test override naming the discovery file directly instead of `~/.ans/mcp/<domain>.json`. |
+| `ANS_MCP_IDLE_MS` | shared daemon (`--daemon`) | Idle-exit window in milliseconds. `0` (the Phase 2a default) disables; blank means unset; bad, negative, non-integer, NaN, Infinity or out-of-range values fall back to the default with one stderr warning. In-flight `/mcp` requests, in-process MCP tasks and pending memory writes count as activity; `/health` does not reset the countdown; a pending late settlement gets one idle cycle of grace; a closed `upgrade_gate` or pause record keeps the daemon alive. Exit order: stop timer → close server → clear our own discovery record → confirm active=0 → end the process record → run teardown → release the singleton lock → exit 0. |
 | `ANS_SERVER_URL` / `ANS_SERVER_TOKEN` | plugin server client and daemon token | Address and bearer token of the local plugin server; `ANS_SERVER_TOKEN` is also the daemon token fallback between `ANS_MCP_KEY` and `~/.ans/server-token`. When unset, MCP reads the address published in `~/.ans/server.json` and the token in `~/.ans/server-token` (`%USERPROFILE%` on Windows), then falls back to `http://127.0.0.1:33333`. No token means no server has run for this installation; the fallback then reports itself unavailable. |
 | `ANS_URL_ALLOWLIST` + `ANS_ALLOW_ENV_OVERRIDE` | engine URL gate | Dev-only append-only allowlist override: a comma-separated host list, applied only when `ANS_ALLOW_ENV_OVERRIDE` is `1`/`true` (`0`/`false`/empty keeps it off; any other value makes the policy deny by default when it resolves). Domain TOML `urlAllowlist`/`urlDenylist` remain authoritative, and deny has no env override. Read once at engine construction; a changed value needs a restart. |
 | `ANS_LLM_PROVIDER` + `ANS_LLM_MODEL` | `ans_chat`, `research_web` next question | Required for `ans_chat`: missing either makes the call an error result. For `research_web` they are optional — without them (or a key) the call simply stops after round 1. |

@@ -83,6 +83,14 @@ interface BillingScope {
   id: string;
 }
 
+/** 晚结算还在写的 run 集合；daemon 给它留一个空闲周期再退。 */
+const cyclesWithPendingLateSettlement = new Set<RunBudgetCycle>();
+
+/** 本进程还在等晚结算的 run 数。 */
+export function pendingLateSettlements(): number {
+  return cyclesWithPendingLateSettlement.size;
+}
+
 /**
  * One run's budget books. Created at the run boundary, settled at the end, and
  * kept afterwards only so a host can drain the late write it scheduled.
@@ -345,7 +353,7 @@ export class RunBudgetCycle {
     const clearIfStillOurs = (): void => {
       if (this.lateSettlement !== pending) return;
       this.lateSettlement = undefined;
-      this.latePending = false;
+      this.finishLateWrite();
       // The failure was reported by the call that got here; a second drain must
       // not repeat it, or the book would never be pruned.
       this.lateWriteFailed = false;
@@ -376,6 +384,7 @@ export class RunBudgetCycle {
   private scheduleLate(prompt: Promise<unknown>, readUsage: () => UsageBooks): void {
     this.lateWriteFailed = false;
     this.latePending = true;
+    cyclesWithPendingLateSettlement.add(this);
     const settleDelta = (): void => {
       const usage = readUsage();
       const tokensOk = this.settleTokenDelta(usage.run.totalTokens + usage.compaction.totalTokens);
@@ -389,11 +398,17 @@ export class RunBudgetCycle {
     this.lateSettlement = prompt.then(settleDelta, settleDelta).then(
       // The write landed: a host that never drains must still see it as done,
       // or this run's books would be kept forever.
-      () => { this.latePending = false; },
+      () => { this.finishLateWrite(); },
       // settleDelta does not throw; this keeps a surprise rejection from becoming
       // an unhandled one in a host that never drains.
-      () => { this.lateWriteFailed = true; this.latePending = false; },
+      () => { this.lateWriteFailed = true; this.finishLateWrite(); },
     );
+  }
+
+  /** 晚结算写完就把这个 run 从全局 pending 集合里移走。 */
+  private finishLateWrite(): void {
+    this.latePending = false;
+    cyclesWithPendingLateSettlement.delete(this);
   }
 
   /**

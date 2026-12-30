@@ -12,6 +12,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { isBudgetStopReason } from "@anysearch-cli/kernel";
 import { AdmissionClosedError, type RegisteredTask, type TaskRegistry } from "@anysearch-cli/store";
 import { createWarnOnce } from "./stderr.js";
+import { notifyIdleActivity } from "./idle-exit.js";
 import type { ToolEngine } from "./tools/engine-port.js";
 
 /** The task this MCP tool call runs under. Read via `currentMcpTask()`. */
@@ -54,6 +55,14 @@ interface Tracking {
 }
 
 const storage = new AsyncLocalStorage<McpTaskIdentity>();
+
+/** 进程级在途 MCP 工具调用数，daemon 用它判断是否空闲。 */
+let inFlightTasks = 0;
+
+/** 本进程还在跑的 MCP 工具调用数。 */
+export function inFlightMcpTaskCount(): number {
+  return inFlightTasks;
+}
 
 export function currentMcpTask(): McpTaskIdentity | undefined {
   // No optional chain on purpose: `storage` is a module constant, so the only
@@ -270,36 +279,44 @@ export async function withMcpTask<R>(
   // open object), so the refusal result is cast the same way attachCloseout
   // casts its spread — the shape is ours, the generic is the caller's.
   if (tracking.refusal) return refusalResult(toolName, tracking.refusal) as unknown as R;
-  const identity = tracking.identity;
-  let result: R;
+  // 在途任务期间重置 daemon 的空闲倒计时。
+  inFlightTasks += 1;
+  notifyIdleActivity();
   try {
-    result = identity ? await storage.run(identity, handler) : await handler();
-  } catch (e) {
-    // A throw anywhere in the handler — the run itself or its late work — ends
-    // the task as failed, because that is what the caller sees: the SDK turns an
-    // uncaught throw into an error result. The run's own usage was already
-    // settled on the way out, so exit 1 is about the failed CALL, not lost spend.
-    tracking.finish(1);
-    throw e;
-  }
-  let verdict: ResultVerdict;
-  try {
-    verdict = readVerdict(result);
-  } catch {
-    // An unreadable result is treated as a failed call: the row records exit 1
-    // and the caller still gets the handler's own result unchanged.
-    tracking.finish(1);
-    return result;
-  }
-  // An interrupted answer is not a completed task — the run stopped before its
-  // final answer, so the record carries exit 1 even though the tool result is
-  // not an error (#211 keeps the handle and reports unknown usage).
-  const exitCode = verdict.isError || verdict.interrupted ? 1 : 0;
-  const wroteEnd = tracking.finish(exitCode);
-  if (!identity) return result;
-  try {
-    return attachCloseout(result, identity, verdict, wroteEnd, exitCode);
-  } catch {
-    return result;
+    const identity = tracking.identity;
+    let result: R;
+    try {
+      result = identity ? await storage.run(identity, handler) : await handler();
+    } catch (e) {
+      // A throw anywhere in the handler — the run itself or its late work — ends
+      // the task as failed, because that is what the caller sees: the SDK turns an
+      // uncaught throw into an error result. The run's own usage was already
+      // settled on the way out, so exit 1 is about the failed CALL, not lost spend.
+      tracking.finish(1);
+      throw e;
+    }
+    let verdict: ResultVerdict;
+    try {
+      verdict = readVerdict(result);
+    } catch {
+      // An unreadable result is treated as a failed call: the row records exit 1
+      // and the caller still gets the handler's own result unchanged.
+      tracking.finish(1);
+      return result;
+    }
+    // An interrupted answer is not a completed task — the run stopped before its
+    // final answer, so the record carries exit 1 even though the tool result is
+    // not an error (#211 keeps the handle and reports unknown usage).
+    const exitCode = verdict.isError || verdict.interrupted ? 1 : 0;
+    const wroteEnd = tracking.finish(exitCode);
+    if (!identity) return result;
+    try {
+      return attachCloseout(result, identity, verdict, wroteEnd, exitCode);
+    } catch {
+      return result;
+    }
+  } finally {
+    inFlightTasks -= 1;
+    notifyIdleActivity();
   }
 }

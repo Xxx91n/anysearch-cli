@@ -15,6 +15,8 @@ import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildId, findRepoCheckoutRoot, readBuildInfo, type BuildInfo } from "@anysearch-cli/store";
+import type { BuildStamp } from "@anysearch-cli/store/upgrade-pause";
+export type { BuildStamp };
 
 /** 这份安装从哪来的。 */
 export type InstallSource =
@@ -22,16 +24,6 @@ export type InstallSource =
   | "checkout"
   /** 装出来的包（npm i -g / npx 之类）。 */
   | "package";
-
-/** 一次版本的三句话：标识、版本号、commit。缺的部分留 null，不补。 */
-export interface BuildStamp {
-  /** `0.2.0+cbefccab`；这份构建没打标就是 null。 */
-  buildId: string | null;
-  version: string | null;
-  commit: string | null;
-  /** 构建时间；这份构建没记就是 null。 */
-  builtAt: string | null;
-}
 
 export interface ProductIdentity {
   /** 包根目录（含 package.json 和 dist/ 的那一层）。 */
