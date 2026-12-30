@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { stripComments } from "../../scripts/strip-comments.mjs";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const HOST_ROOTS = ["apps/cli/src", "apps/mcp/src"];
@@ -34,6 +35,33 @@ function repoPath(file) {
 
 function lineAt(text, index) {
   return text.slice(0, index).split("\n").length;
+}
+
+function braceBlock(text, open) {
+  if (open < 0) return "";
+  let depth = 0;
+  let quote = null;
+  for (let i = open; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === "\\") { i++; continue; }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") { quote = ch; continue; }
+    if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) return text.slice(open, i + 1);
+    }
+  }
+  return "";
+}
+
+function functionBody(text, name) {
+  const start = text.search(new RegExp(`export\\s+async\\s+function\\s+${name}\\b`));
+  if (start < 0) return "";
+  return braceBlock(text, text.indexOf("{", start));
 }
 
 /** Named specifiers as strings (`type`/`as` stripped), shared by imports and re-exports. */
@@ -202,9 +230,28 @@ test("the scan really sees both host trees and their allowed imports", () => {
     kernelImports.get("apps/cli/src/db.ts")?.includes("createEngineForActiveDomain"),
     "the CLI engine shell wraps createEngineForActiveDomain",
   );
+  const stripOptions = { maskRegex: true };
+  const entryServerText = stripComments(readFileSync(join(repoRoot, "apps/mcp/src/entry-server.ts"), "utf8"), stripOptions);
+  const runServer = functionBody(entryServerText, "runServer");
+  assert.notEqual(runServer, "", "runServer exists");
+  const drainStart = runServer.search(/registerExitDrain\s*\(\s*\{/);
+  const drainCall = braceBlock(runServer, drainStart >= 0 ? runServer.indexOf("{", drainStart) : -1);
+  assert.match(drainCall, /getRecord\s*:\s*\(\)\s*=>\s*processRecord\b/, "getRecord binds to this process record");
   assert.match(
-    readFileSync(join(repoRoot, "apps/mcp/src/index.ts"), "utf8"),
-    /\bregisterExitDrain\s*\(\s*\{/,
-    "the MCP entry wires its exit paths through registerExitDrain",
+    drainCall,
+    /reRaise\s*:\s*\(signal\)\s*=>\s*\{[\s\S]*?process\.kill\(process\.pid,\s*signal\)/,
+    "signal re-raising is handed to the exit drain",
   );
+  const tryMatch = runServer.match(/try\s*\{/);
+  const tryBlock = braceBlock(runServer, tryMatch ? tryMatch.index + tryMatch[0].length - 1 : -1);
+  assert.match(tryBlock, /registerExitDrain\s*\(/, "exit drain registers inside try");
+  assert.match(runServer, /await\s+main\(options\)/, "runServer runs main(options)");
+  const entryText = stripComments(readFileSync(join(repoRoot, "apps/mcp/src/index.ts"), "utf8"), stripOptions);
+  const bridgeBranch = entryText.search(/if\s*\(\s*options\.bridge\s*\)/);
+  const bridgeOpen = bridgeBranch >= 0 ? entryText.indexOf("{", bridgeBranch) : -1;
+  const bridgeBlock = braceBlock(entryText, bridgeOpen);
+  assert.match(bridgeBlock, /import\s*\(\s*["']\.\/bridge\/index\.js["']\s*\)/, "the bridge is loaded in the --bridge branch");
+  assert.match(bridgeBlock, /^\s*return\b/m, "the --bridge branch returns before falling through");
+  const entryImport = entryText.search(/import\s*\(\s*["']\.\/entry-server\.js["']\s*\)/);
+  assert.ok(entryImport > bridgeOpen + bridgeBlock.length, "entry-server is imported after the bridge branch");
 });

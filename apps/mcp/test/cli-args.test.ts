@@ -24,6 +24,7 @@ test("defaults to stdio on port 3001", () => {
     port: 3001,
     portSpecified: false,
     daemon: false,
+    bridge: false,
     help: false,
   });
 });
@@ -44,6 +45,7 @@ test("--daemon implies http and keeps an explicit port marker", () => {
     port: 3001,
     portSpecified: false,
     daemon: true,
+    bridge: false,
     help: false,
   });
   const explicit = ok(["--daemon", "--transport", "http", "--port", "4000"]);
@@ -104,11 +106,22 @@ test("accepts the read-only status subcommand alone and rejects serve flags afte
   fails(["--daemon", "status"], /unknown argument: status/);
 });
 
-test("rejects reserved mode flags and conflicting combinations", () => {
-  fails(["--bridge"], /--bridge is not available yet/);
-  fails(["--bridge", "--port", "3001"], /--bridge is not available yet/);
+test("accepts --bridge as the thin stdio bridge mode", () => {
+  const options = ok(["--bridge"]);
+  assert.equal(options.bridge, true);
+  assert.equal(options.transport, "stdio");
+  assert.equal(options.daemon, false);
+  assert.equal(ok(["--bridge", "--help"]).bridge, true);
+});
 
+test("rejects conflicting mode combinations", () => {
+  fails(["--bridge", "--port", "3001"], /--bridge does not take --port/);
+  fails(["--bridge", "--port", "abc"], /--bridge does not take --port/);
+  fails(["--port", "3001", "--bridge"], /--bridge does not take --port/);
+  fails(["--port", "abc", "--bridge"], /--port must be an integer between 1 and 65535/);
   fails(["--bridge", "--transport", "http"], /--bridge cannot be combined/);
+  fails(["--transport", "http", "--bridge"], /--bridge cannot be combined/);
+  fails(["--transport", "--bridge"], /invalid --transport value: --bridge/);
   fails(["--transport", "stdio", "--bridge"], /--bridge cannot be combined/);
   fails(["--bridge", "--daemon"], /--bridge cannot be combined/);
   fails(["--daemon", "--bridge"], /--bridge cannot be combined/);

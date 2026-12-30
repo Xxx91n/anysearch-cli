@@ -38,9 +38,11 @@ import { evalIntegrityCheck, SHIP_OVERRIDE_REASON_CODES } from "./eval-integrity
 import { GOLDEN_FILE, goldenShapeProblems, isLiveScope } from "./golden-shape.mjs";
 import { checkQuarantineRatchet } from "./quarantine-ratchet.mjs";
 import { discoverAllLocalActions, classifyLocalUsesRef, resolveYaml } from "./check-workflows.mjs";
-// stripComments is not a full tokenizer; the three files read here contain no
-// regex literal after a keyword, so its blind spot does not apply.
+// stripComments is a heuristic, not a full tokenizer; it handles common
+// keyword regex literals but not every JS edge.
 import { stripComments } from "./strip-comments.mjs";
+import { checkBridgeStdoutTree } from "./bridge-stdout-check.mjs";
+import { isWithinRoot } from "./repo-path.mjs";
 import { dshPlaneMissing } from "./dsh-plane-anchors.mjs";
 import { LANES } from "./ci-changes.mjs";
 import { ansDbPath } from "./ans-home.mjs";
@@ -264,39 +266,104 @@ function stepStaticAssertions() {
   }
   report("pass", `tool registry wires ${tools.length} ans_* tools`);
 
-  // 1d.: stdout purity — apps/mcp/src + packages/kernel/src must
-  // not call console.* / process.stdout.* (server stdio purity contract).
-  // Plugin hooks legitimately write stdout (host contract); they are out of scope.
-  // `ans mcp status` prints its report to stdout in status mode; allow that
-  // one literal exactly once in status.ts, so any extra write still fails.
+  // 1d: stdout purity — apps/mcp/src (except apps/mcp/src/bridge) and
+  // packages/kernel/src must not write stdout. Plugin hooks write stdout by
+  // contract; status.ts prints its report once. The bridge is checked below.
   const stdoutAllowed = new Map([["apps/mcp/src/status.ts", "process.stdout.write(text)"]]);
+  const BRIDGE_DIR = "apps/mcp/src/bridge";
+  const SOURCE_EXTS = /\.(ts|mts|cts)$/;
+  const relPath = (p) => path.relative(ROOT, p).split(path.sep).join("/");
+  let rootReal = path.resolve(ROOT);
+  try {
+    rootReal = fs.realpathSync(ROOT);
+  } catch {
+    // Walk with the resolved path when ROOT cannot be canonicalized.
+  }
+  const walkSourceFiles = (abs, onError) => {
+    const files = [];
+    const stack = [abs];
+    const seen = new Set();
+    while (stack.length) {
+      const cur = stack.pop();
+      let real;
+      try {
+        real = fs.realpathSync(cur);
+      } catch (error) {
+        onError(`${relPath(cur)} — cannot resolve directory: ${error.message}`);
+        continue;
+      }
+      if (!isWithinRoot(rootReal, real)) {
+        onError(`${relPath(cur)} — symlink points outside the repository`);
+        continue;
+      }
+      if (seen.has(real)) continue;
+      seen.add(real);
+      let entries;
+      try {
+        entries = fs.readdirSync(cur, { withFileTypes: true });
+      } catch (error) {
+        onError(`${relPath(cur)} — cannot read directory: ${error.message}`);
+        continue;
+      }
+      for (const e of entries) {
+        const p = path.join(cur, e.name);
+        let isDir = e.isDirectory();
+        let isFile = e.isFile();
+        if (e.isSymbolicLink()) {
+          try {
+            const target = fs.statSync(p);
+            isDir = target.isDirectory();
+            isFile = target.isFile();
+          } catch (error) {
+            onError(`${relPath(p)} — broken symlink: ${error.message}`);
+            continue;
+          }
+        }
+        if (isDir) stack.push(p);
+        else if (isFile && SOURCE_EXTS.test(e.name)) files.push(p);
+      }
+    }
+    return files;
+  };
   const dirty = [];
   for (const dir of ["apps/mcp/src", "packages/kernel/src"]) {
     const abs = path.join(ROOT, dir);
     if (!fs.existsSync(abs)) continue;
-    const stack = [abs];
-    while (stack.length) {
-      const cur = stack.pop();
-      for (const e of fs.readdirSync(cur, { withFileTypes: true })) {
-        const p = path.join(cur, e.name);
-        if (e.isDirectory()) stack.push(p);
-        else if (/\.(ts|mts|cts)$/.test(e.name)) {
-          const rel = path.relative(ROOT, p).split(path.sep).join("/");
-          let src = fs.readFileSync(p, "utf8");
-          const allowed = stdoutAllowed.get(rel);
-          if (allowed) {
-            const parts = src.split(allowed);
-            if (parts.length > 2) dirty.push(`${rel} — allowed stdout literal repeated`);
-            src = parts.join("");
-          }
-          const re = /(console\.(log|info|warn|error)|process\.stdout\.(write|dir))\b/g;
-          let m;
-          while ((m = re.exec(src))) {
-            dirty.push(`${rel} — ${m[0]}`);
-          }
-        }
+    const walkErrors = [];
+    for (const p of walkSourceFiles(abs, (message) => walkErrors.push(message))) {
+      const rel = relPath(p);
+      if (rel.startsWith(BRIDGE_DIR + "/")) continue;
+      let realFile;
+      try {
+        realFile = fs.realpathSync(p);
+      } catch (error) {
+        dirty.push(`${rel} — cannot resolve file: ${error.message}`);
+        continue;
+      }
+      if (!isWithinRoot(rootReal, realFile)) {
+        dirty.push(`${rel} — symlink points outside the repository`);
+        continue;
+      }
+      let src;
+      try {
+        src = fs.readFileSync(realFile, "utf8");
+      } catch (error) {
+        dirty.push(`${rel} — cannot read file: ${error.message}`);
+        continue;
+      }
+      const allowed = stdoutAllowed.get(rel);
+      if (allowed) {
+        const parts = src.split(allowed);
+        if (parts.length > 2) dirty.push(`${rel} — allowed stdout literal repeated`);
+        src = parts.join("");
+      }
+      const re = /(console\.(log|info|warn|error)|process\.stdout\.(write|dir))\b/g;
+      let m;
+      while ((m = re.exec(src))) {
+        dirty.push(`${rel} — ${m[0]}`);
       }
     }
+    for (const message of walkErrors) dirty.push(message);
   }
   if (dirty.length) {
     fail(
@@ -305,7 +372,23 @@ function stepStaticAssertions() {
       "Use process.stderr.write / console.error redirected to stderr."
     );
   }
-  report("pass", "no console.log | stdout.write in apps/mcp/src + packages/kernel/src");
+  report("pass", "no console.log | stdout.write in apps/mcp/src (excluding bridge) + packages/kernel/src");
+
+  // 1d-bridge: the bridge may write stdout only as JSON-RPC frames.
+  {
+    const bridgeCheck = checkBridgeStdoutTree(ROOT, BRIDGE_DIR);
+    if (bridgeCheck.violations.length) {
+      fail(
+        `bridge stdout purity violation:\n  - ${bridgeCheck.violations.join("\n  - ")}\n` +
+        "the bridge writes JSON-RPC frames only on stdout; use process.stderr.write for logs."
+      );
+    } else {
+      report(
+        "pass",
+        `bridge stdout writes JSON-RPC frames only (${bridgeCheck.writeSites} write site${bridgeCheck.writeSites === 1 ? "" : "s"})`,
+      );
+    }
+  }
 
   // Design: source-text occurrence counts are not gate assertions — the same
   // count can land on one schema while another stays open. The real per-tool

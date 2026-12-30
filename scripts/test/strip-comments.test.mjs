@@ -25,3 +25,41 @@ test("keeps // inside a regex literal from opening a comment", () => {
 test("does not enter regex state for division", () => {
   assert.equal(stripComments("const a = b / c; // note"), "const a = b / c; ");
 });
+
+test("treats a regex literal after a keyword as regex, not division", () => {
+  assert.equal(stripComments("return /a\\/\\/b/; // note"), "return /a\\/\\/b/; ");
+});
+
+test("treats a property named like a keyword as division", () => {
+  assert.equal(stripComments("const a = obj.return / 2; // note"), "const a = obj.return / 2; ");
+});
+
+test("maskRegex hides regex bodies from brace scanners", () => {
+  const out = stripComments('const r = /}/; const q = /"/; // note', { maskRegex: true });
+  assert.equal(out.includes("}"), false);
+  assert.equal(out.includes('"'), false);
+  assert.equal(out.includes("//"), false);
+});
+
+test("maskRegex keeps same-line regex, division and comment boundaries", () => {
+  const out = stripComments('const a = /}/; const b = /\\//; const c = a / 2; // note', { maskRegex: true });
+  assert.equal(out.includes("}"), false);
+  assert.match(out, /const a = \/ {2};/);
+  assert.match(out, /const b = \/ {3};/);
+  assert.match(out, /const c = a \/ 2;/);
+  assert.equal(out.includes("// note"), false);
+  assert.equal(out.split("\n").length, 1);
+});
+
+test("maskRegex exits regex state at a newline", () => {
+  const out = stripComments("const a = /[\n/;\nconst b = 1; // note", { maskRegex: true });
+  assert.match(out, /const b = 1;/);
+  assert.equal(out.includes("// note"), false);
+  assert.equal(out.split("\n").length, 3);
+});
+
+test("regex newline exit forgets the previous token", () => {
+  const out = stripComments("return /a\n/}/; // note", { maskRegex: true });
+  assert.equal(out.includes("}"), false);
+  assert.equal(out.includes("// note"), false);
+});
