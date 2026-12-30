@@ -11,11 +11,11 @@
 //
 // Run: pnpm --filter @anysearch-cli/mcp test
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openTaskRegistry } from "@anysearch-cli/store";
-import { mcpBuildId, registerMcpProcess } from "../src/mcp-process";
+import { BUILD_INFO_SCHEMA, openTaskRegistry } from "@anysearch-cli/store";
+import { changedDiskBuildId, mcpBuildId, registerMcpProcess } from "../src/mcp-process";
 
 let passed = 0;
 let failed = 0;
@@ -60,16 +60,43 @@ function main(): void {
       check("1: 重复 end() 不抛", true);
     }
 
-    // ---- 3. 登记表坏了：warn 一句，服务照起 ----
+    // ---- 3. 磁盘构建对比：未知或坏文件不当 stale ----
+    {
+      const file = join(dir, "build-info.json");
+      const stamp = (version: string, commit: string) => JSON.stringify({
+        schema: BUILD_INFO_SCHEMA,
+        packageName: "@anysearch-cli/cli",
+        version,
+        commit,
+        dirty: false,
+        builtAt: "2026-12-30T00:00:00.000Z",
+      }) + "\n";
+      const exec = "0.4.0+aaaaaaaa";
+      writeFileSync(file, stamp("0.4.0", "aaaaaaaa"), "utf8");
+      check("3: same disk build is not stale", changedDiskBuildId(exec, file) === null);
+      writeFileSync(file, stamp("0.5.0", "bbbbbbbb"), "utf8");
+      check("3: a valid different disk build is stale",
+        changedDiskBuildId(exec, file) === "0.5.0+bbbbbbbb",
+        String(changedDiskBuildId(exec, file)));
+      check("3: executing side unknown is not stale", changedDiskBuildId(null, file) === null);
+      writeFileSync(file, "{not json", "utf8");
+      check("3: corrupt build-info is unknown, not stale", changedDiskBuildId(exec, file) === null);
+      writeFileSync(file, JSON.stringify({ schema: "other", version: "9.9.9", commit: "cccccccc" }), "utf8");
+      check("3: foreign schema is unknown, not stale", changedDiskBuildId(exec, file) === null);
+      rmSync(file, { force: true });
+      check("3: missing build-info is unknown, not stale", changedDiskBuildId(exec, file) === null);
+    }
+
+    // ---- 4. 登记表坏了：warn 一句，服务照起 ----
     {
       const warnings: string[] = [];
       // 把库路径指到一个目录上：打不开，也就登记不了。
       const record = registerMcpProcess(dir, (m) => { warnings.push(m); });
-      check("3: 打不开库时 warn 一句", warnings.length === 1, warnings.join(" / "));
-      check("3: warn 说清是没登记，不是服务失败",
+      check("4: 打不开库时 warn 一句", warnings.length === 1, warnings.join(" / "));
+      check("4: warn 说清是没登记，不是服务失败",
         warnings[0]!.includes("unrecorded"), warnings[0]);
       record.end();
-      check("3: 空句柄的 end() 不抛", true);
+      check("4: 空句柄的 end() 不抛", true);
     }
   } finally {
     try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* best effort */ }

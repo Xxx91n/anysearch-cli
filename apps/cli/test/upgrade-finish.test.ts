@@ -156,6 +156,18 @@ async function main(): Promise<void> {
         unrecorded.includes("server") && !pending.includes("server"), JSON.stringify(history[0]!));
       check("3: 报告里两条分开说", s.out.join("").includes("是不是旧版说不清"), s.out.join(""));
       check("3: 报告里说清本命令不重启进程", s.out.join("").includes("本命令不重启任何进程"), s.out.join(""));
+
+      // pendingReconnect 是 finish 当时那张快照：之后新冒出来的旧版进程不改它。
+      const finishSnapshot = JSON.stringify(history[0]!.pendingReconnect.map((e) => [e.entry, e.pid, e.build]));
+      const laterOld = resident.registerProcess({ entry: "mcp", build: OLD });
+      try {
+        const latest = readSwitchHistory(env)[0]!;
+        check("3: 之后新开的旧版入口不改 finish 时刻的快照",
+          JSON.stringify(latest.pendingReconnect.map((e) => [e.entry, e.pid, e.build])) === finishSnapshot,
+          JSON.stringify(latest.pendingReconnect));
+      } finally {
+        laterOld.end();
+      }
     }
 
     // ---- 4. 没有暂停记录：不给基准 ---------------------------------------
