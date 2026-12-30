@@ -95,7 +95,12 @@ export async function callServer(
     // the JSON.parse throw used to collapse that success into null.
     const text = await response.text();
     try {
-      return (text ? JSON.parse(text) : {}) as Record<string, unknown>;
+      const value: unknown = text ? JSON.parse(text) : {};
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        opts?.onMalformedBody?.();
+        return null;
+      }
+      return value as Record<string, unknown>;
     } catch {
       opts?.onMalformedBody?.();
       return null;

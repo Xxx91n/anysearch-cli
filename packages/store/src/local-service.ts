@@ -144,6 +144,11 @@ export function readMcpBearer(env: NodeJS.ProcessEnv = process.env): string | nu
   return explicitMcpBearer(env) ?? readServerToken(env);
 }
 
+/** True when ANS_MCP_KEY or ANS_SERVER_TOKEN provides the bearer (not the token file). */
+export function hasExplicitMcpBearer(env: NodeJS.ProcessEnv = process.env): boolean {
+  return explicitMcpBearer(env) !== null;
+}
+
 /** Read the published address without creating anything or contacting the server. */
 export function readPublishedServerUrl(env: NodeJS.ProcessEnv = process.env): string {
   const fromEnv = env.ANS_SERVER_URL?.trim();

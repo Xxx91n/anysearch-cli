@@ -11,6 +11,7 @@ export {
   resolveServerToken,
   readServerToken,
   readMcpBearer,
+  hasExplicitMcpBearer,
   readPublishedServerUrl,
   readServerRegistry,
   writeServerRegistry,

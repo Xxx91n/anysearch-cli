@@ -4,6 +4,7 @@ export {
   resolveServerToken,
   readServerToken,
   readMcpBearer,
+  hasExplicitMcpBearer,
   resolveServerEndpoint,
   resolveActiveDomain,
   readServerRegistry,

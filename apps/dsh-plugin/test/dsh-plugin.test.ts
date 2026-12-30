@@ -737,7 +737,10 @@ test('resolveMcpBaseUrl (#1131): ANS_MCP_URL > active-domain discovery > default
   assert.throws(() => resolveMcpBaseUrl({ ANS_MCP_URL: 'not a url' }), /not a valid URL/);
   assert.throws(() => resolveMcpBaseUrl({ ANS_MCP_URL: 'ftp://example.com' }), /http\(s\) URL/);
   assert.throws(() => resolveMcpBaseUrl({ ANS_MCP_URL: 'http://example.com' }), /https for non-loopback/);
+  assert.throws(() => resolveMcpBaseUrl({ ANS_MCP_URL: 'https://example.com/?a=1' }), /query, fragment or credentials/);
+  assert.throws(() => resolveMcpBaseUrl({ ANS_MCP_URL: 'https://user:pass@example.com' }), /query, fragment or credentials/);
   assert.equal(resolveMcpBaseUrl({ ANS_MCP_URL: 'https://example.com/' }), 'https://example.com');
+  assert.equal(resolveMcpBaseUrl({ ANS_MCP_URL: 'http://127.0.0.1:9999/base/' }), 'http://127.0.0.1:9999/base');
 });
 
 test('resolveMcpBearer (#1131): ANS_MCP_KEY > ANS_SERVER_TOKEN > token file, read-only', () => {
@@ -1005,7 +1008,7 @@ test('native execute (#1131): handshake cache keeps 8 LRU entries', async () => 
 test('native execute (#1131): HTTP failures surface their status and keep healthy channels', async () => {
   let initMode: 'ok' | 'malformed' = 'ok';
   let ackStatus = 500;
-  let toolsMode: '500' | 'bad-json' | 'ok' = '500';
+  let toolsMode: '500' | 'bad-json' | 'scalar-null' | 'scalar-number' | 'ok' = '500';
   const { url, srv, reqs } = await fakeAnsServer(({ url, body }) => {
     if (url !== '/mcp') return { status: 404 };
     const rpc = JSON.parse(body) as { method?: string; id?: unknown };
@@ -1017,6 +1020,8 @@ test('native execute (#1131): HTTP failures surface their status and keep health
     if (rpc.method === 'tools/call') {
       if (toolsMode === '500') return { status: 500, body: {} };
       if (toolsMode === 'bad-json') return { status: 200, rawBody: 'not json' };
+      if (toolsMode === 'scalar-null') return { status: 200, rawBody: 'null' };
+      if (toolsMode === 'scalar-number') return { status: 200, rawBody: '123' };
       return { status: 200, body: { jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text: 'healthy' }], isError: false } } };
     }
     return { status: 400 };
@@ -1036,6 +1041,10 @@ test('native execute (#1131): HTTP failures surface their status and keep health
     initMode = 'ok';
     await assert.rejects(() => def!.execute({ query: 'q' }, execCtx()), /tools\/call search_web failed at .*HTTP 500/);
     toolsMode = 'bad-json';
+    await assert.rejects(() => def!.execute({ query: 'q' }, execCtx()), /tools\/call search_web failed at .*malformed response/);
+    toolsMode = 'scalar-null';
+    await assert.rejects(() => def!.execute({ query: 'q' }, execCtx()), /tools\/call search_web failed at .*malformed response/);
+    toolsMode = 'scalar-number';
     await assert.rejects(() => def!.execute({ query: 'q' }, execCtx()), /tools\/call search_web failed at .*malformed response/);
     toolsMode = 'ok';
     assert.equal((await def!.execute({ query: 'q' }, execCtx())).content[0]?.text, 'healthy');
@@ -1058,7 +1067,7 @@ test('native execute (#1131): non-loopback ANS_MCP_URL requires an explicit env 
     assert.ok(def, 'ans_search_web not registered');
     await assert.rejects(
       () => def!.execute({ query: 'q' }, execCtx()),
-      /ANS_MCP_KEY or ANS_SERVER_TOKEN is required for a non-loopback ANS_MCP_URL/,
+      /ANS_MCP_KEY or ANS_SERVER_TOKEN is required for a non-loopback MCP endpoint/,
     );
   } finally {
     restoreEnv(saved);

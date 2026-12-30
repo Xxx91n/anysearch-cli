@@ -45,6 +45,7 @@ import { makePreToolUseDecision } from '@anysearch-cli/plugin/hooks/preheat';
 import { makePostToolUseDecision } from '@anysearch-cli/plugin/hooks/distill';
 import { DEFAULT_ROUTING_CARD } from '@anysearch-cli/plugin/hooks/routing-card';
 import {
+  hasExplicitMcpBearer,
   loopbackUrl,
   readMcpBearer,
   readMcpServerRegistry,
@@ -169,7 +170,10 @@ function validatedMcpBaseUrl(raw: string, label: string): string {
   if (loopbackUrl(raw) === null && parsed.protocol !== 'https:') {
     throw new Error(label + ' must use https for non-loopback endpoints');
   }
-  return raw.replace(/\/+$/, '');
+  if (parsed.search || parsed.hash || parsed.username || parsed.password) {
+    throw new Error(label + ' must not contain query, fragment or credentials');
+  }
+  return parsed.origin + parsed.pathname.replace(/\/+$/, '');
 }
 
 /** Resolve the endpoint per call: ANS_MCP_URL > active domain discovery > 3001. */
@@ -189,8 +193,8 @@ export function resolveMcpBearer(env: NodeJS.ProcessEnv = process.env): string {
 
 function assertRemoteEndpointAllowed(base: string, env: NodeJS.ProcessEnv = process.env): void {
   if (loopbackUrl(base) !== null) return;
-  if (!env.ANS_MCP_KEY?.trim() && !env.ANS_SERVER_TOKEN?.trim()) {
-    throw new Error('ANS_MCP_KEY or ANS_SERVER_TOKEN is required for a non-loopback ANS_MCP_URL');
+  if (!hasExplicitMcpBearer(env)) {
+    throw new Error('ANS_MCP_KEY or ANS_SERVER_TOKEN is required for a non-loopback MCP endpoint: ' + base);
   }
 }
 
@@ -211,7 +215,9 @@ function channelKey(base: string, token: string): string {
 }
 
 function handshakeUnavailable(base: string, status: number | undefined, malformed: boolean): Error {
-  const reason = malformed ? 'malformed response' : status === undefined ? 'endpoint down' : 'HTTP ' + status;
+  let reason = 'endpoint down';
+  if (malformed) reason = 'malformed response';
+  else if (status !== undefined) reason = 'HTTP ' + status;
   return new Error('ans-mcp unavailable at ' + base + ': MCP initialize handshake failed (' + reason + ')');
 }
 
@@ -277,6 +283,7 @@ function mcpChannel(base: string, token: string): ChannelSlot {
       for (const [staleKey, staleSlot] of channels) {
         if (staleKey === key || staleSlot.settled !== settled) continue;
         channels.delete(staleKey);
+        if (!staleSlot.settled && staleSlot.waiters === 0) staleSlot.controller.abort();
         if (channels.size <= MAX_CHANNELS) break;
       }
       if (channels.size <= MAX_CHANNELS) break;
