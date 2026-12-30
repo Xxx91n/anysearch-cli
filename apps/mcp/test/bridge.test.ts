@@ -501,6 +501,27 @@ test("bridge reuses a healthy daemon and forwards the JSON-RPC contract", { time
     assert.equal(concurrentA.result?.tools?.length, TOOL_NAMES.length, "concurrent request A");
     assert.equal(concurrentB.result?.tools?.length, TOOL_NAMES.length, "concurrent request B");
 
+    // Malformed input is rejected locally instead of reaching the daemon.
+    bridge.sendRaw(JSON.stringify({ jsonrpc: "2.0", id: 21 }) + "\n");
+    await waitFor(() => bridge.frames.some((frame) => frame.id === 21), 5000, "id without method rejected");
+    assert.equal(bridge.frames.find((frame) => frame.id === 21)?.error?.code, -32600);
+    bridge.sendRaw("{}\n");
+    await waitFor(
+      () => bridge.frames.some((frame) => frame.id === null && frame.error?.code === -32600),
+      5000,
+      "garbage input rejected",
+    );
+    const beforeBatch = bridge.frames.length;
+    bridge.sendRaw(JSON.stringify([{ jsonrpc: "2.0", id: 22, method: "tools/list" }]) + "\n");
+    await waitFor(
+      () => bridge.frames.slice(beforeBatch).some((frame) => frame.id === null && frame.error?.code === -32600),
+      5000,
+      "batch rejected",
+    );
+    const afterBatch = await bridge.rpc("tools/list", {});
+    assert.equal(afterBatch.result?.tools?.length, TOOL_NAMES.length, "bridge still serves after rejected input");
+    assert.equal(bridge.frames.some((frame) => frame.id === 22), false, "batch items are not dispatched");
+
     const mcpRequests = fake.recorded.filter((req) => req.method === "POST" && req.url === "/mcp");
     assert.equal(mcpRequests.length >= TOOL_NAMES.length + 4, true, "all requests reached the daemon");
     const expectedProject = encodeProjectHeader(realpathSync(project));
@@ -575,6 +596,12 @@ test("notifications/cancelled aborts the in-flight HTTP request; long requests k
           res.end();
           return;
         }
+        if (body?.id === 13) {
+          // No trailing newline: the bridge must flush the trailing SSE line.
+          res.writeHead(200, { "content-type": "text/event-stream" });
+          res.end("data: " + JSON.stringify({ jsonrpc: "2.0", id: 13, result: { content: [{ type: "text", text: "sse-ok-你好" }] } }));
+          return;
+        }
         if (body?.id === 8) {
           slowRequests += 1;
           setTimeout(() => {
@@ -623,6 +650,10 @@ test("notifications/cancelled aborts the in-flight HTTP request; long requests k
     assert.equal(truncated.id, 12);
     assert.equal(truncated.error?.code, -32603, "a truncated SSE stream ends with an explicit JSON-RPC error");
 
+    const tail = await bridge.rpc("tools/call", { name: "search_web", arguments: { query: "tail" } }, 13);
+    assert.equal(tail.id, 13);
+    assert.equal(tail.result?.content?.[0]?.text, "sse-ok-你好", "a trailing SSE line without a newline is flushed");
+
     const slow = await bridge.rpc("tools/call", { name: "search_web", arguments: { query: "slow" } }, 8);
     assert.equal(slow.id, 8);
     assert.equal(slow.result?.content?.[0]?.text, "slow-ok", "long request is not cut by a short timeout");
@@ -635,6 +666,35 @@ test("notifications/cancelled aborts the in-flight HTTP request; long requests k
     assert.equal(bridge.frames.some((frame) => frame.id === 7), false, "the cancelled id never gets a frame");
     bridge.closeStdin();
     assert.equal(await bridge.waitExit(), 0, "bridge exits after EOF: " + bridge.stderr());
+  } finally {
+    bridge.kill();
+  }
+});
+
+test("bridge reports an existing daemon that rejects its token instead of waiting for a new daemon", { timeout: 30000 }, async (t) => {
+  const home = tempDir(t, "ans-bridge-auth-");
+  const project = tempProject(t, "auth");
+  const dbPath = join(home.dir, "ans.db");
+  const token = "bridge-auth-token";
+  const fake = await startFakeDaemon(token);
+  t.after(() => fake.close());
+  writeToken(home.dir, token);
+  writeDiscovery(home.dir, { url: fake.url, pid: process.pid, instanceId: fake.instanceId });
+  const env = sandboxEnv(home.dir, dbPath, { ANS_SERVER_TOKEN: "wrong-token" });
+  const bridge = spawnBridge(env, project);
+  t.after(() => bridge.kill());
+  try {
+    const started = Date.now();
+    const init = await bridge.rpc("initialize", {
+      protocolVersion: MODERN,
+      capabilities: {},
+      clientInfo: { name: "bridge-auth", version: "0" },
+    });
+    assert.equal(init.error?.code, -32603);
+    assert.match(String(init.error?.message ?? ""), /rejected this process's bearer token/);
+    assert.equal(Date.now() - started < 5000, true, "unauthorized daemon fails fast, not after the ready timeout");
+    assert.equal(fake.recorded.some((req) => req.url === "/mcp"), false, "no request reached the daemon");
+    assert.equal(existsSync(dbPath), false, "no second daemon was started");
   } finally {
     bridge.kill();
   }

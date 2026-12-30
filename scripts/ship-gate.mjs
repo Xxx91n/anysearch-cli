@@ -38,8 +38,9 @@ import { evalIntegrityCheck, SHIP_OVERRIDE_REASON_CODES } from "./eval-integrity
 import { GOLDEN_FILE, goldenShapeProblems, isLiveScope } from "./golden-shape.mjs";
 import { checkQuarantineRatchet } from "./quarantine-ratchet.mjs";
 import { discoverAllLocalActions, classifyLocalUsesRef, resolveYaml } from "./check-workflows.mjs";
-// stripComments is not a full tokenizer; the three files read here contain no
-// regex literal after a keyword, so its blind spot does not apply.
+// stripComments is not a full tokenizer; the files read here (including the
+// bridge sources) contain no regex literal after a keyword, so its blind spot
+// does not apply.
 import { stripComments } from "./strip-comments.mjs";
 import { dshPlaneMissing } from "./dsh-plane-anchors.mjs";
 import { LANES } from "./ci-changes.mjs";
@@ -315,25 +316,44 @@ function stepStaticAssertions() {
   }
   report("pass", "no console.log | stdout.write in apps/mcp/src (excluding bridge) + packages/kernel/src");
 
-  // 1d-bridge.: the bridge may write stdout only as JSON-RPC frames.
+  // 1d-bridge: the bridge may write stdout only as JSON-RPC frames.
   {
     const bridgeAbs = path.join(ROOT, BRIDGE_DIR);
     const bridgeDirty = [];
     let writeSites = 0;
+    const readCallArgument = (src, start) => {
+      let depth = 1;
+      let quote = null;
+      for (let i = start; i < src.length; i++) {
+        const ch = src[i];
+        if (quote) {
+          if (ch === "\\") { i++; continue; }
+          if (ch === quote) quote = null;
+          continue;
+        }
+        if (ch === '"' || ch === "'" || ch === "`") { quote = ch; continue; }
+        if (ch === "(") depth++;
+        else if (ch === ")") {
+          depth--;
+          if (depth === 0) return src.slice(start, i);
+        }
+      }
+      return src.slice(start);
+    };
     if (!fs.existsSync(bridgeAbs)) {
       fail(`${BRIDGE_DIR} missing: the thin bridge owns the only stdout writer`);
     } else {
       for (const p of walkSourceFiles(bridgeAbs)) {
-        const src = fs.readFileSync(p, "utf8");
+        const src = stripComments(fs.readFileSync(p, "utf8"));
         const rel = path.relative(ROOT, p);
-        const forbidden = /(console\.(log|info|warn|error)|process\.stdout\.dir)\b/.exec(src);
-        if (forbidden) bridgeDirty.push(`${rel} — ${forbidden[0]}`);
-        for (const line of src.split(/\r?\n/)) {
-          const m = /process\.stdout\.write\((.*)\)\s*;/.exec(line);
-          if (!m) continue;
+        for (const m of src.matchAll(/(console\.(log|info|warn|error)|process\.stdout\.dir)\b/g)) {
+          bridgeDirty.push(`${rel} — ${m[0]}`);
+        }
+        for (const m of src.matchAll(/process\.stdout\.write\s*\(/g)) {
           writeSites++;
-          if (!/^JSON\.stringify\(.+\)\s*\+\s*"\\n"$/.test(m[1].trim())) {
-            bridgeDirty.push(`${rel} — stdout write is not a JSON-RPC frame: ${line.trim()}`);
+          const arg = readCallArgument(src, m.index + m[0].length);
+          if (!/^\s*JSON\.stringify\([A-Za-z_$][\w$]*\)\s*\+\s*"\\n"\s*$/.test(arg)) {
+            bridgeDirty.push(`${rel} — stdout write is not a JSON-RPC frame: ${arg.trim()}`);
           }
         }
       }
@@ -347,9 +367,7 @@ function stepStaticAssertions() {
     if (fs.existsSync(bridgeAbs) && writeSites === 0) {
       fail(`${BRIDGE_DIR} has no stdout write site; the bridge must forward frames`);
     }
-    if (fs.existsSync(bridgeAbs) && writeSites > 0 && !bridgeDirty.length) {
-      report("pass", `bridge stdout writes JSON-RPC frames only (${writeSites} write site)`);
-    }
+    report("pass", `bridge stdout writes JSON-RPC frames only (${writeSites} write sites)`);
   }
 
   // Design: source-text occurrence counts are not gate assertions — the same
