@@ -10,7 +10,7 @@
 // The signal path re-raises so the exit code keeps the signal's meaning.
 import { runTeardown } from "@anysearch-cli/store";
 import type { McpProcessRecord } from "./mcp-process.js";
-import { entryErrorText } from "./entry-error.js";
+import { entryErrorText, writeEntryStderr } from "./entry-error.js";
 
 interface ExitDrainOptions {
   /** This process's task-registry record; `end()` runs before the drain. */
@@ -27,26 +27,28 @@ export function drainExit(getRecord: () => McpProcessRecord | undefined): void {
   runTeardown();
 }
 
-function reportEntryFailure(error: unknown, drainError?: unknown): void {
-  try {
-    if (drainError !== undefined) {
-      process.stderr.write("anysearch MCP server error: drain failed: " + entryErrorText(drainError) + "\n");
-    }
-    process.stderr.write("anysearch MCP server error: " + entryErrorText(error) + "\n");
-  } catch { /* stderr closed */ }
+function reportEntryFailure(error: unknown, drainError?: unknown): Promise<void> {
+  let lines = "";
+  if (drainError !== undefined) {
+    lines += "anysearch MCP server error: drain failed: " + entryErrorText(drainError) + "\n";
+  }
+  lines += "anysearch MCP server error: " + entryErrorText(error) + "\n";
+  const { promise, resolve } = Promise.withResolvers<void>();
+  writeEntryStderr(lines, resolve);
+  return promise;
 }
 
-export function exitOnStartupFailure(
+export async function exitOnStartupFailure(
   getRecord: () => McpProcessRecord | undefined,
   error: unknown,
-): never {
+): Promise<never> {
   let drainError: unknown;
   try {
     drainExit(getRecord);
   } catch (e) {
     drainError = e;
   }
-  reportEntryFailure(error, drainError);
+  await reportEntryFailure(error, drainError);
   process.exit(1);
 }
 
@@ -65,7 +67,6 @@ export function registerMcpExitDrain(getRecord: () => McpProcessRecord | undefin
   });
 }
 
-/** 两个服务入口共用的启停收尾：先挂退出排空，再跑 main，启动失败排空后退出 1。 */
 export async function runMcpEntry(
   getRecord: () => McpProcessRecord | undefined,
   main: () => Promise<void>,
@@ -74,7 +75,7 @@ export async function runMcpEntry(
     registerMcpExitDrain(getRecord);
     await main();
   } catch (e) {
-    exitOnStartupFailure(getRecord, e);
+    await exitOnStartupFailure(getRecord, e);
   }
 }
 

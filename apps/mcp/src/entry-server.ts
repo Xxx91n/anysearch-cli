@@ -23,7 +23,6 @@ async function main(_options: McpServeOptions) {
   process.stderr.write("anysearch MCP server: stdio transport ready\n");
 }
 
-/** Start the stdio MCP server for an already-parsed mode. */
 export function runServer(options: McpServeOptions): Promise<void> {
   return runMcpEntry(() => processRecord, () => main(options));
 }

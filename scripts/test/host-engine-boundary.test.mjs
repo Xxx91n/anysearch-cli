@@ -253,7 +253,7 @@ test("the scan really sees both host trees and their allowed imports", () => {
   const entryTryMatch = runMcpEntry.match(/try\s*\{/);
   const entryTryBlock = braceBlock(
     runMcpEntry,
-    entryTryMatch ? entryTryMatch.index + entryTryMatch[0].length - 1 : -1,
+    entryTryMatch ? runMcpEntry.indexOf("{", entryTryMatch.index) : -1,
   );
   assert.notEqual(entryTryBlock, "", "runMcpEntry has a try block");
   assert.match(
@@ -281,14 +281,16 @@ test("the scan really sees both host trees and their allowed imports", () => {
     "signal re-raising is handed to the exit drain",
   );
   const entryText = stripComments(readFileSync(join(repoRoot, "apps/mcp/src/index.ts"), "utf8"), stripOptions);
-  const importPositions = (spec) =>
-    [...entryText.matchAll(new RegExp("import\\s*\\(\\s*[\"']\\.\\/" + spec + "[\"']\\s*\\)", "g"))]
+  const importPositions = (spec) => {
+    const escaped = spec.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\//g, "\\/");
+    return [...entryText.matchAll(new RegExp("import\\s*\\(\\s*[\"']\\.\\/" + escaped + "[\"']\\s*\\)", "g"))]
       .map((match) => match.index);
+  };
   const bridgeBranch = entryText.search(/if\s*\(\s*options\.bridge\s*\)/);
   const bridgeOpen = bridgeBranch >= 0 ? entryText.indexOf("{", bridgeBranch) : -1;
   const bridgeBlock = braceBlock(entryText, bridgeOpen);
   assert.notEqual(bridgeBlock, "", "the --bridge branch exists");
-  const bridgeImports = importPositions("bridge\\/index\\.js");
+  const bridgeImports = importPositions("bridge/index.js");
   assert.equal(bridgeImports.length, 1, "the bridge is imported exactly once");
   assert.ok(
     bridgeImports[0] > bridgeOpen && bridgeImports[0] < bridgeOpen + bridgeBlock.length,
@@ -300,10 +302,11 @@ test("the scan really sees both host trees and their allowed imports", () => {
     "the --bridge branch returns after loading the bridge",
   );
   const httpBranch = entryText.search(/if\s*\(\s*options\.transport\s*===\s*["']http["']\s*\)/);
-  const httpOpen = httpBranch >= 0 ? entryText.indexOf("{", httpBranch) : -1;
+  assert.ok(httpBranch >= 0, "the HTTP branch checks options.transport === \"http\"");
+  const httpOpen = entryText.indexOf("{", httpBranch);
   const httpBlock = braceBlock(entryText, httpOpen);
   assert.notEqual(httpBlock, "", "the HTTP branch exists");
-  const httpImports = importPositions("entry-http\\.js");
+  const httpImports = importPositions("entry-http.js");
   assert.equal(httpImports.length, 1, "entry-http is imported exactly once");
   assert.ok(
     httpImports[0] > httpOpen && httpImports[0] < httpOpen + httpBlock.length,
@@ -315,7 +318,7 @@ test("the scan really sees both host trees and their allowed imports", () => {
     "the HTTP branch returns after loading entry-http",
   );
   assert.match(httpBlock, /await\s+runHttp\s*\(\s*options\s*\)/, "the HTTP branch runs runHttp(options)");
-  const stdioImports = importPositions("entry-server\\.js");
+  const stdioImports = importPositions("entry-server.js");
   assert.equal(stdioImports.length, 1, "entry-server is imported exactly once");
   assert.ok(stdioImports[0] > bridgeOpen + bridgeBlock.length, "entry-server is imported after the bridge branch");
   assert.ok(stdioImports[0] > httpOpen + httpBlock.length, "entry-server is imported after the HTTP branch");

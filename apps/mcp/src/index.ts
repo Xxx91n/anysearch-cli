@@ -2,15 +2,9 @@
 // anysearch MCP server entry.
 // ans mcp 在同进程路由到这里；先解析参数、处理快路径，再按模式加载对应模块。
 import { MCP_USAGE, parseMcpArgs, type McpOptions, type McpServeOptions } from "./cli-args.js";
-import { entryErrorText } from "./entry-error.js";
+import { entryErrorText, writeEntryStderr } from "./entry-error.js";
 import { loadRequired } from "./loader.js";
 import { PKG_VERSION } from "./version.js";
-
-function writeEntryStderr(text: string): void {
-  try {
-    process.stderr.write(text);
-  } catch { /* stderr closed */ }
-}
 
 async function entry(): Promise<void> {
   let options: McpOptions | undefined;
@@ -71,17 +65,22 @@ async function entry(): Promise<void> {
     );
     await runServer(options);
   } catch (error) {
+    const lines = ["anysearch MCP server error: " + entryErrorText(error) + "\n"];
     if (options?.command === "serve" && !options.bridge) {
+      let exitOnStartupFailure: ((getRecord: () => undefined, error: unknown) => Promise<never>) | undefined;
       try {
-        const { exitOnStartupFailure } = await import("./exit-drain.js");
-        exitOnStartupFailure(() => undefined, error);
+        ({ exitOnStartupFailure } = await import("./exit-drain.js"));
       } catch (drainError) {
-        writeEntryStderr("anysearch MCP server error: " + entryErrorText(error) + "\n");
-        writeEntryStderr("anysearch MCP server error: drain failed: " + entryErrorText(drainError) + "\n");
-        process.exit(1);
+        // exit-drain 自己加载失败时的兜底：排空也没跑成，一并报出来。
+        lines.push("anysearch MCP server error: drain failed: " + entryErrorText(drainError) + "\n");
+      }
+      if (exitOnStartupFailure) {
+        await exitOnStartupFailure(() => undefined, error);
       }
     }
-    writeEntryStderr("anysearch MCP server error: " + entryErrorText(error) + "\n");
+    const { promise, resolve } = Promise.withResolvers<void>();
+    writeEntryStderr(lines.join(""), resolve);
+    await promise;
     process.exit(1);
   }
 }

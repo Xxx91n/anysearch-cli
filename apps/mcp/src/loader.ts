@@ -1,6 +1,6 @@
 // 必需模块的动态 import 装载器，供 MCP 入口按模式取模块。
-//
-// Design: 同一模块+导出只加载一次，失败不缓存，缺导出报清楚 — 入口按模式取模块时行为一致。
+// 按 (specifier, exportName) 单飞并缓存成功结果，失败的 promise 不缓存；
+// 加载后校验期望的导出是函数，缺导出时给清楚的报错。
 import { entryErrorText } from "./entry-error.js";
 
 const resolved = new Map<string, unknown>();
