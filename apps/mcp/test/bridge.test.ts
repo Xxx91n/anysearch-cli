@@ -6,7 +6,7 @@
 // (no DB file, no process row).
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -84,10 +84,24 @@ interface RecordedRequest {
   body: RecordedBody | null;
 }
 
-function tempDir(t: TestContext, prefix: string): { dir: string; cleanup: () => void } {
+function tempDir(t: TestContext, prefix: string): { dir: string; cleanup: () => Promise<void> } {
   const dir = mkdtempSync(join(tmpdir(), prefix));
-  const cleanup = () => {
-    try { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch { /* best effort */ }
+  const cleanup = async (): Promise<void> => {
+    // Detached daemons outlive the bridge, and t.after hooks do not guarantee
+    // our kill step runs before this cleanup. Kill whatever this sandbox
+    // published first, then remove its files.
+    const mcpDir = join(dir, ".ans", "mcp");
+    try {
+      for (const name of readdirSync(mcpDir)) {
+        if (!name.endsWith(".json")) continue;
+        try {
+          const record = JSON.parse(readFileSync(join(mcpDir, name), "utf8")) as { pid?: unknown };
+          if (typeof record.pid === "number" && record.pid !== process.pid) killPid(record.pid);
+        } catch { /* ignore a torn record */ }
+      }
+    } catch { /* no discovery dir */ }
+    await sleep(300);
+    try { rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); } catch { /* best effort */ }
   };
   t.after(cleanup);
   return { dir, cleanup };
