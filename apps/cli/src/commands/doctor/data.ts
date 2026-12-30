@@ -1,8 +1,9 @@
-// 数据层：库路径、库布局、迁移前备份、正文块与记忆向量的积压、用户根的访问保护。
+// 数据层：库路径、库布局、迁移前备份、正文块与记忆向量的积压、用户根的访问保护、常驻插件服务。
 //
 // Design: 库路径和迁移状态的解析各包一个 try——抛了只让对应那一行记「未检查」，
 // 同层后面几行和另外三层照常出结果。这一层只读：不跑子进程、不迁移、不写文件；
 // 权限那一行读的是修复步骤（repair.ts）留下的记录，环境和修复结果都经 ctx 传进来。
+// 常驻插件服务那行默认只读令牌和已发布地址，不联网、不创建令牌；--live 才带令牌探 /health。
 
 import { existsSync, accessSync, constants } from "node:fs";
 import path from "node:path";
@@ -29,11 +30,14 @@ import {
 import { resolveDbPath } from "@anysearch-cli/kernel";
 import { crashedEntry, type DiagEntry } from "../../diagnostics";
 import { BACKFILL_COMMAND } from "../memory";
+import { readPublishedServerUrl, readServerToken } from "@anysearch-cli/store/local-service";
 import type { DbPathState, DoctorContext } from "./context";
 
 type DataContext = Pick<DoctorContext, "env" | "repair"> & {
   /** 命令层已经算好的库路径/原因；直接调用这一层的测试可以不传，走下面的 reads 缝。 */
   db?: DbPathState;
+  /** 命令层传 --live；直接调用这一层的测试不传时按离线处理。 */
+  live?: boolean;
 };
 
 /**
@@ -326,6 +330,97 @@ function accessRows(ctx: DataContext): DiagEntry[] {
   }];
 }
 
+const PLUGIN_HEALTH_TIMEOUT_MS = 2000;
+
+/** 常驻插件服务（ans-plugin-server）：默认只读本机记录，不联网、不创建令牌；--live 才探 /health。 */
+async function pluginServiceRow(ctx: DataContext): Promise<DiagEntry> {
+  const token = readServerToken(ctx.env);
+  if (!token) {
+    return {
+      layer: "data",
+      name: "常驻插件服务",
+      state: "unconfigured",
+      mode: "offline",
+      detail: "还没有安装令牌（常驻插件服务没运行过）；需要项目索引回退时手动启动 ans-plugin-server",
+    };
+  }
+  const url = readPublishedServerUrl(ctx.env).replace(/\/+$/, "");
+  if (!ctx.live) {
+    return {
+      layer: "data",
+      name: "常驻插件服务",
+      state: "unchecked",
+      mode: "offline",
+      detail: `已发布地址 ${url}；常驻插件服务要手动启动；加 --live 才带令牌探 /health`,
+    };
+  }
+  let response: Response;
+  try {
+    response = await fetch(url + "/health", {
+      headers: { Authorization: "Bearer " + token },
+      signal: AbortSignal.timeout(PLUGIN_HEALTH_TIMEOUT_MS),
+    });
+  } catch (error) {
+    return {
+      layer: "data",
+      name: "常驻插件服务",
+      state: "failed",
+      mode: "live",
+      detail: `连不上 ${url}/health：${errorText(error).slice(0, 160)}`,
+    };
+  }
+  if (response.status === 401 || response.status === 403) {
+    try { await response.body?.cancel(); } catch { /* already closed */ }
+    return {
+      layer: "data",
+      name: "常驻插件服务",
+      state: "failed",
+      mode: "live",
+      detail: `插件服务 ${url}/health 返回 HTTP ${response.status}：令牌对不上（核对 ANS_SERVER_TOKEN 或 ~/.ans/server-token，必要时重启插件服务）`,
+    };
+  }
+  if (!response.ok) {
+    try { await response.body?.cancel(); } catch { /* already closed */ }
+    return {
+      layer: "data",
+      name: "常驻插件服务",
+      state: "failed",
+      mode: "live",
+      detail: `插件服务 ${url}/health 返回 HTTP ${response.status}`,
+    };
+  }
+  let parsed: unknown;
+  try {
+    parsed = await response.json();
+  } catch (error) {
+    return {
+      layer: "data",
+      name: "常驻插件服务",
+      state: "failed",
+      mode: "live",
+      detail: `插件服务 ${url}/health 回包不是合法 JSON：${errorText(error).slice(0, 160)}`,
+    };
+  }
+  const healthy = !!parsed && typeof parsed === "object" && !Array.isArray(parsed) &&
+    "status" in parsed && parsed.status === "ok";
+  if (!healthy) {
+    return {
+      layer: "data",
+      name: "常驻插件服务",
+      state: "failed",
+      mode: "live",
+      detail: `插件服务 ${url}/health 回包不是 status: ok`,
+    };
+  }
+  return {
+    layer: "data",
+    name: "常驻插件服务",
+    state: "ready",
+    mode: "live",
+    detail: `插件服务在 ${url} 响应（/health 200）`,
+  };
+}
+
 export async function produceData(ctx: DataContext, reads: DataReads = READ_DB): Promise<DiagEntry[]> {
   const entries: DiagEntry[] = [];
 
@@ -363,5 +458,6 @@ export async function produceData(ctx: DataContext, reads: DataReads = READ_DB):
   }
 
   entries.push(...accessRows(ctx));
+  entries.push(await pluginServiceRow(ctx));
   return entries;
 }

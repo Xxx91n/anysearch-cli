@@ -15,9 +15,11 @@
 // The first three need the browser; the fourth is headless by necessity, because
 // a headless profile composes no answerer.
 //
-// Everything happens in one temporary directory: DSH_HOME, the workspace, both
-// local servers, and their stores. Nothing under the real home directory is
-// touched, and the directory is deleted on exit unless --keep is passed.
+// Everything happens in one temporary directory: DSH_HOME, HOME/USERPROFILE,
+// the workspace, both local servers, their stores and ANS_SERVER_REGISTRY.
+// Nothing under the real home directory is touched (in particular the policy
+// server must not write the real ~/.ans/server.json), and the directory is
+// deleted on exit unless --keep is passed.
 //
 // Prerequisites:
 //   Node 22.15+ for built-in zstd decompression of dsh session logs
@@ -449,8 +451,14 @@ async function main() {
   const tarball = join(temp, tarballs[0]);
   console.log(`packed ${tarballs[0]}`);
 
+  const ansHomeEnv = {
+    HOME: ansHome,
+    USERPROFILE: ansHome,
+    ANS_SERVER_REGISTRY: join(ansHome, "server.json"),
+  };
   const dshEnv = {
     DSH_HOME: dshHome,
+    ...ansHomeEnv,
     ANS_SERVER_URL: "",
     ANS_SERVER_TOKEN: token,
     ANS_MCP_URL: "",
@@ -506,6 +514,7 @@ async function main() {
   start("node", [policyDist], {
     cwd: temp,
     env: {
+      ...ansHomeEnv,
       ANS_SERVER_TOKEN: token,
       ANS_SERVER_PORT: String(policyPort),
       ANS_PROJECT_DB: join(ansHome, "project-index.db"),
@@ -523,7 +532,7 @@ async function main() {
 
   start("node", [mcpDist, "--transport", "http", "--port", String(mcpPort)], {
     cwd: temp,
-    env: { ANS_DB_PATH: join(ansHome, DB_FILENAME), ANS_DOMAINS_DIR: domains },
+    env: { ...ansHomeEnv, ANS_DB_PATH: join(ansHome, DB_FILENAME), ANS_DOMAINS_DIR: domains },
   });
   await waitFor("the ans-mcp server", async () => (await sessionIsListening(mcpPort)) === true);
   recordPass("ans-mcp server", `127.0.0.1:${mcpPort}, tool calls have a real destination`);

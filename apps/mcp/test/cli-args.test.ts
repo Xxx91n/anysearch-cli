@@ -19,6 +19,7 @@ function fails(argv: string[], pattern: RegExp) {
 
 test("defaults to stdio on port 3001", () => {
   assert.deepEqual(ok([]), {
+    command: "serve",
     transport: "stdio",
     port: 3001,
     portSpecified: false,
@@ -38,6 +39,7 @@ test("accepts both transports and valid port boundaries", () => {
 
 test("--daemon implies http and keeps an explicit port marker", () => {
   assert.deepEqual(ok(["--daemon"]), {
+    command: "serve",
     transport: "http",
     port: 3001,
     portSpecified: false,
@@ -89,7 +91,22 @@ test("rejects unknown flags and subcommands", () => {
   fails(["--bogus"], /unknown argument: --bogus/);
   fails(["--transport=http"], /unknown argument: --transport=http/);
   fails(["stop"], /unknown argument: stop/);
-  fails(["status"], /unknown argument: status/);
+  fails(["stop", "--help"], /unknown argument: stop/);
+});
+
+test("accepts the read-only status subcommand alone and rejects serve flags after it", () => {
+  assert.deepEqual(ok(["status"]), {
+    command: "status",
+    transport: "stdio",
+    port: 3001,
+    portSpecified: false,
+    daemon: false,
+    help: false,
+  });
+  fails(["status", "--port", "3001"], /unknown argument: --port/);
+  fails(["status", "--daemon"], /unknown argument: --daemon/);
+  fails(["status", "--help"], /unknown argument: --help/);
+  fails(["--daemon", "status"], /unknown argument: status/);
 });
 
 test("rejects reserved mode flags and conflicting combinations", () => {

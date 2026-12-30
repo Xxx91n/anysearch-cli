@@ -15,6 +15,7 @@ ans-mcp --transport http --daemon                  # shared daemon for the Activ
 ans mcp                                            # same process, routed by the product launcher
 ans mcp --transport http --port 3001
 ans mcp --daemon                                   # same shared daemon through the launcher
+ans mcp status                                     # read-only status for the Active Domain
 ```
 
 The complete product ships the MCP entry (`mcp/dist/index.js`). `ans mcp`
@@ -26,6 +27,13 @@ server starts. `ans mcp --version` / `-v` prints the product version,
 and `ans mcp --help` / `-h` prints the usage to stderr and exits 0 without
 starting the server or registering a process row. Unknown arguments, invalid
 `--transport` / `--port` values and conflicting mode flags exit 2 with usage.
+
+`ans mcp status` is the read-only diagnostic for the Active Domain: it reads
+the discovery file (`~/.ans/mcp/<domain>.json`), probes a recorded daemon's
+`/health` with the read-only token, lists open `entry=mcp` process rows, open
+`mcp.*` task rows, the admission gate and the upgrade pause record. It never
+starts or stops a server, kills a process, mints a token, or writes the
+database. `ans mcp stop` is not implemented; unknown subcommands exit 2.
 
 From a source checkout, the same entry is
 `node apps/mcp/dist/index.js [--transport http] [--port <n>] [--daemon]`.

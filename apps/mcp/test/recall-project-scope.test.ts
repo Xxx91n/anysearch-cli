@@ -8,7 +8,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer as createTcpServer } from "node:net";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { recallProjectIndex, resolveRecallProjects } from "../src/project-index.js";
@@ -24,27 +25,121 @@ function project(tag: string): string {
   return dir;
 }
 
+interface FakePluginServerOptions {
+  status?: number;
+  /** Overrides the JSON body sent for this reply. */
+  body?: string;
+  /** Delay the reply; the recall fallback aborts after 3 s. */
+  delayMs?: number;
+}
+
 async function fakePluginServer(
-  hits: unknown[],
+  hitsOrOptions: unknown[] | FakePluginServerOptions = [],
 ): Promise<{ url: string; bodies: Array<Record<string, unknown>>; close: () => Promise<void> }> {
+  const options: FakePluginServerOptions = Array.isArray(hitsOrOptions) ? { body: JSON.stringify({ hits: hitsOrOptions }) } : hitsOrOptions;
   const bodies: Array<Record<string, unknown>> = [];
   const srv = createServer((req, res) => {
     let raw = "";
     req.on("data", (chunk) => raw += chunk);
     req.on("end", () => {
       try { bodies.push(JSON.parse(raw) as Record<string, unknown>); } catch { bodies.push({}); }
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ hits }));
+      const send = () => {
+        if (res.destroyed || res.writableEnded) return;
+        res.writeHead(options.status ?? 200, { "content-type": "application/json" });
+        res.end(options.body ?? JSON.stringify({ hits: [] }));
+      };
+      if (options.delayMs !== undefined && options.delayMs > 0) {
+        const timer = setTimeout(send, options.delayMs);
+        res.once("close", () => clearTimeout(timer));
+      } else {
+        send();
+      }
     });
   });
-  await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", resolve));
+  const listening = Promise.withResolvers<void>();
+  srv.listen(0, "127.0.0.1", () => listening.resolve());
+  await listening.promise;
   const address = srv.address();
   const port = address && typeof address === "object" ? address.port : 0;
   return {
     url: "http://127.0.0.1:" + port,
     bodies,
-    close: () => new Promise<void>((resolve) => srv.close(() => resolve())),
+    close: () => {
+      const closed = Promise.withResolvers<void>();
+      srv.close(() => closed.resolve());
+      return closed.promise;
+    },
   };
+}
+
+/** A released loopback port: connecting to it fails. */
+async function deadPortUrl(): Promise<string> {
+  const probe = createTcpServer();
+  const listening = Promise.withResolvers<void>();
+  probe.listen(0, "127.0.0.1", () => listening.resolve());
+  await listening.promise;
+  const address = probe.address();
+  const port = address && typeof address === "object" ? address.port : 0;
+  const closed = Promise.withResolvers<void>();
+  probe.close(() => closed.resolve());
+  await closed.promise;
+  return "http://127.0.0.1:" + port;
+}
+
+function isolatedEnv(home: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { HOME: home, USERPROFILE: home };
+  for (const key of ["PATH", "PATHEXT", "SystemRoot", "ComSpec", "TEMP", "TMP"]) {
+    const value = process.env[key];
+    if (value !== undefined) env[key] = value;
+  }
+  return { ...env, ...extra };
+}
+
+interface RecallToolResult {
+  isError?: boolean;
+  content: Array<{ text: string }>;
+}
+
+function recallToolWithInternalHit(env: NodeJS.ProcessEnv, cwd: string): (args: unknown) => Promise<RecallToolResult> {
+  const handlers: Record<string, (args: unknown) => Promise<RecallToolResult>> = {};
+  const engine = {
+    host: makeHostEnv({ env, cwd }),
+    store: {
+      searchMemory: async () => [
+        { role: "user", content: "INTERNAL-ARCHIVE-HIT", rank: 1, sessionId: "s1", rowid: 7 },
+      ],
+    },
+    observation: {
+      recordOperation: async (_options: unknown, callback: (span: unknown) => unknown) => callback({}),
+    },
+  };
+  registerRecallMemory({
+    registerTool: (name: string, _config: unknown, handler: (args: unknown) => Promise<RecallToolResult>) => {
+      handlers[name] = handler;
+    },
+  } as unknown as Parameters<typeof registerRecallMemory>[0], engine as unknown as CompositionResult);
+  const handler = handlers.recall_memory;
+  if (!handler) throw new Error("recall_memory was not registered");
+  return handler;
+}
+
+interface RecallBody {
+  internal: Array<{ content: string }>;
+  hitsCount: number;
+  projectIndex: unknown[];
+  projectIndexNote?: string;
+}
+
+function parseRecallResult(result: RecallToolResult): RecallBody {
+  assert.notEqual(result.isError, true, "degradation must not turn into isError");
+  return JSON.parse(result.content[0]!.text) as RecallBody;
+}
+
+function assertNoServiceWrites(home: string): void {
+  assert.equal(existsSync(join(home, ".ans", "project-index.db")), false, "must not write project-index.db");
+  assert.equal(existsSync(join(home, ".ans", "server-token")), false, "must not mint a plugin server token");
+  assert.equal(existsSync(join(home, ".ans", "server.json")), false, "must not write the plugin server registry");
+  assert.equal(existsSync(join(home, ".ans", "ans.db")), false, "must not register or start a plugin server process");
 }
 
 test("recall fallback sends the current project and parses the hits", async () => {
@@ -84,6 +179,143 @@ test("recall fallback sends the current project and parses the hits", async () =
     await server.close();
     rmSync(current, { recursive: true, force: true });
     rmSync(other, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("recall degradation 6: dead plugin server port keeps the archive hit and says project index unavailable", async () => {
+  const current = project("degrade-6");
+  const home = mkdtempSync(join(tmpdir(), "ans-mcp-degrade-6-"));
+  const url = await deadPortUrl();
+  const env = isolatedEnv(home, { ANS_SERVER_TOKEN: "degrade-token", ANS_SERVER_URL: url });
+  try {
+    const recall = recallToolWithInternalHit(env, current);
+    const result = await recall({ query: "q", limit: 5 });
+    const body = parseRecallResult(result);
+    assert.equal(body.internal.length, 1, "the internal archive hit still comes back");
+    assert.equal(body.internal[0]!.content, "INTERNAL-ARCHIVE-HIT");
+    assert.equal(body.hitsCount, 1);
+    assert.deepEqual(body.projectIndex, []);
+    assert.match(body.projectIndexNote ?? "", /^project index unavailable: .+/);
+    assertNoServiceWrites(home);
+  } finally {
+    rmSync(current, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("recall degradation 7: non-2xx plugin server answers say HTTP <status>", async () => {
+  const current = project("degrade-7");
+  const home = mkdtempSync(join(tmpdir(), "ans-mcp-degrade-7-"));
+  try {
+    for (const status of [500, 401]) {
+      const server = await fakePluginServer({ status, body: JSON.stringify({ error: "no" }) });
+      try {
+        const env = isolatedEnv(home, { ANS_SERVER_TOKEN: "degrade-token", ANS_SERVER_URL: server.url });
+        const result = await recallToolWithInternalHit(env, current)({ query: "q", limit: 5 });
+        const body = parseRecallResult(result);
+        assert.equal(body.internal[0]!.content, "INTERNAL-ARCHIVE-HIT");
+        assert.equal(body.hitsCount, 1);
+        assert.deepEqual(body.projectIndex, []);
+        assert.equal(body.projectIndexNote, "project index unavailable: plugin server returned HTTP " + status);
+        assert.equal(server.bodies.length, 1, "the fallback sent one /recall request");
+        assertNoServiceWrites(home);
+      } finally {
+        await server.close();
+      }
+    }
+  } finally {
+    rmSync(current, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("recall degradation 8: fetch timeout and bad JSON both report the error message", async () => {
+  const current = project("degrade-8");
+  const home = mkdtempSync(join(tmpdir(), "ans-mcp-degrade-8-"));
+  try {
+    const badJson = await fakePluginServer({ status: 200, body: "{not json" });
+    try {
+      const env = isolatedEnv(home, { ANS_SERVER_TOKEN: "degrade-token", ANS_SERVER_URL: badJson.url });
+      const result = await recallToolWithInternalHit(env, current)({ query: "q", limit: 5 });
+      const body = parseRecallResult(result);
+      assert.equal(body.internal[0]!.content, "INTERNAL-ARCHIVE-HIT");
+      assert.equal(body.hitsCount, 1);
+      assert.deepEqual(body.projectIndex, []);
+      assert.match(body.projectIndexNote ?? "", /^project index unavailable: .*JSON/i);
+      assertNoServiceWrites(home);
+    } finally {
+      await badJson.close();
+    }
+
+    const slow = await fakePluginServer({ status: 200, delayMs: 3500 });
+    try {
+      const env = isolatedEnv(home, { ANS_SERVER_TOKEN: "degrade-token", ANS_SERVER_URL: slow.url });
+      const startedAt = Date.now();
+      const result = await recallToolWithInternalHit(env, current)({ query: "q", limit: 5 });
+      const elapsed = Date.now() - startedAt;
+      const body = parseRecallResult(result);
+      assert.equal(body.internal[0]!.content, "INTERNAL-ARCHIVE-HIT");
+      assert.equal(body.hitsCount, 1);
+      assert.deepEqual(body.projectIndex, []);
+      assert.match(body.projectIndexNote ?? "", /^project index unavailable: .*(abort|timeout)/i);
+      assert.ok(elapsed < 4500, "the 3 s fallback timeout bounds the call; took " + elapsed + " ms");
+      assertNoServiceWrites(home);
+    } finally {
+      await slow.close();
+    }
+  } finally {
+    rmSync(current, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("recall degradation 9: malformed hits are silently dropped with no note", async () => {
+  const current = project("degrade-9");
+  const home = mkdtempSync(join(tmpdir(), "ans-mcp-degrade-9-"));
+  try {
+    for (const replies of [
+      { body: JSON.stringify({ hits: "not-an-array" }) },
+      { body: JSON.stringify({ hits: [{ title: 123, url: "https://x" }, { url: "no-title" }, null] }) },
+    ]) {
+      const server = await fakePluginServer({ status: 200, ...replies });
+      try {
+        const env = isolatedEnv(home, { ANS_SERVER_TOKEN: "degrade-token", ANS_SERVER_URL: server.url });
+        const result = await recallToolWithInternalHit(env, current)({ query: "q", limit: 5 });
+        const body = parseRecallResult(result);
+        assert.equal(body.internal[0]!.content, "INTERNAL-ARCHIVE-HIT");
+        assert.equal(body.hitsCount, 1);
+        assert.deepEqual(body.projectIndex, []);
+        assert.equal(body.projectIndexNote, undefined, "malformed hits are not a failure note");
+        assertNoServiceWrites(home);
+      } finally {
+        await server.close();
+      }
+    }
+
+    const mixed = await fakePluginServer([{
+      title: "kept hit",
+      url: "https://kept.example/x",
+      snippet: "ok",
+      source: "tavily",
+      rank: 1,
+      createdAt: "now",
+    }, { title: null, url: "https://bad.example" }, null]);
+    try {
+      const env = isolatedEnv(home, { ANS_SERVER_TOKEN: "degrade-token", ANS_SERVER_URL: mixed.url });
+      const result = await recallToolWithInternalHit(env, current)({ query: "q", limit: 5 });
+      const body = parseRecallResult(result);
+      assert.equal(body.projectIndex.length, 1);
+      const kept = body.projectIndex[0];
+      assert.ok(kept && typeof kept === "object" && "title" in kept);
+      assert.equal(kept.title, "kept hit");
+      assert.equal(body.projectIndexNote, undefined);
+      assertNoServiceWrites(home);
+    } finally {
+      await mixed.close();
+    }
+  } finally {
+    rmSync(current, { recursive: true, force: true });
     rmSync(home, { recursive: true, force: true });
   }
 });
