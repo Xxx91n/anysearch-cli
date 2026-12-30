@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { entryErrorText } from "../src/entry-error.js";
+import { entryErrorText, writeEntryStderr, type EntryStderrSink } from "../src/entry-error.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MCP_DIR = join(HERE, "..");
@@ -67,6 +67,43 @@ function localGraph(root: string, followDynamic: boolean): { files: string[]; ex
     external: [...external].sort(),
   };
 }
+
+function fakeStderr(write: EntryStderrSink["write"]) {
+  let errorListener: (() => void) | undefined;
+  const sink: EntryStderrSink = {
+    once(event, listener) {
+      if (event === "error") errorListener = listener;
+    },
+    off(event, listener) {
+      if (event === "error" && errorListener === listener) errorListener = undefined;
+    },
+    write,
+  };
+  return { sink, emitError: () => errorListener?.(), hasErrorListener: () => errorListener !== undefined };
+}
+
+test("writeEntryStderr resolves on write completion, error event, sync throw, and timeout", async () => {
+  let completed: (() => void) | undefined;
+  const normal = fakeStderr((_chunk, callback) => { completed = callback; });
+  const normalPromise = writeEntryStderr("x", normal.sink);
+  completed?.();
+  await normalPromise;
+  assert.equal(normal.hasErrorListener(), false);
+
+  const errored = fakeStderr(() => {});
+  const errorPromise = writeEntryStderr("x", errored.sink);
+  errored.emitError();
+  await errorPromise;
+  assert.equal(errored.hasErrorListener(), false);
+
+  const thrown = fakeStderr(() => { throw new Error("closed"); });
+  await writeEntryStderr("x", thrown.sink);
+  assert.equal(thrown.hasErrorListener(), false);
+
+  const stuck = fakeStderr(() => {});
+  await writeEntryStderr("x", stuck.sink, 20);
+  assert.equal(stuck.hasErrorListener(), false);
+});
 
 test("entryErrorText falls back when the error cannot be stringified", () => {
   assert.equal(entryErrorText(new Error("boom")), "boom");

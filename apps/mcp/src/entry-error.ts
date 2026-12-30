@@ -9,19 +9,35 @@ export function entryErrorText(error: unknown): string {
   }
 }
 
-/** 写 stderr，写完（或 stderr 断开）再回调，避免紧跟 process.exit 截断报错。 */
-export function writeEntryStderr(text: string, done?: () => void): void {
-  let finished = false;
-  const finish = (): void => {
-    if (finished) return;
-    finished = true;
-    process.stderr.off("error", finish);
-    done?.();
-  };
-  process.stderr.once("error", finish);
-  try {
-    process.stderr.write(text, () => { finish(); });
-  } catch {
-    finish();
-  }
+export interface EntryStderrSink {
+  once(event: "error", listener: () => void): unknown;
+  off(event: "error", listener: () => void): unknown;
+  write(chunk: string, callback?: (error?: Error | null) => void): unknown;
+}
+
+/** 写 stderr，写完、断开或超时后 resolve，避免紧跟 process.exit 截断报错或挂死。 */
+export function writeEntryStderr(
+  text: string,
+  sink: EntryStderrSink = process.stderr,
+  timeoutMs = 1000,
+): Promise<void> {
+  return new Promise((resolve) => {
+    let finished = false;
+    let timer: NodeJS.Timeout | undefined;
+    const finish = (): void => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      sink.off("error", finish);
+      resolve();
+    };
+    timer = setTimeout(finish, timeoutMs);
+    timer.unref();
+    sink.once("error", finish);
+    try {
+      sink.write(text, () => { finish(); });
+    } catch {
+      finish();
+    }
+  });
 }

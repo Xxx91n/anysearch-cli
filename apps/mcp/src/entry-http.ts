@@ -33,7 +33,7 @@ async function main(options: McpServeOptions) {
     const handle = await startDaemon(engine, toolState, {
       port,
       portSpecified,
-      fatal: (error) => { void exitOnStartupFailure(() => processRecord, error); },
+      fatal: (error) => { void exitOnStartupFailure(() => processRecord, error).catch(() => process.exit(1)); },
       idleExit: {
         endProcessRecord: () => {
           const record = processRecord;
@@ -55,7 +55,9 @@ async function main(options: McpServeOptions) {
   const httpServer = app.listen(port, "127.0.0.1", () => {
     process.stderr.write("anysearch MCP server: HTTP transport on port " + port + "\n");
   });
-  httpServer.on("error", (error: Error) => { void exitOnStartupFailure(() => processRecord, error); });
+  httpServer.on("error", (error: Error) => {
+    void exitOnStartupFailure(() => processRecord, error).catch(() => process.exit(1));
+  });
 }
 
 export function runHttp(options: McpServeOptions): Promise<void> {

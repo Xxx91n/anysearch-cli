@@ -75,12 +75,11 @@ async function entry(): Promise<void> {
         lines.push("anysearch MCP server error: drain failed: " + entryErrorText(drainError) + "\n");
       }
       if (exitOnStartupFailure) {
-        await exitOnStartupFailure(() => undefined, error);
+        await exitOnStartupFailure(() => undefined, error).catch(() => process.exit(1));
       }
     }
-    const { promise, resolve } = Promise.withResolvers<void>();
-    writeEntryStderr(lines.join(""), resolve);
-    await promise;
+    process.exitCode = 1;
+    await writeEntryStderr(lines.join(""));
     process.exit(1);
   }
 }

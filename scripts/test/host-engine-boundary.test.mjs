@@ -251,11 +251,9 @@ test("the scan really sees both host trees and their allowed imports", () => {
   const runMcpEntry = functionBody(exitDrainText, "runMcpEntry");
   assert.notEqual(runMcpEntry, "", "runMcpEntry exists");
   const entryTryMatch = runMcpEntry.match(/try\s*\{/);
-  const entryTryBlock = braceBlock(
-    runMcpEntry,
-    entryTryMatch ? runMcpEntry.indexOf("{", entryTryMatch.index) : -1,
-  );
-  assert.notEqual(entryTryBlock, "", "runMcpEntry has a try block");
+  assert.ok(entryTryMatch, "runMcpEntry has a try block");
+  const entryTryBlock = braceBlock(runMcpEntry, runMcpEntry.indexOf("{", entryTryMatch.index));
+  assert.notEqual(entryTryBlock, "", "runMcpEntry try block is parseable");
   assert.match(
     entryTryBlock,
     /registerMcpExitDrain\s*\(\s*getRecord\s*\)/,
