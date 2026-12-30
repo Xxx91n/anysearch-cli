@@ -45,6 +45,12 @@ export function parseMcpArgs(argv: readonly string[]): McpArgsResult {
     if (extra !== undefined) return { ok: false, error: "unknown argument: " + extra };
     return { ok: true, options: { command: "status", help: false } };
   }
+  if (argv.includes("--bridge")) {
+    if (argv.includes("--port")) return { ok: false, error: "--bridge does not take --port" };
+    if (argv.includes("--transport") || argv.includes("--daemon")) {
+      return { ok: false, error: "--bridge cannot be combined with --transport or --daemon" };
+    }
+  }
   let transport: McpTransport = "stdio";
   let transportSet = false;
   let port = 3001;
@@ -83,7 +89,6 @@ export function parseMcpArgs(argv: readonly string[]): McpArgsResult {
       continue;
     }
     if (arg === "--port") {
-      if (bridge) return { ok: false, error: "--bridge does not take --port" };
       const value: string | undefined = argv[++i];
       const parsed = value === undefined ? undefined : parseDecimalInt(value);
       if (parsed === undefined || parsed < 1 || parsed > 65535) {
@@ -96,12 +101,6 @@ export function parseMcpArgs(argv: readonly string[]): McpArgsResult {
     return { ok: false, error: "unknown argument: " + arg };
   }
 
-  if (bridge && (transportSet || daemon)) {
-    return { ok: false, error: "--bridge cannot be combined with --transport or --daemon" };
-  }
-  if (bridge && portSpecified) {
-    return { ok: false, error: "--bridge does not take --port" };
-  }
   if (daemon && transportSet && transport !== "http") {
     return { ok: false, error: "--daemon implies --transport http; --transport stdio conflicts with it" };
   }

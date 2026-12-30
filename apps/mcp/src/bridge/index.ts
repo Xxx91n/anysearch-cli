@@ -8,13 +8,13 @@
 // daemon owns both. The daemon is spawned detached on demand (neutral cwd), and
 // never killed when the bridge exits.
 import { spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ANS_PROJECT_HEADER, encodeProjectHeader } from "@anysearch-cli/kernel/wire-headers";
 import { ansMcpNeutralDir } from "@anysearch-cli/store/paths";
-import { readServerToken, resolveActiveDomain } from "@anysearch-cli/store/local-service";
+import { readMcpDaemonToken, resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import { readMcpServerRegistry, type McpServerRegistryEntry } from "@anysearch-cli/store/mcp-server-registry";
 import { resolveProjectContext } from "@anysearch-cli/store/project-context";
 import { anchorDaemonPathEnv } from "../daemon-env.js";
@@ -25,6 +25,7 @@ import { anchorDaemonPathEnv } from "../daemon-env.js";
 // transport rejects a 2026-07-28 header with 400 before dispatch.
 const LEGACY_PROTOCOL_VERSION = "2025-11-25";
 const MODERN_PROTOCOL_VERSION = "2026-07-28";
+const KNOWN_PROTOCOL_VERSIONS = new Set(["2024-11-05", "2025-03-26", "2025-06-18", LEGACY_PROTOCOL_VERSION]);
 const METHOD_INITIALIZE = "initialize";
 const METHOD_CANCELLED = "notifications/cancelled";
 const RPC_PARSE_ERROR = -32700;
@@ -93,16 +94,30 @@ function trimTrailingSlashes(url: string): string {
 function mcpEntryScript(): string {
   const here = fileURLToPath(import.meta.url);
   if (here.endsWith(".ts")) return join(dirname(here), "..", "index.ts");
+  // Built bundle: find dist/index.js from the package root, not from the
+  // chunk's directory, so bundler chunk placement cannot break the spawn.
+  let dir = dirname(here);
+  for (;;) {
+    if (existsSync(join(dir, "package.json"))) {
+      const built = join(dir, "dist", "index.js");
+      if (existsSync(built)) return built;
+      break;
+    }
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
   return join(dirname(here), "index.js");
 }
 
-/** Client token precedence: ANS_MCP_KEY > ANS_SERVER_TOKEN > read-only token file. */
-function bridgeToken(env: NodeJS.ProcessEnv): string | null {
-  const mcpKey = env.ANS_MCP_KEY?.trim();
-  if (mcpKey) return mcpKey;
-  const token = readServerToken(env);
-  const trimmed = token?.trim();
-  return trimmed ? trimmed : null;
+function trustedDaemonBaseUrl(raw: string): string | null {
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "http:" || url.hostname !== "127.0.0.1") return null;
+    return url.origin;
+  } catch {
+    return null;
+  }
 }
 
 type HealthProbeOutcome = "healthy" | "unauthorized" | "unhealthy";
@@ -203,11 +218,13 @@ async function inspectEntry(
   entry: McpServerRegistryEntry,
   domain: string,
 ): Promise<EntryCheck> {
-  const token = bridgeToken(env);
+  const baseUrl = trustedDaemonBaseUrl(entry.url);
+  if (!baseUrl) return { kind: "unhealthy" };
+  const token = readMcpDaemonToken(env);
   if (!token) return { kind: "unhealthy" };
   const outcome = await probeHealth(entry, token);
   if (outcome === "healthy") {
-    return { kind: "healthy", conn: { baseUrl: trimTrailingSlashes(entry.url), token } };
+    return { kind: "healthy", conn: { baseUrl, token } };
   }
   if (outcome === "unauthorized") {
     return {
@@ -262,7 +279,9 @@ function extractDaemonError(status: number, parsed: unknown): { code: number; me
   if (parsed && typeof parsed === "object" && "error" in parsed) {
     const error = parsed.error;
     if (error && typeof error === "object") {
-      const code = "code" in error && typeof error.code === "number" ? error.code : RPC_INTERNAL_ERROR;
+      const code = "code" in error && typeof error.code === "number" && Number.isInteger(error.code) && error.code < 0
+        ? error.code
+        : RPC_INTERNAL_ERROR;
       const message = "message" in error && typeof error.message === "string" && error.message
         ? error.message
         : fallback;
@@ -297,15 +316,21 @@ export async function runBridge(): Promise<void> {
   // beyond stdin EOF and SIGINT/SIGTERM.
   process.stdout.on("error", (error: NodeJS.ErrnoException) => {
     if (error.code !== "EPIPE") warn("stdout error: " + errorText(error));
-    process.exit(error.code === "EPIPE" ? 0 : 1);
+    leaveNow(error.code === "EPIPE" ? 0 : 1);
   });
 
   function leaveNow(code: number): void {
     if (leaving) return;
     leaving = true;
     const exit = (): void => process.exit(code);
-    if (process.stdout.writableLength > 0) process.stdout.once("drain", exit);
-    else exit();
+    if (process.stdout.writableLength > 0) {
+      // A peer that stopped reading would never send drain; cap the wait.
+      const timer = setTimeout(() => process.exit(code), 1000);
+      process.stdout.once("drain", () => {
+        clearTimeout(timer);
+        exit();
+      });
+    } else exit();
   }
 
   function leaveWhenDrained(): void {
@@ -325,7 +350,13 @@ export async function runBridge(): Promise<void> {
 
   function writeFrame(frame: unknown): void {
     pendingStdoutWrites += 1;
-    process.stdout.write(JSON.stringify(frame) + "\n", onFrameWritten);
+    const flushed = process.stdout.write(JSON.stringify(frame) + "\n", onFrameWritten);
+    if (!flushed) {
+      process.stdin.pause();
+      process.stdout.once("drain", () => {
+        if (!stdinClosed) process.stdin.resume();
+      });
+    }
   }
 
   function invalidateConnection(conn: BridgeConnection): void {
@@ -373,14 +404,15 @@ export async function runBridge(): Promise<void> {
     });
   }
 
+  function negotiateProtocolVersion(version: unknown): string | null {
+    if (typeof version !== "string") return null;
+    if (version === MODERN_PROTOCOL_VERSION) return LEGACY_PROTOCOL_VERSION;
+    return KNOWN_PROTOCOL_VERSIONS.has(version) ? version : null;
+  }
+
   function emitFrame(frame: unknown, isInitialize: boolean, expectedId: unknown): number {
     if (frame === null || frame === undefined) return 0;
-    if (Array.isArray(frame)) {
-      let emitted = 0;
-      for (const item of frame) emitted += emitFrame(item, isInitialize, expectedId);
-      return emitted;
-    }
-    if (typeof frame !== "object") return 0;
+    if (Array.isArray(frame) || typeof frame !== "object") return 0;
     const message = frame as JsonRpcMessage;
     if (!("jsonrpc" in message)) {
       // Plain HTTP error body ({ error: { code, message } }) for a request.
@@ -392,12 +424,12 @@ export async function runBridge(): Promise<void> {
       return 0;
     }
     if (isInitialize && message.result && typeof message.result === "object" && "protocolVersion" in message.result) {
-      const version = message.result.protocolVersion;
-      if (typeof version === "string" && version) {
-        // The HTTP transport's supported-version gate rejects a modern header
-        // with 400 before dispatch; only the legacy value can be sent back.
-        negotiatedVersion = version === MODERN_PROTOCOL_VERSION ? LEGACY_PROTOCOL_VERSION : version;
-      }
+      // The HTTP transport rejects a modern header with 400 before dispatch,
+      // so clamp the negotiated value to a supported one and tell the client
+      // the same version the bridge will send on subsequent requests.
+      const result = message.result as Record<string, unknown>;
+      negotiatedVersion = negotiateProtocolVersion(result.protocolVersion) ?? LEGACY_PROTOCOL_VERSION;
+      result.protocolVersion = negotiatedVersion;
     }
     writeFrame(message);
     return 1;
@@ -439,6 +471,7 @@ export async function runBridge(): Promise<void> {
       }
       if (final) {
         if (buffer.length > 0) consumeLine(buffer);
+        // Some daemons omit the trailing blank line; dispatch what is left.
         dispatchEvent();
         buffer = "";
       }
@@ -482,7 +515,7 @@ export async function runBridge(): Promise<void> {
       await cancelBody(response);
       if (aborter.signal.aborted) return;
       if (id !== undefined && id !== null) {
-        writeFrame(errorResponse(id, RPC_INTERNAL_ERROR, "anysearch MCP daemon returned an empty response"));
+        writeFrame(errorResponse(id, RPC_INTERNAL_ERROR, "anysearch MCP daemon answered HTTP " + response.status + " for a request"));
       }
       return;
     }
@@ -545,7 +578,7 @@ export async function runBridge(): Promise<void> {
     const hasId = message.id !== undefined && message.id !== null;
     const hasMethod = typeof message.method === "string";
     const idIsValid = !hasId || typeof message.id === "string" || typeof message.id === "number";
-    const isResponse = hasId && !hasMethod && ("result" in message || "error" in message);
+    const isResponse = hasId && !hasMethod && (("result" in message) !== ("error" in message));
     if (message.jsonrpc !== "2.0" || !idIsValid || (!hasMethod && !isResponse)) {
       writeFrame(errorResponse(message.id, RPC_INVALID_REQUEST, "Invalid Request"));
       return;
@@ -583,8 +616,13 @@ export async function runBridge(): Promise<void> {
           conn = await ensureConnection();
           await postNoReply(conn, message);
         } catch (error) {
-          if (conn) invalidateConnection(conn);
-          warn("message failed: " + errorText(error));
+          const name = error instanceof Error ? error.name : "";
+          if (name === "TimeoutError" || name === "AbortError") {
+            warn("message timed out: " + errorText(error));
+          } else {
+            if (conn) invalidateConnection(conn);
+            warn("message failed: " + errorText(error));
+          }
         }
       }
     } finally {

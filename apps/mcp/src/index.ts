@@ -45,7 +45,7 @@ async function entry(): Promise<void> {
 
 entry().catch((error) => {
   process.stderr.write(
-    "anysearch MCP server error: " + (error instanceof Error ? error.message : String(error)) + "\n",
+    "ans-mcp: " + (error instanceof Error ? error.message : String(error)) + "\n",
   );
   process.exit(1);
 });

@@ -38,9 +38,9 @@ import { evalIntegrityCheck, SHIP_OVERRIDE_REASON_CODES } from "./eval-integrity
 import { GOLDEN_FILE, goldenShapeProblems, isLiveScope } from "./golden-shape.mjs";
 import { checkQuarantineRatchet } from "./quarantine-ratchet.mjs";
 import { discoverAllLocalActions, classifyLocalUsesRef, resolveYaml } from "./check-workflows.mjs";
-// stripComments is not a full tokenizer and can mis-handle a regex literal
-// after a keyword; none of the scanned files use that form today.
+// stripComments is a lightweight comment stripper, not a full tokenizer.
 import { stripComments } from "./strip-comments.mjs";
+import { checkBridgeStdoutTree } from "./bridge-stdout-check.mjs";
 import { dshPlaneMissing } from "./dsh-plane-anchors.mjs";
 import { LANES } from "./ci-changes.mjs";
 import { ansDbPath } from "./ans-home.mjs";
@@ -264,16 +264,12 @@ function stepStaticAssertions() {
   }
   report("pass", `tool registry wires ${tools.length} ans_* tools`);
 
-  // 1d.: stdout purity — apps/mcp/src (except the thin bridge) + packages/kernel/src
-  // must not call console.* / process.stdout.*. Plugin hooks legitimately write
-  // stdout (host contract); they are out of scope. The thin bridge
-  // (apps/mcp/src/bridge) writes JSON-RPC lines on stdout; it gets its own check below.
-  // `ans mcp status` prints its report to stdout in status mode; allow that
-  // one literal exactly once in status.ts, so any extra write still fails.
+  // 1d.: stdout purity — apps/mcp/src (except apps/mcp/src/bridge) and
+  // packages/kernel/src must not write stdout. Plugin hooks write stdout by
+  // contract; status.ts prints its report once. The bridge is checked below.
   const stdoutAllowed = new Map([["apps/mcp/src/status.ts", "process.stdout.write(text)"]]);
   const BRIDGE_DIR = "apps/mcp/src/bridge";
   const SOURCE_EXTS = /\.(ts|mts|cts)$/;
-  const BRIDGE_EXTS = /\.(ts|mts|cts|js|mjs|cjs)$/;
   const relPath = (p) => path.relative(ROOT, p).split(path.sep).join("/");
   const walkSourceFiles = (abs, exts = SOURCE_EXTS) => {
     const files = [];
@@ -281,6 +277,7 @@ function stepStaticAssertions() {
     while (stack.length) {
       const cur = stack.pop();
       for (const e of fs.readdirSync(cur, { withFileTypes: true })) {
+        if (e.isSymbolicLink()) continue;
         const p = path.join(cur, e.name);
         if (e.isDirectory()) stack.push(p);
         else if (exts.test(e.name)) files.push(p);
@@ -320,45 +317,17 @@ function stepStaticAssertions() {
 
   // 1d-bridge: the bridge may write stdout only as JSON-RPC frames.
   {
-    const bridgeAbs = path.join(ROOT, BRIDGE_DIR);
-    if (!fs.existsSync(bridgeAbs)) {
-      fail(`${BRIDGE_DIR} missing: the thin bridge owns the only stdout writer`);
-    }
-    const bridgeDirty = [];
-    let writeSites = 0;
-    const frameWrite = /process\.stdout\.write\s*\(\s*JSON\.stringify\([A-Za-z_$][\w$]*\)\s*\+\s*"\\n"(?:\s*,\s*[A-Za-z_$][\w$]*)?\s*\)/g;
-    for (const p of walkSourceFiles(bridgeAbs, BRIDGE_EXTS)) {
-      const src = stripComments(fs.readFileSync(p, "utf8"));
-      const rel = relPath(p);
-      for (const m of src.matchAll(/\bconsole\s*\.[A-Za-z_$][\w$]*/g)) {
-        bridgeDirty.push(`${rel} — ${m[0]}`);
-      }
-      for (const m of src.matchAll(/\bwriteSync\s*\(/g)) {
-        bridgeDirty.push(`${rel} — direct fd write: ${m[0]}`);
-      }
-      for (const m of src.matchAll(/\bprocess\s*\[\s*["']stdout["']\s*\]/g)) {
-        bridgeDirty.push(`${rel} — indirect stdout access: ${m[0]}`);
-      }
-      for (const m of src.matchAll(/\bprocess\s*\.\s*stdout\b(?!\s*\.\s*(?:write|on|once|writableLength)\b)/g)) {
-        bridgeDirty.push(`${rel} — unexpected stdout reference: ${m[0]}`);
-      }
-      const allWriteCalls = [...src.matchAll(/process\.stdout\.write\s*\(/g)].length;
-      const allowedWrites = [...src.matchAll(frameWrite)].length;
-      writeSites += allowedWrites;
-      if (allWriteCalls !== allowedWrites) {
-        bridgeDirty.push(`${rel} — stdout write is not a JSON-RPC frame`);
-      }
-    }
-    if (bridgeDirty.length) {
+    const bridgeCheck = checkBridgeStdoutTree(ROOT, BRIDGE_DIR);
+    if (bridgeCheck.violations.length) {
       fail(
-        `bridge stdout purity violation:\n  - ${bridgeDirty.join("\n  - ")}\n` +
+        `bridge stdout purity violation:\n  - ${bridgeCheck.violations.join("\n  - ")}\n` +
         "the bridge writes JSON-RPC frames only on stdout; use process.stderr.write for logs."
       );
     }
-    if (writeSites === 0) {
-      fail(`${BRIDGE_DIR} has no stdout write site; the bridge must forward frames`);
-    }
-    report("pass", `bridge stdout writes JSON-RPC frames only (${writeSites} write site${writeSites === 1 ? "" : "s"})`);
+    report(
+      "pass",
+      `bridge stdout writes JSON-RPC frames only (${bridgeCheck.writeSites} write site${bridgeCheck.writeSites === 1 ? "" : "s"})`,
+    );
   }
 
   // Design: source-text occurrence counts are not gate assertions — the same
