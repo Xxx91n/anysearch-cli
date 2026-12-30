@@ -66,7 +66,6 @@ export interface McpStatusReport {
   dbPath: string;
   dbPresent: boolean;
   dbError: string | null;
-  dbUnread: boolean;
   processes: StatusProcessRow[];
   tasks: StatusTaskRow[];
   gate: StatusGate | null;
@@ -83,7 +82,7 @@ async function probeHealth(entry: McpServerRegistryEntry, env: NodeJS.ProcessEnv
   if (probe.kind === "unauthorized") {
     return {
       ok: false,
-      reason: "HTTP 401：令牌被拒（daemon 用了 ANS_MCP_KEY 时，status 也要用同一个值）",
+      reason: "HTTP 401：令牌被拒（确认 status 和 daemon 用同一个 ANS_MCP_KEY；没设时再核对 ANS_SERVER_TOKEN 或同一 HOME 下的安装令牌）",
     };
   }
   if (probe.kind === "http") {
@@ -203,7 +202,6 @@ export async function collectMcpStatus(env: NodeJS.ProcessEnv = process.env): Pr
     dbPath,
     dbPresent: domain !== null && dbPath !== ":memory:" && existsSync(dbPath),
     dbError: registry.error,
-    dbUnread: domain === null,
     processes: registry.processes,
     tasks: registry.tasks,
     gate: registry.gate,
@@ -259,7 +257,7 @@ export function formatMcpStatus(report: McpStatusReport): string {
     lines.push("entry=mcp 进程行：没读（库读不了）");
     lines.push("未收尾的 mcp.* 任务：没读（库读不了）");
     lines.push("升级准入：没读（库读不了）");
-  } else if (report.dbUnread) {
+  } else if (report.domainError) {
     lines.push("进程登记库：没读（领域名不合法）");
   } else {
     if (!report.dbPresent) {
