@@ -17,7 +17,13 @@ export function loadRequired<T>(
   const pendingLoad = inFlight.get(key);
   if (pendingLoad) return pendingLoad as Promise<T>;
 
-  const pending = Promise.resolve().then(load).then(
+  let loading: Promise<unknown>;
+  try {
+    loading = Promise.resolve(load());
+  } catch (error) {
+    loading = Promise.reject(error);
+  }
+  const pending = loading.then(
     (module) => {
       inFlight.delete(key);
       const value = (module as Record<string, unknown> | null | undefined)?.[exportName];
