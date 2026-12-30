@@ -156,12 +156,9 @@ const DEFAULT_MCP_BASE_URL = 'http://127.0.0.1:3001';
 const MCP_ACCEPT = 'application/json, text/event-stream';
 
 /**
- * Resolve the MCP endpoint at call time: `ANS_MCP_URL` > the active domain's
- * live discovery record (`~/.ans/mcp/<domain>.json`, pid alive) > default
- * 3001.
- *
- * Design: resolve on every call instead of caching at load — a daemon restart
- * or `ans domain` switch must not need a dsh plugin reload.
+ * Design: resolve the MCP endpoint per call — `ANS_MCP_URL` > the active
+ * domain's live discovery record (`~/.ans/mcp/<domain>.json`, pid alive) >
+ * default 3001; caching at load would miss daemon restarts and domain switches.
  */
 export function resolveMcpBaseUrl(env: NodeJS.ProcessEnv = process.env): string {
   const explicit = env.ANS_MCP_URL?.trim();
@@ -173,14 +170,9 @@ export function resolveMcpBaseUrl(env: NodeJS.ProcessEnv = process.env): string 
 }
 
 /**
- * Resolve the Bearer token at call time: `ANS_MCP_KEY` > `ANS_SERVER_TOKEN` >
- * `~/.ans/server-token`. Read-only: the plugin never creates a token file. A
- * non-empty `ANS_MCP_KEY` strictly overrides the install token; blank counts
- * as unset (same rule as the daemon).
- *
- * Design: read-only token resolution with strict ANS_MCP_KEY precedence — a
- * client must never mint the install token, and the daemon rejects the shared
- * token when ANS_MCP_KEY is set.
+ * Design: read-only Bearer resolution — `ANS_MCP_KEY` > `ANS_SERVER_TOKEN` >
+ * `~/.ans/server-token`; never create the token file, and a non-empty
+ * `ANS_MCP_KEY` strictly overrides the shared install token (blank is unset).
  */
 export function resolveMcpBearer(env: NodeJS.ProcessEnv = process.env): string {
   const key = env.ANS_MCP_KEY?.trim();
@@ -192,6 +184,11 @@ let rpcSeq = 0;
 interface McpChannel { version: string }
 /** One MCP initialize/initialized handshake per (base,token); cleared on failure. */
 const channels = new Map<string, Promise<McpChannel | null>>();
+const MAX_CHANNELS = 8;
+
+function channelKey(base: string, token: string): string {
+  return base + '|' + token;
+}
 
 async function mcpHandshake(base: string, token: string): Promise<McpChannel | null> {
   const init = await callServer(base + '/mcp', token, {
@@ -208,7 +205,7 @@ async function mcpHandshake(base: string, token: string): Promise<McpChannel | n
 }
 
 function mcpChannel(base: string, token: string): Promise<McpChannel | null> {
-  const key = base + '|' + token;
+  const key = channelKey(base, token);
   let p = channels.get(key);
   if (!p) {
     // Design: never cache a failed handshake — caching null would wedge every
@@ -225,21 +222,23 @@ function mcpChannel(base: string, token: string): Promise<McpChannel | null> {
       },
     );
     channels.set(key, pending);
+    if (channels.size > MAX_CHANNELS) {
+      const oldest = channels.keys().next().value;
+      if (oldest !== undefined) channels.delete(oldest);
+    }
     p = pending;
   }
   return p;
 }
 
-/** After a transport failure: re-read discovery and refresh the handshake once for the next call. */
-async function rehandshakeAfterTransportFailure(): Promise<void> {
+/** Design: after a transport failure, re-read discovery and refresh the handshake once in the background for the next call. */
+function rehandshakeAfterTransportFailure(): void {
   const base = resolveMcpBaseUrl();
   const token = resolveMcpBearer();
-  channels.delete(base + '|' + token); // force a fresh initialize
-  try {
-    await mcpChannel(base, token);
-  } catch {
+  channels.delete(channelKey(base, token)); // force a fresh initialize
+  void mcpChannel(base, token).catch(() => {
     /* a failed handshake cleared its own cache entry; the next call retries */
-  }
+  });
 }
 
 /**
@@ -262,13 +261,14 @@ async function callAnsTool(wire: KernelToolName, args: Record<string, unknown>, 
   // the project root is unknown (null) no header is sent. A projectPaths the
   // model chose itself is sent through untouched.
   const root = projectRoot();
-  for (let attempt = 0; attempt < 2; attempt++) {
+  let allowSessionRetry = true;
+  for (;;) {
     const base = resolveMcpBaseUrl();
     const token = resolveMcpBearer();
-    const key = base + '|' + token;
+    const key = channelKey(base, token);
     const ch = await mcpChannel(base, token);
     if (!ch) {
-      throw new Error('ans-mcp unavailable at ' + base + ': MCP initialize handshake failed');
+      throw new Error('ans-mcp unavailable at ' + base + ': MCP initialize handshake failed (endpoint down or auth rejected)');
     }
     const resp = await callServer(base + '/mcp', token, {
       jsonrpc: '2.0', id: ++rpcSeq, method: 'tools/call',
@@ -286,18 +286,23 @@ async function callAnsTool(wire: KernelToolName, args: Record<string, unknown>, 
       signal: exec.signal,
     });
     if (resp === null) {
+      if (exec.signal.aborted) throw new Error('ans-mcp tools/call ' + wire + ' aborted');
       // Design: a transport failure re-reads discovery and refreshes the
-      // handshake once, but never replays the request — ans_chat and other
-      // tools can have side effects, so this call fails clearly and only the
-      // next call retries against the refreshed endpoint.
+      // handshake once in the background, but never replays the request —
+      // ans_chat and other tools can have side effects, so this call fails
+      // clearly and only the next call retries against the refreshed endpoint.
       channels.delete(key);
-      await rehandshakeAfterTransportFailure();
+      rehandshakeAfterTransportFailure();
       throw new Error('ans-mcp tools/call ' + wire + ' failed at ' + base + ': transport error');
     }
     const rpcError = resp.error as { code?: number; message?: string } | undefined;
     if (rpcError) {
       // session/not-initialized errors re-handshake once; other RPC errors surface.
-      if ((rpcError.code === -32001 || rpcError.code === -32600) && attempt === 0) { channels.delete(key); continue; }
+      if ((rpcError.code === -32001 || rpcError.code === -32600) && allowSessionRetry) {
+        allowSessionRetry = false;
+        channels.delete(key);
+        continue;
+      }
       throw new Error('ans-mcp tools/call ' + wire + ': ' + (rpcError.message ?? 'rpc error'));
     }
     const result = resp.result as { content?: ContentBlock[]; isError?: boolean; structuredContent?: Record<string, unknown> } | undefined;
@@ -313,7 +318,6 @@ async function callAnsTool(wire: KernelToolName, args: Record<string, unknown>, 
       ...(typeof taskId === 'string' && taskId.length > 0 ? { taskId } : {}),
     };
   }
-  throw new Error('ans-mcp tools/call ' + wire + ': retry exhausted');
 }
 
 export function apply(ctx: Context): void {

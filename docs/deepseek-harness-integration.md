@@ -123,6 +123,8 @@ when set, otherwise the active domain's live discovery record
 `~/.ans/mcp/<domain>.json` (`pid` alive), otherwise `http://127.0.0.1:3001`.
 Serve it with `ans-mcp --transport http` (standalone) or
 `ans-mcp --transport http --daemon` (shared daemon for the Active Domain).
+`ANS_MCP_URL` is explicit operator input and is not forced to loopback; pointing
+it at a remote endpoint sends the bearer token there.
 The Bearer token is resolved on every call as `ANS_MCP_KEY > ANS_SERVER_TOKEN >
 ~/.ans/server-token`; the token file is read-only (the bundle never creates
 one), and a non-empty `ANS_MCP_KEY` strictly overrides the install token. The
