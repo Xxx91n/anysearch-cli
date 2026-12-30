@@ -27,23 +27,21 @@ export function stripComments(src, options = {}) {
       continue;
     }
     if (regex) {
-      if (maskRegex) {
-        if (ch === "\\") {
-          const escaped = next ?? "";
-          out += escaped === "\n" ? " \n" : " ".repeat(1 + escaped.length);
-          i++;
-          continue;
-        }
-        out += ch === "\n" ? "\n" : " ";
-        if (ch === "[") inClass = true;
-        if (ch === "]") inClass = false;
-        if (ch === "/" && !inClass) { regex = false; prev = ch; lastWord = ""; lastWordAfterDot = false; inWord = false; }
+      if (ch === "\\") {
+        const escaped = next ?? "";
+        out += maskRegex ? (escaped === "\n" ? " \n" : " ".repeat(1 + escaped.length)) : ch + escaped;
+        i++;
         continue;
       }
-      out += ch;
-      if (ch === "\\") { out += next ?? ""; i++; continue; }
-      if (ch === "[") { inClass = true; continue; }
-      if (ch === "]") { inClass = false; continue; }
+      if (ch === "\n") {
+        out += "\n";
+        regex = false;
+        inClass = false;
+        continue;
+      }
+      if (ch === "[") inClass = true;
+      if (ch === "]") inClass = false;
+      out += maskRegex ? " " : ch;
       if (ch === "/" && !inClass) { regex = false; prev = ch; lastWord = ""; lastWordAfterDot = false; inWord = false; }
       continue;
     }
@@ -65,7 +63,7 @@ export function stripComments(src, options = {}) {
     if (ch === "/" && (isRegexStart(prev) || (!lastWordAfterDot && REGEX_KEYWORDS.has(lastWord)))) {
       regex = true;
       inClass = false;
-      out += maskRegex ? " " : ch;
+      out += ch;
       lastWord = "";
       lastWordAfterDot = false;
       inWord = false;
