@@ -21,12 +21,14 @@ The complete product ships the MCP entry (`mcp/dist/index.js`). `ans mcp`
 routes to that entry in the same process: it does not load the CLI bundle,
 spawn a second Node process, or write an `entry=cli` process row. A directly
 launched `ans-mcp` and `ans mcp` both register one `entry=mcp` row when the
-server starts. `ans mcp --version` / `-v` (and direct `ans-mcp --version` / `-v`)
-prints the package version, `ans mcp --installation` reports `entryRole: "ans-mcp"`
-and the MCP executable, and `ans mcp --help` / `-h` (or `ans-mcp --help` / `-h`)
-prints the usage to stderr and exits 0 without starting the server or registering
-a process row. Unknown arguments, invalid `--transport` / `--port` values and
-conflicting mode flags exit 2 with usage.
+server starts. `ans mcp --version` / `-v` prints the product version,
+`ans mcp --installation` reports `entryRole: "ans-mcp"` and the MCP executable,
+and `ans mcp --help` / `-h` prints the usage to stderr and exits 0 without
+starting the server or registering a process row. The MCP entry
+(`mcp/dist/index.js`) answers `--version` / `-v` with its package version and
+`--help` / `-h` with the same usage, also without starting the server. Unknown
+arguments, invalid `--transport` / `--port` values and conflicting mode flags
+exit 2 with usage.
 
 `ans mcp status` is the read-only diagnostic for the Active Domain: it reads
 the discovery file (`~/.ans/mcp/<domain>.json`), probes a recorded daemon's

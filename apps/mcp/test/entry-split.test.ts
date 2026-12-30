@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -24,7 +24,7 @@ function withoutComments(text: string): string {
 }
 
 function repoPath(file: string): string {
-  return file.slice(REPO_ROOT.length + 1).split("\\").join("/");
+  return relative(REPO_ROOT, file).split(sep).join("/");
 }
 
 function specifiers(file: string, followDynamic: boolean): string[] {

@@ -7,14 +7,12 @@ import { createMcpToolState } from "./tool-state.js";
 import { ansDurableDbPath } from "@anysearch-cli/store";
 import { registerMcpProcess, type McpProcessRecord } from "./mcp-process.js";
 import { exitOnStartupFailure, registerExitDrain } from "./exit-drain.js";
-import type { McpOptions } from "./cli-args.js";
-
-type ServeOptions = Extract<McpOptions, { command: "serve" }>;
+import type { McpServeOptions } from "./cli-args.js";
 
 /** This process's record in the task registry; registered in main(), closed on exit. */
 let processRecord: McpProcessRecord | undefined;
 
-async function main(options: ServeOptions) {
+async function main(options: McpServeOptions) {
   // stdio has no transport options to apply here; the parameter stays for the
   // shared entry shape pinned by the host-engine boundary guard.
   void options;
@@ -37,7 +35,7 @@ async function main(options: ServeOptions) {
  * Start the stdio MCP server for an already-parsed mode. Startup failures take
  * the drain + exit 1 path, same as the MCP entry always did.
  */
-export async function runServer(options: ServeOptions): Promise<void> {
+export async function runServer(options: McpServeOptions): Promise<void> {
   try {
     // Every way out ends the process record, then drains the store's native
     // handles: `end()` writes through the registry connection, which the drain

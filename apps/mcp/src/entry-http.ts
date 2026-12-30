@@ -10,14 +10,12 @@ import { markHttpTransport } from "./transport-mode.js";
 import { ansDurableDbPath } from "@anysearch-cli/store";
 import { registerMcpProcess, type McpProcessRecord } from "./mcp-process.js";
 import { exitOnStartupFailure, registerExitDrain } from "./exit-drain.js";
-import type { McpOptions } from "./cli-args.js";
-
-type ServeOptions = Extract<McpOptions, { command: "serve" }>;
+import type { McpServeOptions } from "./cli-args.js";
 
 /** This process's record in the task registry; registered in main(), closed on exit. */
 let processRecord: McpProcessRecord | undefined;
 
-async function main(options: ServeOptions) {
+async function main(options: McpServeOptions) {
   const { port, daemon, portSpecified } = options;
   // Design: 先按启动目录把相对路径 env 转成绝对路径，再切到中性 cwd — 数据库和进程记录才不会分到两个目录。
   if (daemon) {
@@ -74,7 +72,7 @@ async function main(options: ServeOptions) {
  * Start the HTTP server for an already-parsed mode. Startup failures take the
  * drain + exit 1 path, same as the MCP entry always did.
  */
-export async function runHttp(options: ServeOptions): Promise<void> {
+export async function runHttp(options: McpServeOptions): Promise<void> {
   try {
     registerExitDrain({
       getRecord: () => processRecord,

@@ -26,6 +26,9 @@ export type McpArgsResult =
   | { ok: true; options: McpOptions }
   | { ok: false; error: string };
 
+/** Options for serve modes (stdio, HTTP standalone, daemon, bridge). */
+export type McpServeOptions = Extract<McpOptions, { command: "serve" }>;
+
 export const MCP_USAGE =
   "Usage: ans-mcp [command] [options]\n\n" +
   "Commands:\n" +

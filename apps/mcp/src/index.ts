@@ -8,11 +8,9 @@
 // HTTP entry. Each loader is a static string-literal dynamic import through
 // loader.ts; a required load failure reports clearly, drains, and exits 1
 // (issue #1120, "Phase 3：入口装配拆分 + HTTP-only 依赖懒加载" section).
-import { MCP_USAGE, parseMcpArgs, type McpOptions } from "./cli-args.js";
+import { MCP_USAGE, parseMcpArgs, type McpOptions, type McpServeOptions } from "./cli-args.js";
 import { loadRequired } from "./loader.js";
 import { PKG_VERSION } from "./version.js";
-
-type ServeOptions = Extract<McpOptions, { command: "serve" }>;
 
 let activeOptions: McpOptions | undefined;
 
@@ -80,7 +78,7 @@ async function entry(): Promise<void> {
     return;
   }
   if (options.transport === "http") {
-    const runHttp = await loadRequired<(opts: ServeOptions) => Promise<void>>(
+    const runHttp = await loadRequired<(opts: McpServeOptions) => Promise<void>>(
       "entry-http.js",
       () => import("./entry-http.js"),
       "runHttp",
@@ -88,7 +86,7 @@ async function entry(): Promise<void> {
     await runHttp(options);
     return;
   }
-  const runServer = await loadRequired<(opts: ServeOptions) => Promise<void>>(
+  const runServer = await loadRequired<(opts: McpServeOptions) => Promise<void>>(
     "entry-server.js",
     () => import("./entry-server.js"),
     "runServer",

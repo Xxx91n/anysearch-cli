@@ -246,6 +246,21 @@ test("the scan really sees both host trees and their allowed imports", () => {
   const tryBlock = braceBlock(runServer, tryMatch ? tryMatch.index + tryMatch[0].length - 1 : -1);
   assert.match(tryBlock, /registerExitDrain\s*\(/, "exit drain registers inside try");
   assert.match(runServer, /await\s+main\(options\)/, "runServer runs main(options)");
+  const entryHttpText = stripComments(readFileSync(join(repoRoot, "apps/mcp/src/entry-http.ts"), "utf8"), stripOptions);
+  const runHttp = functionBody(entryHttpText, "runHttp");
+  assert.notEqual(runHttp, "", "runHttp exists");
+  const httpDrainStart = runHttp.search(/registerExitDrain\s*\(\s*\{/);
+  const httpDrainCall = braceBlock(runHttp, httpDrainStart >= 0 ? runHttp.indexOf("{", httpDrainStart) : -1);
+  assert.match(httpDrainCall, /getRecord\s*:\s*\(\)\s*=>\s*processRecord\b/, "getRecord binds to this process record");
+  assert.match(
+    httpDrainCall,
+    /reRaise\s*:\s*\(signal\)\s*=>\s*\{[\s\S]*?process\.kill\(process\.pid,\s*signal\)/,
+    "signal re-raising is handed to the exit drain",
+  );
+  const httpTryMatch = runHttp.match(/try\s*\{/);
+  const httpTryBlock = braceBlock(runHttp, httpTryMatch ? httpTryMatch.index + httpTryMatch[0].length - 1 : -1);
+  assert.match(httpTryBlock, /registerExitDrain\s*\(/, "exit drain registers inside try");
+  assert.match(runHttp, /await\s+main\(options\)/, "runHttp runs main(options)");
   const entryText = stripComments(readFileSync(join(repoRoot, "apps/mcp/src/index.ts"), "utf8"), stripOptions);
   const bridgeBranch = entryText.search(/if\s*\(\s*options\.bridge\s*\)/);
   const bridgeOpen = bridgeBranch >= 0 ? entryText.indexOf("{", bridgeBranch) : -1;
@@ -254,4 +269,6 @@ test("the scan really sees both host trees and their allowed imports", () => {
   assert.match(bridgeBlock, /^\s*return\b/m, "the --bridge branch returns before falling through");
   const entryImport = entryText.search(/import\s*\(\s*["']\.\/entry-server\.js["']\s*\)/);
   assert.ok(entryImport > bridgeOpen + bridgeBlock.length, "entry-server is imported after the bridge branch");
+  const entryHttpImport = entryText.search(/import\s*\(\s*["']\.\/entry-http\.js["']\s*\)/);
+  assert.ok(entryHttpImport > bridgeOpen + bridgeBlock.length, "entry-http is imported after the bridge branch");
 });
