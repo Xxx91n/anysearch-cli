@@ -29,13 +29,37 @@ function selfDir(): string {
 }
 
 /**
- * 读取本进程所在目录的 build-info.json，没打标或读不了就返回 null。
+ * 本进程同目录下的 build-info.json 路径。
  *
  * 打包后的位置是 `<包根>/mcp/dist/index.js`，所以 build-info.json 就在同一个
  * 目录（`apps/cli/scripts/stamp-dist.mjs` 往那儿盖一次）。
  */
+export function mcpBuildInfoFile(): string {
+  return join(selfDir(), "build-info.json");
+}
+
+/**
+ * 读取本进程所在目录的 build-info.json，没打标或读不了就返回 null。
+ */
 export function mcpBuildInfo(): BuildInfo | null {
-  return readBuildInfo(join(selfDir(), "build-info.json"));
+  return readBuildInfo(mcpBuildInfoFile());
+}
+
+/**
+ * 磁盘上出现了和本进程执行版本不同的有效构建时返回它的标识；任一侧是
+ * null（没打标、文件缺失或损坏）或两者相同都返回 null。
+ *
+ * 未知绝不当成 stale：只有两份都读得出来、确实不同才说明文件换了。
+ */
+export function changedDiskBuildId(
+  executingBuildId: string | null,
+  file: string = mcpBuildInfoFile(),
+): string | null {
+  if (executingBuildId === null) return null;
+  const disk = readBuildInfo(file);
+  if (disk === null) return null;
+  const diskId = buildId(disk);
+  return diskId === executingBuildId ? null : diskId;
 }
 
 /** 本进程执行的构建标识，没打标就是 undefined。 */

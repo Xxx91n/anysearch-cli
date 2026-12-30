@@ -11,11 +11,11 @@
 //
 // Run: pnpm --filter @anysearch-cli/mcp test
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openTaskRegistry } from "@anysearch-cli/store";
-import { mcpBuildId, registerMcpProcess } from "../src/mcp-process";
+import { changedDiskBuildId, mcpBuildId, registerMcpProcess } from "../src/mcp-process";
 
 let passed = 0;
 let failed = 0;
@@ -58,6 +58,33 @@ function main(): void {
       // 重复 end 是空操作，不抛。
       record.end();
       check("1: 重复 end() 不抛", true);
+    }
+
+    // ---- 4. 磁盘构建对比：未知或坏文件不当 stale ----
+    {
+      const file = join(dir, "build-info.json");
+      const stamp = (version: string, commit: string) => JSON.stringify({
+        schema: "anysearch/installation@1",
+        packageName: "@anysearch-cli/cli",
+        version,
+        commit,
+        dirty: false,
+        builtAt: "2026-12-30T00:00:00.000Z",
+      }) + "\n";
+      const exec = "0.4.0+aaaaaaaa";
+      writeFileSync(file, stamp("0.4.0", "aaaaaaaa"), "utf8");
+      check("4: same disk build is not stale", changedDiskBuildId(exec, file) === null);
+      writeFileSync(file, stamp("0.5.0", "bbbbbbbb"), "utf8");
+      check("4: a valid different disk build is stale",
+        changedDiskBuildId(exec, file) === "0.5.0+bbbbbbbb",
+        String(changedDiskBuildId(exec, file)));
+      check("4: executing side unknown is not stale", changedDiskBuildId(null, file) === null);
+      writeFileSync(file, "{not json", "utf8");
+      check("4: corrupt build-info is unknown, not stale", changedDiskBuildId(exec, file) === null);
+      writeFileSync(file, JSON.stringify({ schema: "other", version: "9.9.9", commit: "cccccccc" }), "utf8");
+      check("4: foreign schema is unknown, not stale", changedDiskBuildId(exec, file) === null);
+      rmSync(file, { force: true });
+      check("4: missing build-info is unknown, not stale", changedDiskBuildId(exec, file) === null);
     }
 
     // ---- 3. 登记表坏了：warn 一句，服务照起 ----

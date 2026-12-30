@@ -47,6 +47,8 @@ export interface IdleExitOptions {
   lateSettlementPending(): boolean;
   /** Upgrade gate or pause record present: do not exit while it lasts. */
   upgradePaused(): boolean;
+  /** Disk build differs from this process's build: returns the new id, else null. */
+  changedBuildId?(): string | null;
   /** Runs the pinned shutdown sequence once the window elapses. */
   shutdown(): Promise<void> | void;
   /** Surfaces an unexpected shutdown failure (stderr). */
@@ -84,6 +86,7 @@ export function startIdleExit(opts: IdleExitOptions): IdleExitWatch {
   let stopped = false;
   let shuttingDown = false;
   let lateGraceUsed = false;
+  let pendingBuildId: string | null = null;
   let timer: NodeJS.Timeout | undefined;
 
   const clear = (): void => {
@@ -104,6 +107,7 @@ export function startIdleExit(opts: IdleExitOptions): IdleExitWatch {
     touch(): void {
       if (stopped || shuttingDown || opts.idleMs <= 0) return;
       lateGraceUsed = false;
+      pendingBuildId = null;
       schedule();
     },
     stop(): void {
@@ -121,20 +125,31 @@ export function startIdleExit(opts: IdleExitOptions): IdleExitWatch {
     timer = undefined;
     if (stopped || shuttingDown) return;
     if (safe(() => opts.activeCount(), 1) > 0) {
+      pendingBuildId = null;
       schedule();
       return;
     }
     if (safe(() => opts.upgradePaused(), true)) {
       // 升级结束前按空闲间隔再看一次。
+      pendingBuildId = null;
       schedule();
       return;
     }
     if (safe(() => opts.lateSettlementPending(), true) && !lateGraceUsed) {
       // 晚结算先多等一轮，还不完就照常退。
       lateGraceUsed = true;
+      pendingBuildId = null;
       schedule();
       return;
     }
+    // 磁盘上换了构建：连续两次读到同一个新 buildId 才退，避免半装窗口。
+    const changed = safe(() => opts.changedBuildId?.() ?? null, null);
+    if (changed !== null && changed !== pendingBuildId) {
+      pendingBuildId = changed;
+      schedule();
+      return;
+    }
+    pendingBuildId = null;
     shuttingDown = true;
     clear();
     try {

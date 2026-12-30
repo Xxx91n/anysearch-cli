@@ -155,6 +155,17 @@ function writePauseRecord(home: string): void {
   }) + "\n", "utf8");
 }
 
+function writeBuildFile(file: string, version: string, commit: string): void {
+  writeFileSync(file, JSON.stringify({
+    schema: "anysearch/installation@1",
+    packageName: "@anysearch-cli/cli",
+    version,
+    commit,
+    dirty: false,
+    builtAt: "2026-12-30T00:00:00.000Z",
+  }) + "\n", "utf8");
+}
+
 function processRows(dbPath: string): Array<{ pid: number; entry: string; endedAt: string | null }> {
   const db = new Database(dbPath, { readonly: true });
   try {
@@ -458,6 +469,141 @@ test("in-process idle exit ends the process record, runs teardown to zero and re
     assert.equal(existsSync(discoveryPath(home) + ".lock"), false, "the singleton lock is released before exit(0)");
     assert.equal(handle.server.listening, false);
   } finally {
+    await handle.close();
+  }
+});
+
+test("an idle daemon exits 0 when a different valid build appears on disk", { timeout: 30000 }, async (t) => {
+  const { home, cleanup } = tempHome("build-switch");
+  t.after(cleanup);
+  const buildFile = join(home, "build-info.json");
+  writeBuildFile(buildFile, "0.4.0", "aaaaaaaa");
+  const env = { HOME: home, USERPROFILE: home, ANS_MCP_IDLE_MS: "120", ANS_SERVER_TOKEN: "build-switch-token" } as NodeJS.ProcessEnv;
+  const { promise: exited, resolve: resolveExit } = Promise.withResolvers<number>();
+  const handle = await startDaemon(createMockEngine() as never, createMcpToolState(), {
+    port: 0,
+    portSpecified: true,
+    env,
+    warn: () => {},
+    buildInfoFile: buildFile,
+    idleExit: {
+      endProcessRecord: () => {},
+      exit: (code) => resolveExit(code),
+    },
+  });
+  try {
+    assert.equal(handle.health.buildId, "0.4.0+aaaaaaaa");
+    writeBuildFile(buildFile, "0.5.0", "bbbbbbbb");
+    const code = await exited;
+    assert.equal(code, 0);
+    assert.equal(existsSync(discoveryPath(home)), false, "discovery cleared on build self-exit");
+    assert.equal(existsSync(discoveryPath(home) + ".lock"), false, "lock released on build self-exit");
+  } finally {
+    await handle.close();
+  }
+});
+
+test("a different disk build waits for an in-flight /mcp request before exiting", { timeout: 30000 }, async (t) => {
+  const { home, cleanup } = tempHome("build-busy");
+  t.after(cleanup);
+  const buildFile = join(home, "build-info.json");
+  writeBuildFile(buildFile, "0.4.0", "aaaaaaaa");
+  const token = "build-busy-token";
+  const env = { HOME: home, USERPROFILE: home, ANS_MCP_IDLE_MS: "120", ANS_SERVER_TOKEN: token } as NodeJS.ProcessEnv;
+  let exitCode: number | undefined;
+  const { promise: exited, resolve: resolveExit } = Promise.withResolvers<number>();
+  const handle = await startDaemon(createMockEngine() as never, createMcpToolState(), {
+    port: 0,
+    portSpecified: true,
+    env,
+    warn: () => {},
+    buildInfoFile: buildFile,
+    idleExit: {
+      endProcessRecord: () => {},
+      exit: (code) => { exitCode = code; resolveExit(code); },
+    },
+  });
+  try {
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+    const req = httpRequest({
+      host: "127.0.0.1",
+      port: handle.port,
+      path: "/mcp",
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        Authorization: "Bearer " + token,
+        "Content-Length": String(Buffer.byteLength(body)),
+      },
+    });
+    const respond = new Promise<IncomingMessage>((resolve, reject) => {
+      req.once("response", resolve);
+      req.once("error", reject);
+    });
+    req.write(body.slice(0, 4));
+    writeBuildFile(buildFile, "0.5.0", "bbbbbbbb");
+    await delay(450);
+    assert.equal(exitCode, undefined, "no self-exit while the request runs on the old build");
+    assert.equal(existsSync(discoveryPath(home)), true, "discovery stays while busy");
+
+    req.end(body.slice(4));
+    const res = await respond;
+    await new Promise<void>((resolve) => {
+      res.resume();
+      res.once("end", () => resolve());
+    });
+    assert.equal(res.statusCode, 200);
+    const finishedAt = Date.now();
+    const code = await exited;
+    assert.equal(code, 0);
+    assert.ok(Date.now() - finishedAt >= 150, "exit waits for the post-request idle confirmation");
+    assert.equal(existsSync(discoveryPath(home)), false);
+  } finally {
+    await handle.close();
+  }
+});
+
+test("a closed admission gate refuses new calls and blocks build self-exit until it reopens", { timeout: 30000 }, async (t) => {
+  const { home, dbPath, cleanup } = tempHome("build-gate");
+  t.after(cleanup);
+  const buildFile = join(home, "build-info.json");
+  writeBuildFile(buildFile, "0.4.0", "aaaaaaaa");
+  const env = { HOME: home, USERPROFILE: home, ANS_MCP_IDLE_MS: "120", ANS_SERVER_TOKEN: "build-gate-token" } as NodeJS.ProcessEnv;
+  const registry = openTaskRegistry(dbPath);
+  const engine = createMockEngine();
+  Object.defineProperty(engine.store, "createTaskRegistry", { value: () => registry });
+  let exitCode: number | undefined;
+  const { promise: exited, resolve: resolveExit } = Promise.withResolvers<number>();
+  const handle = await startDaemon(engine as never, createMcpToolState(), {
+    port: 0,
+    portSpecified: true,
+    env,
+    warn: () => {},
+    buildInfoFile: buildFile,
+    idleExit: {
+      endProcessRecord: () => {},
+      exit: (code) => { exitCode = code; resolveExit(code); },
+    },
+  });
+  try {
+    registry.openGate({ note: "build gate test" });
+    writeBuildFile(buildFile, "0.5.0", "bbbbbbbb");
+    const refused = await withMcpTask<{ isError: true; structuredContent: Record<string, unknown> }>(engine, "probe_tool", async () => {
+      throw new Error("the handler must not run while admission is closed");
+    });
+    assert.equal(refused.isError, true);
+    assert.equal(refused.structuredContent.errorKind, "upgrade-in-progress");
+    await delay(400);
+    assert.equal(exitCode, undefined, "the daemon stays alive while the gate is closed");
+    assert.equal(existsSync(discoveryPath(home)), true);
+
+    registry.closeGate();
+    const code = await exited;
+    assert.equal(code, 0, "after admission reopens it exits on the build change");
+    assert.equal(existsSync(discoveryPath(home)), false);
+  } finally {
+    registry.close();
     await handle.close();
   }
 });

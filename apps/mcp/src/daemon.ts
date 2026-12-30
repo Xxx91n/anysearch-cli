@@ -12,7 +12,7 @@ import { hostname } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import type { Express } from "express";
 import { pendingLateSettlements, pendingMemoryWrites, type CompositionResult } from "@anysearch-cli/kernel";
-import { buildId, ensureMcpNeutralDir, registerTeardown, runTeardown, type BuildInfo, type TaskRegistry } from "@anysearch-cli/store";
+import { buildId, ensureMcpNeutralDir, readBuildInfo, registerTeardown, runTeardown, type BuildInfo, type TaskRegistry } from "@anysearch-cli/store";
 import {
   acquireMcpServerLock,
   clearMcpServerRegistry,
@@ -24,7 +24,7 @@ import {
 } from "@anysearch-cli/store/mcp-server-registry";
 import { resolveActiveDomain, resolveMcpDaemonToken } from "@anysearch-cli/store/local-service";
 import { createHttpApp } from "./http.js";
-import { mcpBuildInfo } from "./mcp-process.js";
+import { changedDiskBuildId, mcpBuildInfoFile } from "./mcp-process.js";
 import { PKG_VERSION } from "./server.js";
 import { redactDiagnostic, writeStderr } from "./stderr.js";
 import type { McpToolState } from "./tool-state.js";
@@ -66,6 +66,8 @@ export interface StartDaemonOptions {
     endProcessRecord(): void;
     exit(code: number): void;
   };
+  /** 覆盖 build-info.json 路径；默认读本进程同目录下那份。 */
+  buildInfoFile?: string;
 }
 
 export interface DaemonHandle {
@@ -249,7 +251,8 @@ export async function startDaemon(
   const domain = active.name;
   const startedAt = new Date().toISOString();
   const instanceId = randomUUID();
-  const buildInfo: BuildInfo | null = mcpBuildInfo();
+  const buildInfoFile = opts.buildInfoFile ?? mcpBuildInfoFile();
+  const buildInfo: BuildInfo | null = readBuildInfo(buildInfoFile);
   const buildLabel = buildInfo ? buildId(buildInfo) : null;
   const auth = resolveMcpDaemonToken(env);
   if (auth.generated && auth.path) {
@@ -444,6 +447,7 @@ export async function startDaemon(
       activeCount,
       lateSettlementPending: () => pendingLateSettlements() > 0,
       upgradePaused,
+      changedBuildId: () => changedDiskBuildId(buildLabel, buildInfoFile),
       onError: (error) => { warn("idle exit failed: " + redactDiagnostic(error)); },
       shutdown: async () => {
         await runIdleShutdown({

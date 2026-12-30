@@ -254,6 +254,75 @@ test("activity during the late-settlement grace clears the grace", (t) => {
   watch.stop();
 });
 
+test("a different disk build exits only after two consecutive checks of the same id", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let fired = 0;
+  const watch = startIdleExit(idleOptions({
+    changedBuildId: () => "0.2.0+cbefccab",
+    shutdown: () => { fired += 1; },
+  }));
+  t.mock.timers.tick(100);
+  assert.equal(fired, 0, "one sighting of a new build waits one idle cycle");
+  assert.equal(watch.shuttingDown, false);
+  t.mock.timers.tick(100);
+  assert.equal(fired, 1, "the second consecutive sighting exits");
+  watch.stop();
+});
+
+test("a new build id changing between checks restarts the confirmation", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let disk: string | null = "0.2.0+a";
+  let fired = 0;
+  const watch = startIdleExit(idleOptions({
+    changedBuildId: () => disk,
+    shutdown: () => { fired += 1; },
+  }));
+  t.mock.timers.tick(100);
+  disk = "0.2.0+b";
+  t.mock.timers.tick(100);
+  assert.equal(fired, 0, "a different id is not the same build");
+  t.mock.timers.tick(100);
+  assert.equal(fired, 1, "two consecutive sightings of b exit");
+  disk = null;
+  watch.stop();
+});
+
+test("activity, an unknown disk build or a gate resets the build confirmation", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let disk: string | null = "0.2.0+new";
+  let paused = false;
+  let fired = 0;
+  const watch = startIdleExit(idleOptions({
+    changedBuildId: () => disk,
+    upgradePaused: () => paused,
+    shutdown: () => { fired += 1; },
+  }));
+  t.mock.timers.tick(100);
+  watch.touch();
+  t.mock.timers.tick(100);
+  assert.equal(fired, 0, "activity clears the pending new build");
+  disk = null;
+  t.mock.timers.tick(100);
+  assert.equal(fired, 1, "an unknown disk build is not stale: normal idle exit proceeds");
+  watch.stop();
+
+  let firedGate = 0;
+  let gate = true;
+  const watchGate = startIdleExit(idleOptions({
+    changedBuildId: () => "0.3.0+new",
+    upgradePaused: () => gate,
+    shutdown: () => { firedGate += 1; },
+  }));
+  t.mock.timers.tick(100);
+  assert.equal(firedGate, 0, "no exit while the gate/pause exists");
+  gate = false;
+  t.mock.timers.tick(100);
+  assert.equal(firedGate, 0, "after the gate clears the first sighting is fresh");
+  t.mock.timers.tick(100);
+  assert.equal(firedGate, 1, "the second consecutive sighting exits");
+  watchGate.stop();
+});
+
 test("stop cancels the countdown", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let fired = 0;
