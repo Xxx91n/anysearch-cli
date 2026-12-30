@@ -8,7 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type ServerResponse } from "node:http";
-import { createServer as createTcpServer, type AddressInfo } from "node:net";
+import { createServer as createTcpServer } from "node:net";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -182,7 +182,8 @@ async function withPluginServer(
   const listening = Promise.withResolvers<void>();
   server.listen(0, "127.0.0.1", () => listening.resolve());
   await listening.promise;
-  const { port } = server.address() as AddressInfo;
+  const address = server.address();
+  const port = address && typeof address === "object" ? address.port : 0;
   try {
     await run("http://127.0.0.1:" + port, requests);
   } finally {
@@ -198,7 +199,8 @@ async function deadPortUrl(): Promise<string> {
   const listening = Promise.withResolvers<void>();
   probe.listen(0, "127.0.0.1", () => listening.resolve());
   await listening.promise;
-  const { port } = probe.address() as AddressInfo;
+  const address = probe.address();
+  const port = address && typeof address === "object" ? address.port : 0;
   const closed = Promise.withResolvers<void>();
   probe.close(() => closed.resolve());
   await closed.promise;

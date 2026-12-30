@@ -364,9 +364,10 @@ export interface ServerEndpoint {
   source: "env" | "registry" | "default";
 }
 
-/** 本机 HTTP 服务 `/health` 探测的几种结果；只做请求和 JSON 解析，不认具体回包字段。 */
+/** 本机 HTTP 服务 `/health` 探测的几种结果；只做请求、JSON 解析和通用的 `status: ok` 核对，具体服务字段由调用方校验。 */
 export type LocalHealthProbe =
-  | { kind: "ok"; body: unknown }
+  | { kind: "ok"; body: object }
+  | { kind: "not_ok" }
   | { kind: "unauthorized"; status: number }
   | { kind: "http"; status: number }
   | { kind: "network"; message: string }
@@ -395,11 +396,15 @@ export async function probeLocalHealth(url: string, token: string, timeoutMs: nu
     try { await response.body?.cancel(); } catch { /* already closed */ }
     return { kind: "http", status: response.status };
   }
+  let parsed: unknown;
   try {
-    return { kind: "ok", body: await response.json() };
+    parsed = await response.json();
   } catch (error) {
     return { kind: "invalid", message: errorText(error) };
   }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { kind: "not_ok" };
+  if (!("status" in parsed) || parsed.status !== "ok") return { kind: "not_ok" };
+  return { kind: "ok", body: parsed };
 }
 
 /** Explicit env wins, then the published address, then the documented default. */

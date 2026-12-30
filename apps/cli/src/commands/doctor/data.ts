@@ -398,10 +398,7 @@ async function pluginServiceRow(ctx: DataContext): Promise<DiagEntry> {
       detail: `插件服务 ${url}/health 回包不是合法 JSON：${probe.message.slice(0, 160)}`,
     };
   }
-  const parsed = probe.body;
-  const healthy = !!parsed && typeof parsed === "object" && !Array.isArray(parsed) &&
-    "status" in parsed && parsed.status === "ok";
-  if (!healthy) {
+  if (probe.kind === "not_ok") {
     return {
       layer: "data",
       name: "常驻插件服务",

@@ -55,10 +55,7 @@ export type StatusHealth =
       ok: true;
       version: string;
       buildId: string | null;
-      commit: string | null;
-      builtAt: string | null;
       pid: number | null;
-      startedAt: string;
       instanceId: string;
       domain: string;
       instanceMatches: boolean;
@@ -113,31 +110,24 @@ async function probeHealth(
   if (probe.kind === "invalid") {
     return { ok: false, reason: "回包不是合法 JSON：" + probe.message.slice(0, 160) };
   }
-  const raw = probe.body;
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return { ok: false, reason: "回包不是 JSON 对象" };
+  if (probe.kind === "not_ok") {
+    return { ok: false, reason: "回包不是 anysearch-mcp 的 /health" };
   }
-  const statusValue: unknown = "status" in raw ? raw.status : undefined;
+  const raw = probe.body;
   const serverValue: unknown = "server" in raw ? raw.server : undefined;
-  if (statusValue !== "ok" || serverValue !== "anysearch-mcp") {
+  if (serverValue !== "anysearch-mcp") {
     return { ok: false, reason: "回包不是 anysearch-mcp 的 /health" };
   }
   const version = "version" in raw && typeof raw.version === "string" ? raw.version : "";
   const buildId = "buildId" in raw && typeof raw.buildId === "string" ? raw.buildId : null;
-  const commit = "commit" in raw && typeof raw.commit === "string" ? raw.commit : null;
-  const builtAt = "builtAt" in raw && typeof raw.builtAt === "string" ? raw.builtAt : null;
   const pidValue: unknown = "pid" in raw ? raw.pid : undefined;
-  const startedAt = "startedAt" in raw && typeof raw.startedAt === "string" ? raw.startedAt : "";
   const instanceId = "instanceId" in raw && typeof raw.instanceId === "string" ? raw.instanceId : "";
   const domain = "domain" in raw && typeof raw.domain === "string" ? raw.domain : entry.domain;
   return {
     ok: true,
     version,
     buildId,
-    commit,
-    builtAt,
     pid: typeof pidValue === "number" ? pidValue : null,
-    startedAt,
     instanceId,
     domain,
     instanceMatches: instanceId === entry.instanceId,
