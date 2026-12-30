@@ -1,6 +1,5 @@
-// HTTP MCP server startup (standalone + shared daemon).
-// Loaded dynamically from index.ts only for the HTTP mode, so stdio and the
-// thin bridge never load express / @modelcontextprotocol/node / HTTP modules.
+// HTTP MCP server entry (standalone + shared daemon).
+// Loaded dynamically from index.ts only for HTTP mode.
 import { createDefaultEngine } from "./server.js";
 import { createHttpApp } from "./http.js";
 import { enterDaemonNeutralCwd, startDaemon } from "./daemon.js";
@@ -9,37 +8,28 @@ import { createMcpToolState } from "./tool-state.js";
 import { markHttpTransport } from "./transport-mode.js";
 import { ansDurableDbPath } from "@anysearch-cli/store";
 import { registerMcpProcess, type McpProcessRecord } from "./mcp-process.js";
-import { exitOnStartupFailure, registerExitDrain } from "./exit-drain.js";
+import { exitOnStartupFailure, registerMcpExitDrain } from "./exit-drain.js";
 import type { McpServeOptions } from "./cli-args.js";
 
-/** This process's record in the task registry; registered in main(), closed on exit. */
 let processRecord: McpProcessRecord | undefined;
 
 async function main(options: McpServeOptions) {
   const { port, daemon, portSpecified } = options;
-  // Design: 先按启动目录把相对路径 env 转成绝对路径，再切到中性 cwd — 数据库和进程记录才不会分到两个目录。
+  // 先把相对路径 env 锚到启动目录，再切到中性 cwd，数据库和进程记录才不会分到两个目录。
   if (daemon) {
     anchorDaemonPathEnv(process.env);
     enterDaemonNeutralCwd();
   }
-  // #311: this entry's lifetime is a process record, so an upgrade can see that a
-  // resident server is still executing the build it started on. Registration
-  // failures only warn — a broken registry must not cost the host its MCP server.
+  // 进程记录让升级看到常驻服务跑的是哪个 build；登记失败只警告。
   processRecord = registerMcpProcess(ansDurableDbPath(), (message) => {
     process.stderr.write("[warn] " + message + "\n");
   });
   const toolState = createMcpToolState();
-  // #112: HTTP is stateless per request, so the engine is built ONCE here and
-  // shared by every request in this process; before
-  // this change each request called createEngine() and opened two fresh
-  // better-sqlite3 handles, so connections grew with request count.
-  // This process serves many callers, so its cwd is not their project (S3).
+  // HTTP 每请求无状态，engine 启动时建一次共享，避免每请求开 SQLite 连接。
   markHttpTransport();
   const engine = createDefaultEngine();
   if (daemon) {
-    // #1122: shared daemon for the Active Domain. It owns discovery, the
-    // strict bearer, Host/Origin/CORS, the 1 MiB body cap and /health
-    // build fields; startup failures still end the record via exitOnStartupFailure.
+    // 共享 daemon 固定服务当前 Active Domain，负责发现文件、鉴权、Host/Origin、1 MiB 请求上限和 /health。
     const handle = await startDaemon(engine, toolState, {
       port,
       portSpecified,
@@ -61,32 +51,17 @@ async function main(options: McpServeOptions) {
   }
   const app = createHttpApp(engine, toolState);
 
-  // SECURITY: localhost-only binding — no remote access (CWE-306).
+  // 只绑 localhost。
   const httpServer = app.listen(port, "127.0.0.1", () => {
     process.stderr.write("anysearch MCP server: HTTP transport on port " + port + "\n");
   });
   httpServer.on("error", (error: Error) => exitOnStartupFailure(() => processRecord, error));
 }
 
-/**
- * Start the HTTP server for an already-parsed mode. Startup failures take the
- * drain + exit 1 path, same as the MCP entry always did.
- */
+/** Start the HTTP server for an already-parsed mode. */
 export async function runHttp(options: McpServeOptions): Promise<void> {
   try {
-    registerExitDrain({
-      getRecord: () => processRecord,
-      reRaise: (signal) => {
-        try {
-          process.kill(process.pid, signal);
-        } catch {
-          // Re-raising SIGHUP throws ENOSYS on Windows (no default action). The
-          // record is already ended; exit cleanly instead of reporting a failure.
-          process.exit(0);
-        }
-      },
-    });
-
+    registerMcpExitDrain(() => processRecord);
     await main(options);
   } catch (e) {
     exitOnStartupFailure(() => processRecord, e);

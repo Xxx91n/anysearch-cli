@@ -70,6 +70,43 @@ test("concurrent callers of a rejected load share the failure, then retry", asyn
   assert.equal(recovered(), "second");
 });
 
+test("a synchronous throw from load is wrapped as a rejected load and retried", async () => {
+  const key = "test:loader/sync-throw";
+  let calls = 0;
+  const load = () => {
+    calls += 1;
+    if (calls === 1) throw new Error("sync boom");
+    return Promise.resolve({ run: () => "ok" });
+  };
+
+  await assert.rejects(
+    loadRequired(key, load, "run"),
+    /failed to load test:loader\/sync-throw: sync boom/,
+  );
+  assert.equal(calls, 1);
+
+  const recovered = await loadRequired<() => string>(key, load, "run");
+  assert.equal(calls, 2);
+  assert.equal(recovered(), "ok");
+});
+
+test("different exports from one module keep separate cache entries", async () => {
+  const key = "test:loader/two-exports";
+  let calls = 0;
+  const load = () => {
+    calls += 1;
+    return Promise.resolve({ a: () => "a", b: () => "b" });
+  };
+
+  const a = await loadRequired<() => string>(key, load, "a");
+  const b = await loadRequired<() => string>(key, load, "b");
+  assert.equal(a(), "a");
+  assert.equal(b(), "b");
+  assert.equal(calls, 2);
+  assert.equal(await loadRequired<() => string>(key, load, "a"), a);
+  assert.equal(calls, 2, "the resolved export is cached per export name");
+});
+
 test("a module without the expected entry export fails clearly and is not cached", async () => {
   const key = "test:loader/missing-export";
   let calls = 0;

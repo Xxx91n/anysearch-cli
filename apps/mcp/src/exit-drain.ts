@@ -10,6 +10,7 @@
 // The signal path re-raises so the exit code keeps the signal's meaning.
 import { runTeardown } from "@anysearch-cli/store";
 import type { McpProcessRecord } from "./mcp-process.js";
+import { entryErrorText } from "./entry-error.js";
 
 interface ExitDrainOptions {
   /** This process's task-registry record; `end()` runs before the drain. */
@@ -20,30 +21,47 @@ interface ExitDrainOptions {
 
 /**
  * One exit sequence: end the record, then drain the registry.
- *
- * Exported because `main().catch` takes the same order before `process.exit(1)`
- * — three ways out, one sequence.
  */
 export function drainExit(getRecord: () => McpProcessRecord | undefined): void {
   getRecord()?.end();
   runTeardown();
 }
 
-/**
- * Design: 启动失败先结束进程记录并排空，再报错并退 1 — 与 `drainExit` 同一顺序，
- * 由 stdio 和 HTTP 两个入口共用。
- */
+function reportEntryFailure(error: unknown, drainError?: unknown): void {
+  if (drainError !== undefined) {
+    process.stderr.write("anysearch MCP server error: drain failed: " + entryErrorText(drainError) + "\n");
+  }
+  process.stderr.write("anysearch MCP server error: " + entryErrorText(error) + "\n");
+}
+
+// Design: 启动失败先排空再报错退 1 — 与 drainExit 同一顺序，两个入口共用。
 export function exitOnStartupFailure(
   getRecord: () => McpProcessRecord | undefined,
   error: unknown,
 ): never {
-  try { drainExit(getRecord); } catch { /* best-effort drain */ }
+  let drainError: unknown;
   try {
-    process.stderr.write(
-      "anysearch MCP server error: " + (error instanceof Error ? error.message : String(error)) + "\n",
-    );
-  } catch { /* dead stderr */ }
+    drainExit(getRecord);
+  } catch (e) {
+    drainError = e;
+  }
+  reportEntryFailure(error, drainError);
   process.exit(1);
+}
+
+/** 入口信号与正常退出统一走 drainExit；重抛信号保留信号语义。 */
+export function registerMcpExitDrain(getRecord: () => McpProcessRecord | undefined): void {
+  registerExitDrain({
+    getRecord,
+    reRaise: (signal) => {
+      try {
+        process.kill(process.pid, signal);
+      } catch {
+        // Windows 上 SIGHUP 重抛会抛 ENOSYS；记录已结束，干净退出。
+        process.exit(0);
+      }
+    },
+  });
 }
 
 /** Wire the MCP entry's signal and normal-exit paths to `drainExit`. */

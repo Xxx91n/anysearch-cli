@@ -71,6 +71,7 @@ test("the entry's static graph stays tiny for the --help/--version fast paths", 
   const { files, external } = localGraph(ENTRY, false);
   assert.deepEqual(files, [
     "apps/mcp/src/cli-args.ts",
+    "apps/mcp/src/entry-error.ts",
     "apps/mcp/src/index.ts",
     "apps/mcp/src/loader.ts",
     "apps/mcp/src/version.ts",
@@ -151,6 +152,14 @@ test("--help and --version are fast paths without DB or process rows", { timeout
     assert.equal(existsSync(dbPath), false, flag + " must not touch the DB");
   }
 
+  for (const args of [["status", "--help"], ["status", "-h"]]) {
+    const result = runEntry(args, env);
+    assert.equal(result.status, 0, result.stderr || String(result.error));
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, /Usage: ans-mcp/);
+    assert.equal(existsSync(dbPath), false, "status help must not touch the DB");
+  }
+
   for (const flag of ["--version", "-v"]) {
     const result = runEntry([flag], env);
     assert.equal(result.status, 0, result.stderr || String(result.error));
@@ -158,6 +167,11 @@ test("--help and --version are fast paths without DB or process rows", { timeout
     assert.equal(result.stderr, "");
     assert.equal(existsSync(dbPath), false, flag + " must not touch the DB");
   }
+
+  const versionWins = runEntry(["--help", "--version"], env);
+  assert.equal(versionWins.status, 0, versionWins.stderr);
+  assert.equal(versionWins.stdout, "0.0.0\n");
+  assert.equal(versionWins.stderr, "");
 
   const invalid = runEntry(["--version", "--bogus"], env);
   assert.equal(invalid.status, 2, invalid.stderr);
@@ -175,14 +189,14 @@ test("a required stdio loader failure reports clearly, drains, and exits 1", { t
     HOME: home,
     USERPROFILE: home,
     ANS_DB_PATH: join(home, "ans.db"),
-    FAIL_IMPORT: "./entry-server.js",
+    FAIL_IMPORT: "entry-server",
     DRAIN_REPORT: marker,
   };
 
   const result = runEntryWithHook(["--transport", "stdio"], env);
   assert.equal(result.status, 1, result.stderr || String(result.error));
   assert.match(result.stderr, /anysearch MCP server error: failed to load entry-server\.js:/);
-  assert.match(result.stderr, /simulated load failure for \.\/entry-server\.js/);
+  assert.match(result.stderr, /simulated load failure/);
   assert.equal(existsSync(marker), true, "the store drain ran before exit");
 });
 
@@ -195,7 +209,7 @@ test("an HTTP loader failure reports clearly, drains, and exits 1", { timeout: 6
     HOME: home,
     USERPROFILE: home,
     ANS_DB_PATH: join(home, "ans.db"),
-    FAIL_IMPORT: "./entry-http.js",
+    FAIL_IMPORT: "entry-http",
     DRAIN_REPORT: marker,
   };
 
@@ -203,6 +217,27 @@ test("an HTTP loader failure reports clearly, drains, and exits 1", { timeout: 6
   assert.equal(result.status, 1, result.stderr || String(result.error));
   assert.match(result.stderr, /anysearch MCP server error: failed to load entry-http\.js:/);
   assert.equal(existsSync(marker), true, "the store drain ran before exit");
+});
+
+test("a status loader failure reports clearly and skips the store drain", { timeout: 60000 }, (t) => {
+  const home = mkdtempSync(join(tmpdir(), "ans-1129-status-fail-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const marker = join(home, "drained.txt");
+  const dbPath = join(home, "ans.db");
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: home,
+    USERPROFILE: home,
+    ANS_DB_PATH: dbPath,
+    FAIL_IMPORT: "status",
+    DRAIN_REPORT: marker,
+  };
+
+  const result = runEntryWithHook(["status"], env);
+  assert.equal(result.status, 1, result.stderr || String(result.error));
+  assert.match(result.stderr, /anysearch MCP server error: failed to load status\.js:/);
+  assert.equal(existsSync(marker), false, "status failure must not load exit-drain/store");
+  assert.equal(existsSync(dbPath), false, "status failure must not touch the DB");
 });
 
 test("a bridge loader failure reports clearly and skips the store drain", { timeout: 60000 }, (t) => {
@@ -214,7 +249,7 @@ test("a bridge loader failure reports clearly and skips the store drain", { time
     HOME: home,
     USERPROFILE: home,
     ANS_DB_PATH: join(home, "ans.db"),
-    FAIL_IMPORT: "./bridge/index.js",
+    FAIL_IMPORT: "bridge/index",
     DRAIN_REPORT: marker,
   };
 
