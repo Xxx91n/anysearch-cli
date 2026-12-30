@@ -267,6 +267,10 @@ function stepStaticAssertions() {
   // 1d.: stdout purity — apps/mcp/src + packages/kernel/src must
   // not call console.* / process.stdout.* (server stdio purity contract).
   // Plugin hooks legitimately write stdout (host contract); they are out of scope.
+  // `ans mcp status` is the one MCP subcommand that prints its report to stdout;
+  // it runs only in status mode, never alongside the stdio transport, so its
+  // module is exempt from this scan.
+  const stdoutExempt = new Set(["apps/mcp/src/status.ts"]);
   const dirty = [];
   for (const dir of ["apps/mcp/src", "packages/kernel/src"]) {
     const abs = path.join(ROOT, dir);
@@ -278,11 +282,13 @@ function stepStaticAssertions() {
         const p = path.join(cur, e.name);
         if (e.isDirectory()) stack.push(p);
         else if (/\.(ts|mts|cts)$/.test(e.name)) {
+          const rel = path.relative(ROOT, p).split(path.sep).join("/");
+          if (stdoutExempt.has(rel)) continue;
           const src = fs.readFileSync(p, "utf8");
           const re = /(console\.(log|info|warn|error)|process\.stdout\.(write|dir))\b/g;
           let m;
           while ((m = re.exec(src))) {
-            dirty.push(`${path.relative(ROOT, p)} — ${m[0]}`);
+            dirty.push(`${rel} — ${m[0]}`);
           }
         }
       }
