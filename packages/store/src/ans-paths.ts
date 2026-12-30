@@ -50,6 +50,20 @@ export function samePath(left: string, right: string): boolean {
   return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
+/**
+ * 同一目录只留第一次出现的写法。
+ * 用 `samePath` 比较：大小写、已有父目录的链接算同一个。
+ */
+export function dedupeDirs(dirs: readonly string[]): string[] {
+  const kept: string[] = [];
+  for (const dir of dirs) {
+    if (!dir) continue;
+    if (kept.some((seen) => samePath(seen, dir))) continue;
+    kept.push(dir);
+  }
+  return kept;
+}
+
 function canonicalPath(target: string): string {
   const resolved = resolve(target);
   const missing: string[] = [];
@@ -170,6 +184,21 @@ export function ansMcpServerRegistryPath(env: NodeJS.ProcessEnv = process.env, d
   return override ? override : join(ansMcpDir(env), name + ".json");
 }
 
+/** Neutral working directory of the shared MCP daemon for one home: `<home>/.ans/mcp-neutral`. */
+export function ansMcpNeutralDirFor(home: string): string {
+  return join(ansHomeDirFor(home), "mcp-neutral");
+}
+
+/** Neutral working directory of the shared MCP daemon: `~/.ans/mcp-neutral`. */
+export function ansMcpNeutralDir(env: NodeJS.ProcessEnv = process.env): string {
+  return ansMcpNeutralDirFor(homeOf(env));
+}
+
+/** True when cwd is the shared daemon's neutral working directory for this home. */
+export function isMcpNeutralCwd(cwd: string, home: string): boolean {
+  return samePath(cwd, ansMcpNeutralDirFor(home));
+}
+
 export function ansSessionPath(env: NodeJS.ProcessEnv = process.env): string {
   return join(ansHomeDir(env), "session");
 }
@@ -283,6 +312,17 @@ export function isPathInside(child: string, parent: string): boolean {
 
 export function ansProjectDomainsDir(cwd: string = process.cwd()): string {
   return join(ansProjectDir(cwd), ANS_DOMAINS_DIR_NAME);
+}
+
+/** 中性目录 ~/.ans/mcp-neutral 不是项目，没有项目级领域目录。 */
+export function ansProjectDomainsDirFor(cwd: string, env: NodeJS.ProcessEnv): string | undefined {
+  if (isMcpNeutralCwd(cwd, resolveConfigHome(undefined, env))) return undefined;
+  return ansProjectDomainsDir(cwd);
+}
+
+/** User-level custom domain TOMLs shared by every project: `~/.ans/domains`. */
+export function ansUserDomainsDir(env: NodeJS.ProcessEnv = process.env): string {
+  return join(ansHomeDir(env), ANS_DOMAINS_DIR_NAME);
 }
 
 /** The project-level `[llm]` config, and the marker that makes a directory a project. */

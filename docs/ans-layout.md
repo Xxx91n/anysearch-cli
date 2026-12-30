@@ -26,6 +26,8 @@ Layout environment variables use the `ANS_*` prefix, including `ANS_MODEL_CACHE`
 | `server.json` | Active listen address published by the local plugin server |
 | `mcp/<domain>.json` | Shared MCP daemon discovery record for one Active Domain (`ANS_MCP_SERVER_REGISTRY` overrides the file path for tests) |
 | `mcp/<domain>.json.lock` | Per-domain singleton lock held while the shared MCP daemon runs; released on exit and replaced when its owner pid is proven dead |
+| `mcp-neutral/` | Shared MCP daemon neutral working directory, created owner-only (`0700` / owner-only ACL) at daemon startup |
+| `domains/` | User-level custom domain TOML files, searched after the project directory and before built-ins |
 | `session` | Observation session anchor (not used to auto-resume `ans chat`) |
 | `skills/` | User-scoped skills (`skills/synced/` managed by `ans skill`; sibling folders are user-authored) |
 | `MEMORY.md` | User-level memory projection (regenerated on update) |
@@ -51,7 +53,7 @@ Layout environment variables use the `ANS_*` prefix, including `ANS_MODEL_CACHE`
 | `host-wiring/` | Project-level `ans host` operation logs and backups |
 | `domains/` | Custom project domain TOML files; `ans hitl review --allow-url` appends entries here |
 
-Custom domain files belong under `<project>/.ans/domains/`, and `ANS_DOMAINS_DIR` overrides that directory. The built-in `domains/` directory at the repository root is source data for bundled domains, not a user directory.
+Custom domain files belong under `<project>/.ans/domains/` or `~/.ans/domains/`, and `ANS_DOMAINS_DIR` overrides the chain head. The built-in `domains/` directory at the repository root is source data for bundled domains, not a user directory.
 
 ## Optional Vector Search Model Cache (`~/.ans/models`)
 

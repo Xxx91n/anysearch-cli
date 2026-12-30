@@ -8,6 +8,8 @@
 // resolve changes nothing: the previous selection stays, and the exit code says
 // the switch did not happen.
 
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { errorText } from "../error-text.js";
 import { configPath, readConfig, writeConfig } from "../config-env";
 import { domainSearchDirs } from "../db";
@@ -18,7 +20,14 @@ import {
   resolveDomainConstraint,
   type DomainConstraint,
 } from "@anysearch-cli/kernel";
-import { assertDomainName, isInvalidDomainNameError, listDomainTomls } from "@anysearch-cli/store";
+import {
+  ansProjectDomainsDirFor,
+  ansUserDomainsDir,
+  assertDomainName,
+  isInvalidDomainNameError,
+  listDomainTomls,
+  samePath,
+} from "@anysearch-cli/store";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 
 // Domain names discoverable on the resolution chain (shared lister; one
@@ -30,6 +39,47 @@ function listDomains(dirs: string[]): Set<string> {
 function printAvailable(dirs: string[]): void {
   const names = listDomains(dirs);
   if (names.size > 0) console.log("可选：" + [...names].join(", "));
+}
+
+// Design: 只警告只在项目 .ans/domains 里的领域 — CLI 能加载，共享 daemon 在 ~/.ans/mcp-neutral 看不到。
+function projectOnlyScope(
+  dirs: string[],
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+): { projectDir: string; globalDirs: string[] } | undefined {
+  const projectDir = ansProjectDomainsDirFor(cwd, env);
+  // 中性目录没有项目；cwd 是 home 时项目目录就是 ~/.ans/domains，都不用检查。
+  if (projectDir === undefined || !dirs.some((dir) => samePath(dir, projectDir)) ||
+      samePath(projectDir, ansUserDomainsDir(env))) {
+    return undefined;
+  }
+  return { projectDir, globalDirs: dirs.filter((dir) => !samePath(dir, projectDir)) };
+}
+
+function projectOnlyDomains(
+  dirs: string[],
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+  onlyName?: string,
+): string[] {
+  const scope = projectOnlyScope(dirs, env, cwd);
+  if (!scope) return [];
+  const projectFiles = onlyName !== undefined
+    ? [onlyName + ".toml"].filter((file) => existsSync(join(scope.projectDir, file)))
+    : [...listDomainTomls([scope.projectDir]).keys()];
+  if (projectFiles.length === 0) return [];
+  return projectFiles
+    .filter((file) => !scope.globalDirs.some((dir) => existsSync(join(dir, file))))
+    .map((file) => file.replace(/\.toml$/, ""))
+    .sort();
+}
+
+function warnProjectOnlyDomains(names: string[]): void {
+  if (names.length === 0) return;
+  process.stderr.write(
+    "警告：领域 " + names.join("、") + " 只在项目 .ans/domains 里；共享 MCP 服务启动时没带对应 ANS_DOMAINS_DIR 就看不到它们。\n" +
+    "共享服务使用的领域请放到 ANS_DOMAINS_DIR 或 ~/.ans/domains。\n",
+  );
 }
 
 function printResolved(constraint: Extract<DomainConstraint, { state: "established" }>): void {
@@ -51,6 +101,7 @@ export async function runDomain(args: string[]): Promise<number> {
   const current = active.name;
 
   if (args.length === 0) {
+    const projectOnly = projectOnlyDomains(dirs, host.env, host.cwd);
     const constraint = resolveDomainConstraint({
       name: active.name,
       declared: active.declared,
@@ -66,12 +117,14 @@ export async function runDomain(args: string[]): Promise<number> {
       // must not exit non-zero over it.
       if (constraint.fatal) {
         process.stderr.write(describeDomainFailure(constraint) + "\n");
+        warnProjectOnlyDomains(projectOnly);
         printAvailable(dirs);
         return 1;
       }
       process.stderr.write(describeDomainFallback(constraint) + "\n");
     }
     if (constraint.state === "established") printResolved(constraint);
+    warnProjectOnlyDomains(projectOnly);
     printAvailable(dirs);
     console.log("换领域：ans domain <名字>");
     return 0;
@@ -120,6 +173,8 @@ export async function runDomain(args: string[]): Promise<number> {
     console.log("领域已换成：" + newDomain);
     console.log("  记在 " + configPath(host.env) + " 里，下次也用它");
     printResolved(constraint);
+    const projectOnly = projectOnlyDomains(dirs, host.env, host.cwd, newDomain);
+    if (projectOnly.length > 0) warnProjectOnlyDomains(projectOnly);
     return 0;
   }
   process.stderr.write("没换成 " + newDomain + "：没有可用的领域配置。\n");

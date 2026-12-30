@@ -43,6 +43,23 @@ test("running from a package inside the checkout does not put the build copy fir
   }
 });
 
+test("the CLI chain includes ~/.ans/domains after the project dir", () => {
+  const home = mkdtempSync(join(tmpdir(), "ans-cli-home-domains-"));
+  const project = mkdtempSync(join(tmpdir(), "ans-cli-proj-domains-"));
+  try {
+    const dirs = domainSearchDirs({ HOME: home, USERPROFILE: home }, project);
+    const projectDir = join(project, ".ans", "domains");
+    const userDir = join(home, ".ans", "domains");
+    assert.ok(dirs.includes(userDir), "the user-level domains dir is on the chain");
+    assert.ok(dirs.indexOf(projectDir) < dirs.indexOf(userDir), "project dir comes before the user dir");
+    assert.equal(dirs.indexOf(userDir) < dirs.indexOf(join(repoRoot, "domains")), true,
+      "the user dir comes before built-in repo domains");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+    rmSync(project, { recursive: true, force: true });
+  }
+});
+
 test("a user project inside the checkout keeps its own domains dir", () => {
   const before = process.cwd();
   const project = mkdtempSync(join(repoRoot, ".tmp-ans-project-"));

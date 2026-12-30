@@ -6,7 +6,13 @@ import { parse as tomlParse } from "smol-toml";
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { resolve, validate, type DomainSchema, type RawDomain } from "./domain-schema";
 import { join } from "node:path";
-import { ANS_DOMAINS_DIR_NAME, ansProjectDomainsDir, findRepoCheckoutRoot } from "./ans-paths.js";
+import {
+  ANS_DOMAINS_DIR_NAME,
+  ansProjectDomainsDirFor,
+  ansUserDomainsDir,
+  dedupeDirs,
+  findRepoCheckoutRoot,
+} from "./ans-paths.js";
 import { assertDomainName, tryDomainName } from "./domain-name";
 
 // Parse a TOML string into a RawDomain object.
@@ -179,15 +185,15 @@ export function loadDomainByNameIn(
   throw domainNotFound(domainName, domainsDirs);
 }
 
-// Default domains-dir chain head: ANS_DOMAINS_DIR (a directory containing tomls
-// directly), then the CWD convention dir. Callers with package-shipped or
-// repo-root fallback dirs append them after this list (see hostDomainsDirs) —
-// the env → cwd head order is the single shared contract.
+// Design: 默认按顺序找 ANS_DOMAINS_DIR、项目 .ans/domains、~/.ans/domains —
+// 内置目录由调用方接在后面；daemon 的中性目录不是项目，跳过它的 .ans/domains。
 export function defaultDomainsDirs(env: NodeJS.ProcessEnv, cwd: string): string[] {
   const dirs: string[] = [];
   if (env.ANS_DOMAINS_DIR?.trim()) dirs.push(env.ANS_DOMAINS_DIR.trim());
-  dirs.push(ansProjectDomainsDir(cwd));
-  return dirs;
+  const projectDir = ansProjectDomainsDirFor(cwd, env);
+  if (projectDir) dirs.push(projectDir);
+  dirs.push(ansUserDomainsDir(env));
+  return dedupeDirs(dirs);
 }
 
 // The tail shared by every package host (CLI and MCP). In a source checkout the
@@ -210,7 +216,7 @@ export function hostDomainsDirs(
     if (existsSync(join(repoRoot, ANS_DOMAINS_DIR_NAME))) dirs.push(join(repoRoot, ANS_DOMAINS_DIR_NAME));
   }
   dirs.push(join(self, "..", ANS_DOMAINS_DIR_NAME));
-  return dirs;
+  return dedupeDirs(dirs);
 }
 
 // List <name>.toml files discoverable on a domains-dir chain, first dir wins.

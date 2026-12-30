@@ -344,13 +344,13 @@ async function main() {
       // Missing config: resolved per call through the shared layered resolver.
       const missing = await captureHandlers(makeEngine(async () => emptyEnvelope([]))).ans_chat({ message: "hi" });
       assert(missing?.isError === true, "ans_chat missing LLM config: isError true");
-      // #300: the report names BOTH ways in — env and a config file — so a
-      // host that wrote a TOML knows where to look.
+      // #300/#1123: the report names env and the config files that can exist.
+      // This harness resolves with cwd == home, where the project layer is skipped.
       assert(
         String(missing?.content?.[0]?.text) ===
           "ans_chat: LLM not configured. Set ANS_LLM_PROVIDER and ANS_LLM_MODEL env vars, " +
-          "or write provider/model in ~/.ans/config.toml (user) or .ans/config.toml (project).",
-        "ans_chat missing LLM config: names env and both config files",
+          "or write provider/model in ~/.ans/config.toml (user).",
+        "ans_chat missing LLM config: names env and the user config file (no project file when cwd == home)",
       );
       assert(missing?.structuredContent === undefined, "ans_chat missing LLM config: no structuredContent");
 

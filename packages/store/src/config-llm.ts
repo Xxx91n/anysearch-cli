@@ -29,7 +29,7 @@ import { parse as tomlParse, stringify as tomlStringify, TomlError } from "smol-
 import { parseTomlRoot, tomlParseDetail } from "./config-toml.js";
 import { configWriteSeam } from "./config-llm-seam.js";
 import { sweepStaleWorkFiles } from "./stale-work-files.js";
-import { ansCredentialsPathFor, ansProjectConfigPath, ansUserConfigPathFor } from "./ans-paths.js";
+import { ansCredentialsPathFor, ansProjectConfigPath, ansUserConfigPathFor, isMcpNeutralCwd, samePath } from "./ans-paths.js";
 import {
   credentialProvider,
   isPrintableEndpoint,
@@ -231,6 +231,8 @@ export interface ResolvedLlmConfig {
    * and diagnostics here; `warn` stays the human sentence.
    */
   configFiles: Record<"user" | "project", LlmConfigFileState>;
+  /** cwd 是 home 或中性目录时为 true，这时不读项目配置。 */
+  projectLayerSkipped?: boolean;
   /**
    * Value-level diagnostics: why a value or key is not in effect.
    * Separate from configFiles because a binding can live in credentials or env,
@@ -546,7 +548,12 @@ export function resolveLlmConfig(opts: ResolveLlmOpts = {}): ResolvedLlmConfig {
   const userConfigFile = userConfigPath(home);
   const projectConfigFile = projectConfigPath(cwd);
   const userFile = loadFile(userConfigFile, "user", warn);
-  const projectFile = loadFile(projectConfigFile, "project", warn);
+  // Design: cwd 是 home 或 daemon 的中性目录时跳过项目层 —
+  // 同一个 config.toml 不会被读两遍，来源也不会标成 project。
+  const skipProject = samePath(projectConfigFile, userConfigFile) || isMcpNeutralCwd(cwd, home);
+  const projectFile: LoadedLlmFile = skipProject
+    ? { layer: "project", config: {}, status: "missing", present: [], diagnostics: [] }
+    : loadFile(projectConfigFile, "project", warn);
   const user = userFile.config;
   const project = projectFile.config;
   const flags = opts.flags ?? {};
@@ -567,6 +574,7 @@ export function resolveLlmConfig(opts: ResolveLlmOpts = {}): ResolvedLlmConfig {
   const resolved: ResolvedLlmConfig = {
     sources: {},
     valueDiagnostics: [],
+    projectLayerSkipped: skipProject,
     configFiles: {
       user: {
         layer: userFile.layer, status: userFile.status,

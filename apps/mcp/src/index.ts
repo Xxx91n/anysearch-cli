@@ -5,7 +5,7 @@
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { buildServer, createDefaultEngine } from "./server.js";
 import { createHttpApp } from "./http.js";
-import { startDaemon } from "./daemon.js";
+import { anchorDaemonPathEnv, enterDaemonNeutralCwd, startDaemon } from "./daemon.js";
 import { createMcpToolState } from "./tool-state.js";
 import { markHttpTransport } from "./transport-mode.js";
 import { ansDurableDbPath } from "@anysearch-cli/store";
@@ -26,6 +26,11 @@ function failStartup(error: unknown): never {
 }
 
 async function main(transport: McpTransport, port: number, daemon: boolean, portSpecified: boolean) {
+  // Design: 先按启动目录把相对路径 env 转成绝对路径，再切到中性 cwd — 数据库和进程记录才不会分到两个目录。
+  if (daemon) {
+    anchorDaemonPathEnv(process.env);
+    enterDaemonNeutralCwd();
+  }
   // #311: this entry's lifetime is a process record, so an upgrade can see that a
   // resident server is still executing the build it started on. Registration
   // failures only warn — a broken registry must not cost the host its MCP server.

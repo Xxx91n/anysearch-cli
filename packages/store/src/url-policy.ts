@@ -8,8 +8,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync, renameSync, mkdirSync, statSync, existsSync, realpathSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { ansProjectDomainsDir } from "./ans-paths.js";
-import { loadDomain, loadRawDomain, tryLoadRawDomain } from "./domain-loader";
+import {
+  ansProjectDomainsDirFor,
+  ansUserDomainsDir,
+  dedupeDirs,
+} from "./ans-paths.js";
+import { defaultDomainsDirs, loadDomain, loadRawDomain, tryLoadRawDomain } from "./domain-loader";
 import { assertDomainName, tryDomainName } from "./domain-name";
 import { resolveActiveDomain } from "./local-service";
 import { isDomainNotFoundError, type DomainSchema } from "./domain-schema";
@@ -106,11 +110,8 @@ export function loadPolicyFromToml(tomlPath: string, env?: NodeJS.ProcessEnv): U
   return resolvePolicyFromSchema(schema, env);
 }
 
-// Domain TOML path convention shared by CLI/MCP/plugin-server startup paths.
-// B1: optional extra domains dirs are the caller's actual loader chain. They
-// are probed before the CWD convention so a source checkout's repo-root TOML
-// wins over the generated copy in apps/*/domains; CWD is only the fallback for
-// callers that pass no chain. First existing file wins.
+// Design: 领域 TOML 路径约定，CLI/MCP/plugin server 共用 —
+// 先看 ANS_DOMAINS_DIR，再看传入的目录链（没传就用默认顺序）；都没有就返回一个默认路径，让调用方加载时报错。
 export function domainTomlPath(
   cwd: string,
   name: string | undefined,
@@ -125,19 +126,20 @@ export function domainTomlPath(
   // persisted config and ANS_DOMAIN go through resolveActiveDomain's rules. A
   // supplied name is authoritative and must be valid, including an empty one.
   const domainName = assertDomainName(name ?? resolveActiveDomain(env).name);
-  // Same chain-head order as defaultDomainsDirs: ANS_DOMAINS_DIR first, then
-  // the caller's dirs (which already carry env + project + root/package).
   const envDir = env.ANS_DOMAINS_DIR?.trim();
   if (envDir) {
     const envPath = join(envDir, domainName + ".toml");
     if (existsSync(envPath)) return envPath;
   }
-  for (const dir of extraDomainsDirs ?? []) {
+  const chain = extraDomainsDirs && extraDomainsDirs.length > 0
+    ? extraDomainsDirs
+    : defaultDomainsDirs(env, cwd);
+  for (const dir of chain) {
     if (!dir) continue;
     const candidate = join(dir, domainName + ".toml");
     if (existsSync(candidate)) return candidate;
   }
-  return join(ansProjectDomainsDir(cwd), domainName + ".toml");
+  return join(ansProjectDomainsDirFor(cwd, env) ?? ansUserDomainsDir(env), domainName + ".toml");
 }
 
 /**
@@ -187,19 +189,10 @@ export interface PolicySourceVersion {
   version: string;
 }
 
-// The dirs a chain walk probes when the caller handed no list of its own:
-// the ANS_DOMAINS_DIR override first, then the TOML's own dir, then the cwd
-// convention. One definition, because the reloader and the cache envelope must
-// watch exactly the same list — a `base` living only in ANS_DOMAINS_DIR was
-// invisible to the envelope while the reloader re-read it, which is the stale
-// cache this check exists to prevent.
+// Design: 没传目录链时按默认顺序（ANS_DOMAINS_DIR → 项目 → ~/.ans/domains），
+// 最后补上 TOML 自己所在的目录 — reloader 和缓存校验都用这份链，依赖变化后旧缓存才不会继续生效。
 function defaultChainDirs(tomlPath: string, env: NodeJS.ProcessEnv, cwd: string): string[] {
-  const dirs: string[] = [];
-  const envDir = env.ANS_DOMAINS_DIR?.trim();
-  if (envDir) dirs.push(envDir);
-  dirs.push(dirname(tomlPath));
-  dirs.push(ansProjectDomainsDir(cwd));
-  return dirs;
+  return dedupeDirs([...defaultDomainsDirs(env, cwd), dirname(tomlPath)]);
 }
 
 export interface DomainChainWalk {

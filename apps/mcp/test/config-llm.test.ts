@@ -189,7 +189,49 @@ async function main() {
       const res = await h.call();
       assert(res?.isError === true, "missing config: isError true");
       assert(textOf(res).includes("LLM not configured"), "missing config: actionable report kept");
+      // A standalone project without a project file still gets the baseline
+      // #300 hint naming both layers; only daemon-neutral / cwd==home / broken
+      // project cases drop the project label (covered in daemon.test.ts and
+      // failure-semantics.test.ts).
+      assert(textOf(res) ===
+        "ans_chat: LLM not configured. Set ANS_LLM_PROVIDER and ANS_LLM_MODEL env vars, " +
+        "or write provider/model in ~/.ans/config.toml (user) or .ans/config.toml (project).",
+        "missing config: hint names env and both config layers: " + textOf(res));
       assert(h.seen.length === 0, "missing config: no LLM session was built");
+    }
+
+    // 4b. a project config file that does exist is still named in the hint.
+    {
+      const fix = fixture(undefined, "\n");
+      const h = harness(fix);
+      const res = await h.call();
+      assert(textOf(res).includes("~/.ans/config.toml (user) or .ans/config.toml (project)"),
+        "existing project file: both config files are named: " + textOf(res));
+    }
+
+    // 4c. #1123: neutral daemon cwd skips the project layer and pins the exact hint.
+    {
+      const fix = fixture();
+      const neutral = join(fix.home, ".ans", "mcp-neutral");
+      mkdirSync(join(neutral, ".ans"), { recursive: true });
+      writeFileSync(join(neutral, ".ans", "config.toml"), '[llm]\nprovider = "openai"\nmodel = "gpt-5"\n');
+      const h = harness(fix, {}, (opts: any = {}) => {
+        const upstreamWarn = opts.warn;
+        return resolveLlmConfig({
+          ...opts, home: fix.home, cwd: neutral, env: {},
+          warn: (m) => { fix.warnings.push(m); upstreamWarn?.(m); },
+        });
+      });
+      const res = await h.call();
+      assert(res?.isError === true, "neutral cwd: missing config is an error");
+      assert(textOf(res) ===
+        "ans_chat: LLM not configured. Set ANS_LLM_PROVIDER and ANS_LLM_MODEL env vars, " +
+        "or write provider/model in ~/.ans/config.toml (user).",
+        "neutral cwd: exact hint text names only env and the user file: " + textOf(res));
+      assert(!textOf(res).includes(".ans/config.toml (project)"),
+        "neutral cwd: the project file is never mentioned");
+      assert(fix.warnings.length === 0, "neutral cwd: no project-layer warning is emitted");
+      assert(h.seen.length === 0, "neutral cwd: no LLM session is built");
     }
 
     // 5. a malformed TOML is reported, never treated as "model connected"
@@ -306,6 +348,12 @@ async function main() {
         "bad project TOML: missing user config keeps the existing message");
       assert(textOf(res).includes("The project config file (.ans/config.toml) is broken"),
         "bad project TOML: the project file is named (#581)");
+      assert(textOf(res).includes("or write provider/model in ~/.ans/config.toml (user)."),
+        "bad project TOML: the hint stays on env and the user file");
+      assert(!textOf(res).includes("or .ans/config.toml (project)"),
+        "bad project TOML: the hint does not tell the user to write into the broken file");
+      assert(!textOf(res).includes(".ans/config.toml (project)"),
+        "bad project TOML: the missing-config hint never names (project)");
       assert(!textOf(res).includes(fix.cwd),
         "bad project TOML: the project is named by its relative path, never the absolute one");
       assert(!textOf(res).includes("LLM config file is broken"),

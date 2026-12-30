@@ -12,6 +12,9 @@ import type { StreamRequest } from "../src/llm-port";
 import type { FusedEnvelope } from "@anysearch-cli/retriever";
 import { anchorRow, fakePipelineStore, memoryHit } from "./helpers/fake-store";
 import { TEST_MODEL_DESCRIPTOR } from "./helpers/model";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 /** The port keeps `messages` opaque; a test that inspects them reads the one field it needs. */
 function roleOf(message: unknown): string | undefined {
@@ -1083,6 +1086,34 @@ console.log("consolidateState pure function tests: " + passed + " assertions pas
   assert(onlyAdjudication.calls === 0, "two books: no summary call means the summary calls stay 0");
   assert(onlyAdjudication.adjudication.calls === 1, "two books: the adjudication call is still counted");
   assert(onlyAdjudication.totalTokens === 0, "two books: the summary tokens stay 0, so nothing is double counted");
+}
+
+// #1123: T0 preference injection reads process.cwd(), so the shared daemon's
+// neutral cwd makes the lookup project-neutral even when it was launched from
+// inside a project.
+{
+  const neutral = mkdtempSync(join(tmpdir(), "ans-neutral-cwd-"));
+  const previous = process.cwd();
+  const scopes: Array<string | undefined> = [];
+  try {
+    process.chdir(neutral);
+    const cwd = process.cwd();
+    const mock = fakePipelineStore();
+    mock.listPreferences = async (scope?: string) => {
+      scopes.push(scope);
+      return [];
+    };
+    const pipeline = new MemoryPipeline({
+      store: mock, retriever: new MockRetriever(), domain: mockDomain,
+      model: TEST_MODEL_DESCRIPTOR, streamFn: mockStreamFn("compress"), sessionId: "sess-neutral",
+    });
+    await pipeline.inject([{ role: "user", content: "hello" }]);
+    assert(scopes.length === 1 && scopes[0] === cwd,
+      "T0 inject reads process.cwd(); in the daemon that is ~/.ans/mcp-neutral");
+  } finally {
+    process.chdir(previous);
+    rmSync(neutral, { recursive: true, force: true });
+  }
 }
 
 if (failed > 0) process.exit(1);
