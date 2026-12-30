@@ -57,3 +57,9 @@ test("maskRegex exits regex state at a newline", () => {
   assert.equal(out.includes("// note"), false);
   assert.equal(out.split("\n").length, 3);
 });
+
+test("regex newline exit forgets the previous token", () => {
+  const out = stripComments("return /a\n/}/; // note", { maskRegex: true });
+  assert.equal(out.includes("}"), false);
+  assert.equal(out.includes("// note"), false);
+});
