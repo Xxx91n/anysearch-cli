@@ -533,3 +533,55 @@ test("ans mcp --daemon routes to the shared daemon with discovery, /health build
     await stopChild(child);
   }
 });
+
+test("ans mcp status is read-only on a fresh home and reports a running daemon", { timeout: 90000 }, async (t) => {
+  const freshHome = tempDir(t, "ans-1126-status-fresh-");
+  const freshDb = join(freshHome, "ans.db");
+  const fresh = runLauncher(["mcp", "status"], sandboxEnv(freshHome, freshDb));
+  assert.equal(fresh.status, 0, fresh.stderr || String(fresh.error));
+  assert.match(fresh.stdout, /没有发现记录/);
+  assert.match(fresh.stdout, /entry=mcp 进程行：0 条/);
+  assert.match(fresh.stdout, /升级准入：开/);
+  assert.match(fresh.stdout, /暂停记录：无/);
+  assert.equal(existsSync(freshDb), false, "status must not create the registry DB");
+  assert.equal(existsSync(join(freshHome, ".ans", "server-token")), false, "status must not mint a token");
+
+  const home = tempDir(t, "ans-1126-status-live-");
+  const work = tempDir(t, "ans-1126-status-live-cwd-");
+  const dbPath = join(home, "daemon.db");
+  const port = await freePort();
+  const child = spawn(process.execPath, [BIN, "mcp", "--daemon", "--port", String(port)], {
+    cwd: work,
+    env: sandboxEnv(home, dbPath),
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stderr = "";
+  const ready = Promise.withResolvers<void>();
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk.toString();
+    if (stderr.includes("HTTP daemon on port " + port)) ready.resolve();
+  });
+  child.once("exit", (code, signal) => {
+    ready.reject(new Error(
+      "MCP daemon exited before ready (code=" + String(code) + ", signal=" + String(signal) + "): " + stderr.slice(-400),
+    ));
+  });
+  try {
+    await ready.promise;
+    const status = runLauncher(["mcp", "status"], sandboxEnv(home, dbPath));
+    assert.equal(status.status, 0, status.stderr || String(status.error));
+    assert.ok(status.stdout.includes("/health：ok"), status.stdout);
+    assert.match(status.stdout, /instanceId 一致/);
+    assert.match(status.stdout, /entry=mcp 进程行：1 条/);
+    assert.ok(status.stdout.includes("pid " + child.pid), status.stdout);
+    assert.match(status.stdout, /升级准入：开/);
+    assert.match(status.stdout, /暂停记录：无/);
+
+    const rows = processRows(dbPath);
+    assert.equal(rows.length, 1, "status writes no process row: " + JSON.stringify(rows));
+    assert.equal(rows[0]!.entry, "mcp");
+    assert.equal(rows[0]!.pid, child.pid);
+  } finally {
+    await stopChild(child);
+  }
+});

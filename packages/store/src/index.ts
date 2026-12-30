@@ -19,6 +19,7 @@ export * from "./budget-ledger";
 // process/task lifecycle registry the main program writes into.
 export * from "./task-budget";
 export * from "./task-registry";
+export { errorText } from "./file-protection";
 // #311: one reading of "which build is this" for the CLI, the MCP launcher and
 // the hook service, so a process record's build and an upgrade report's
 // installed build can be compared instead of guessed.

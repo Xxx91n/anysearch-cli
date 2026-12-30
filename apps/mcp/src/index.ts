@@ -12,6 +12,7 @@ import { ansDurableDbPath } from "@anysearch-cli/store";
 import { registerMcpProcess, type McpProcessRecord } from "./mcp-process.js";
 import { drainExit, registerExitDrain } from "./exit-drain.js";
 import { MCP_USAGE, parseMcpArgs, type McpTransport } from "./cli-args.js";
+import { runMcpStatus } from "./status.js";
 
 /** This process's record in the task registry; registered in main(), closed on exit. */
 let processRecord: McpProcessRecord | undefined;
@@ -98,6 +99,16 @@ async function entry(): Promise<void> {
       return;
     }
     const options = parsed.options;
+    if (options.command === "status") {
+      if (options.help) {
+        process.stderr.write(MCP_USAGE);
+        process.exitCode = 0;
+        return;
+      }
+      // Read-only diagnostic: no process record, no DB write, no token mint.
+      process.exitCode = await runMcpStatus({ env: process.env });
+      return;
+    }
     if (options.help) {
       process.stderr.write(MCP_USAGE);
       process.exitCode = 0;

@@ -15,9 +15,9 @@
 // The first three need the browser; the fourth is headless by necessity, because
 // a headless profile composes no answerer.
 //
-// Everything happens in one temporary directory: DSH_HOME, the workspace, both
-// local servers, and their stores. Nothing under the real home directory is
-// touched, and the directory is deleted on exit unless --keep is passed.
+// Everything lives in one temporary directory: DSH_HOME, the workspace, both
+// local servers and their ANS stores; the directory is deleted on exit unless
+// --keep is passed.
 //
 // Prerequisites:
 //   Node 22.15+ for built-in zstd decompression of dsh session logs
@@ -57,6 +57,13 @@ const results = [];
 const children = [];
 let temp = "";
 
+// Strip the host's ANS_* overrides from spawned children; only ANS_LLM_* is
+// inherited (the script itself reads ANS_ACCEPTANCE_* from process.env).
+const BASE_ENV = Object.fromEntries(
+  Object.entries(process.env).filter(([key, value]) =>
+    value !== undefined && (!key.startsWith("ANS_") || key.startsWith("ANS_LLM_"))),
+);
+
 function recordPass(name, detail) {
   results.push({ name, detail });
   console.log(`PASS  ${name} — ${detail}`);
@@ -80,7 +87,7 @@ function run(cmd, args, options = {}) {
     cwd: options.cwd ?? REPO,
     encoding: "utf8",
     shell: true,
-    env: { ...process.env, ...(options.env ?? {}) },
+    env: { ...BASE_ENV, ...(options.env ?? {}) },
     timeout: options.timeout ?? 600_000,
   });
   if (res.error) throw res.error;
@@ -99,7 +106,7 @@ function start(cmd, args, options = {}) {
   const line = shellLine([cmd, ...args]);
   const child = spawn(line, {
     cwd: options.cwd ?? REPO,
-    env: { ...process.env, ...(options.env ?? {}) },
+    env: { ...BASE_ENV, ...(options.env ?? {}) },
     shell: true,
     stdio: ["ignore", "pipe", "pipe"],
     detached: process.platform !== "win32",
@@ -449,10 +456,16 @@ async function main() {
   const tarball = join(temp, tarballs[0]);
   console.log(`packed ${tarballs[0]}`);
 
+  const ansHomeEnv = {
+    HOME: ansHome,
+    USERPROFILE: ansHome,
+    ANS_SERVER_REGISTRY: join(ansHome, "server.json"),
+    ANS_SERVER_TOKEN: token,
+  };
   const dshEnv = {
     DSH_HOME: dshHome,
+    ...ansHomeEnv,
     ANS_SERVER_URL: "",
-    ANS_SERVER_TOKEN: token,
     ANS_MCP_URL: "",
     ANS_DOMAINS_DIR: domains,
     ANS_DB_PATH: join(ansHome, DB_FILENAME),
@@ -506,7 +519,7 @@ async function main() {
   start("node", [policyDist], {
     cwd: temp,
     env: {
-      ANS_SERVER_TOKEN: token,
+      ...ansHomeEnv,
       ANS_SERVER_PORT: String(policyPort),
       ANS_PROJECT_DB: join(ansHome, "project-index.db"),
       ANS_DB_PATH: join(ansHome, DB_FILENAME),
@@ -523,7 +536,7 @@ async function main() {
 
   start("node", [mcpDist, "--transport", "http", "--port", String(mcpPort)], {
     cwd: temp,
-    env: { ANS_DB_PATH: join(ansHome, DB_FILENAME), ANS_DOMAINS_DIR: domains },
+    env: { ...ansHomeEnv, ANS_DB_PATH: join(ansHome, DB_FILENAME), ANS_DOMAINS_DIR: domains },
   });
   await waitFor("the ans-mcp server", async () => (await sessionIsListening(mcpPort)) === true);
   recordPass("ans-mcp server", `127.0.0.1:${mcpPort}, tool calls have a real destination`);

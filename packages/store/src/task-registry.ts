@@ -27,7 +27,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { openDatabase } from "./db";
+import { openDatabase, tableHasColumns } from "./db";
 import { beginInit, endInit, execDdlAtomically, isDuplicateColumnError, withInitBusyRetry } from "./sqlite-init";
 import { pidIsAlive } from "./process-liveness";
 import { SCHEMA_SQL } from "./schema-content";
@@ -744,7 +744,11 @@ export class TaskRegistry {
 
   /** The owner probe both open-lists share: alive / dead / unknown, no guess. */
   private probeOwnerState(host: string, pid: number): "alive" | "dead" | "unknown" {
-    if (host !== this.owner.host) return "unknown";
+    const self = this.owner.host;
+    // Empty host keeps legacy rows local; Windows hostnames compare case-insensitively.
+    const sameHost = host.length === 0 || host === self ||
+      (process.platform === "win32" && host.toLowerCase() === self.toLowerCase());
+    if (!sameHost) return "unknown";
     return this.isOwnerAlive(pid) ? "alive" : "dead";
   }
 
@@ -824,6 +828,38 @@ function requirePositiveDays(days: number): number {
     throw new Error("history retention must be a positive number of days (got " + String(days) + ")");
   }
   return days;
+}
+
+/**
+ * Open an existing registry database read-only for diagnostics. Unlike
+ * `openTaskRegistry` this never creates the file, migrates columns or writes
+ * pragmas; a missing file or old schema fails to the caller.
+ */
+export function openTaskRegistryReadonly(dbPath: string, opts: TaskRegistryOptions = {}): TaskRegistry {
+  const db = openDatabase(dbPath, { readonly: true, fileMustExist: true, timeout: 1000 });
+  try {
+    const required: Array<[string, string[]]> = [
+      ["task_records", [
+        "task_id", "kind", "role", "entry", "owner_pid", "owner_host", "session_id", "origin",
+        "parent_task_id", "started_at", "ended_at", "exit_code", "dismissed_at", "dismissed_reason",
+      ]],
+      ["process_records", ["id", "pid", "owner_host", "entry", "build", "started_at", "ended_at"]],
+      ["upgrade_gate", ["id", "gate_id", "opened_at", "opened_by_pid", "opened_by_host", "note"]],
+    ];
+    for (const [table, columns] of required) {
+      if (tableHasColumns(db, table, columns)) continue;
+      const present = new Set(
+        (db.prepare("PRAGMA table_info(" + table + ")").all() as Array<{ name: string }>).map((row) => row.name),
+      );
+      if (present.size === 0) throw new Error("old registry schema: missing table " + table);
+      const missing = columns.filter((column) => !present.has(column));
+      throw new Error("old registry schema: " + table + " missing " + missing.join(", "));
+    }
+    return new TaskRegistry(db, { ...opts, ownsConnection: true });
+  } catch (error) {
+    try { db.close(); } catch { /* best effort */ }
+    throw error;
+  }
 }
 
 /**
