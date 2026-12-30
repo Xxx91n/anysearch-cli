@@ -20,7 +20,8 @@ import { ANS_PROJECT_HEADER } from "@anysearch-cli/kernel/wire-headers";
 import { hostIsLoopback, originIsLoopback } from "@anysearch-cli/store/loopback";
 import { redactDiagnostic, writeStderr } from "./stderr.js";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
-import { buildServer, PKG_VERSION } from "./server.js";
+import { buildServer } from "./server.js";
+import { PKG_VERSION } from "./version.js";
 import { createMcpToolState, type McpToolState } from "./tool-state.js";
 // Design: this body parser reads only the legacy initialize-time clientInfo;
 // the primary per-request source is mcp-context.ts requestClientInfoName, and

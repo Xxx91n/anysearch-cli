@@ -2,50 +2,101 @@
 // anysearch MCP server entry.
 // The product CLI routes `ans mcp` into this entry in the same process.
 //
-// Design: parse arguments and dispatch before loading the server modules —
-// `--bridge` loads only Node builtins and builtins-only store/kernel subpaths
-// (#1127), and `--help` loads no server code at all. Static imports cannot
-// work here: ESM loads them before the mode is known, which would pull the
-// engine/SQLite/HTTP modules into bridge and help runs (issue #1120,
-// "Phase 3：入口装配拆分 + HTTP-only 依赖懒加载" section).
-import { MCP_USAGE, parseMcpArgs } from "./cli-args.js";
+// Design: parse arguments and handle --help / --version before loading any
+// server module, then load only the module for the selected mode — `--bridge`
+// loads only the bridge, stdio loads only the stdio entry, HTTP loads only the
+// HTTP entry. Each loader is a static string-literal dynamic import through
+// loader.ts; a required load failure reports clearly, drains, and exits 1
+// (issue #1120, "Phase 3：入口装配拆分 + HTTP-only 依赖懒加载" section).
+import { MCP_USAGE, parseMcpArgs, type McpOptions } from "./cli-args.js";
+import { loadRequired } from "./loader.js";
+import { PKG_VERSION } from "./version.js";
+
+type ServeOptions = Extract<McpOptions, { command: "serve" }>;
+
+let activeOptions: McpOptions | undefined;
+
+function writeStderr(text: string): void {
+  try {
+    process.stderr.write(text);
+  } catch { /* dead stderr */ }
+}
+
+async function drainAfterLoadFailure(options: McpOptions | undefined): Promise<void> {
+  if (options === undefined) return;
+  // The bridge path must not load store/exit-drain (better-sqlite3): it has no
+  // store handle to drain and its dependency boundary forbids those modules.
+  if (options.command === "serve" && options.bridge) return;
+  try {
+    const { drainExit } = await import("./exit-drain.js");
+    drainExit(() => undefined);
+  } catch { /* best-effort drain */ }
+}
 
 async function entry(): Promise<void> {
   const parsed = parseMcpArgs(process.argv.slice(2));
   if (!parsed.ok) {
-    process.stderr.write("ans-mcp: " + parsed.error + "\n" + MCP_USAGE);
+    writeStderr("ans-mcp: " + parsed.error + "\n" + MCP_USAGE);
     process.exitCode = 2;
     return;
   }
   const options = parsed.options;
+  activeOptions = options;
   if (options.command === "status") {
     if (options.help) {
-      process.stderr.write(MCP_USAGE);
+      writeStderr(MCP_USAGE);
       process.exitCode = 0;
       return;
     }
     // Diagnostic only: no process record, no DB write, no token mint.
-    const { runMcpStatus } = await import("./status.js");
+    const runMcpStatus = await loadRequired<(input: { env: NodeJS.ProcessEnv }) => Promise<number>>(
+      "status.js",
+      () => import("./status.js"),
+      "runMcpStatus",
+    );
     process.exitCode = await runMcpStatus({ env: process.env });
     return;
   }
   if (options.help) {
-    process.stderr.write(MCP_USAGE);
+    writeStderr(MCP_USAGE);
+    process.exitCode = 0;
+    return;
+  }
+  if (options.version) {
+    process.stdout.write(PKG_VERSION + "\n");
     process.exitCode = 0;
     return;
   }
   if (options.bridge) {
-    const { runBridge } = await import("./bridge/index.js");
+    const runBridge = await loadRequired<() => Promise<void>>(
+      "bridge/index.js",
+      () => import("./bridge/index.js"),
+      "runBridge",
+    );
     await runBridge();
     return;
   }
-  const { runServer } = await import("./entry-server.js");
+  if (options.transport === "http") {
+    const runHttp = await loadRequired<(opts: ServeOptions) => Promise<void>>(
+      "entry-http.js",
+      () => import("./entry-http.js"),
+      "runHttp",
+    );
+    await runHttp(options);
+    return;
+  }
+  const runServer = await loadRequired<(opts: ServeOptions) => Promise<void>>(
+    "entry-server.js",
+    () => import("./entry-server.js"),
+    "runServer",
+  );
   await runServer(options);
 }
 
-entry().catch((error) => {
-  process.stderr.write(
+entry().catch(async (error) => {
+  writeStderr(
     "anysearch MCP server error: " + (error instanceof Error ? error.message : String(error)) + "\n",
   );
+  await drainAfterLoadFailure(activeOptions);
   process.exit(1);
 });

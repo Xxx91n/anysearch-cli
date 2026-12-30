@@ -1,16 +1,12 @@
-// Non-bridge MCP server startup (stdio + HTTP standalone + shared daemon).
-// Loaded dynamically from index.ts so the thin bridge and --help never load
-// engine/SQLite/MCP SDK/express/kernel modules.
+// stdio MCP server entry.
+// Loaded dynamically from index.ts only for stdio mode, so stdio never loads
+// HTTP modules (express, @modelcontextprotocol/node, daemon wiring).
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
-import { buildServer, createDefaultEngine } from "./server.js";
-import { createHttpApp } from "./http.js";
-import { enterDaemonNeutralCwd, startDaemon } from "./daemon.js";
-import { anchorDaemonPathEnv } from "./daemon-env.js";
+import { buildServer } from "./server.js";
 import { createMcpToolState } from "./tool-state.js";
-import { markHttpTransport } from "./transport-mode.js";
 import { ansDurableDbPath } from "@anysearch-cli/store";
 import { registerMcpProcess, type McpProcessRecord } from "./mcp-process.js";
-import { drainExit, registerExitDrain } from "./exit-drain.js";
+import { exitOnStartupFailure, registerExitDrain } from "./exit-drain.js";
 import type { McpOptions } from "./cli-args.js";
 
 type ServeOptions = Extract<McpOptions, { command: "serve" }>;
@@ -18,83 +14,28 @@ type ServeOptions = Extract<McpOptions, { command: "serve" }>;
 /** This process's record in the task registry; registered in main(), closed on exit. */
 let processRecord: McpProcessRecord | undefined;
 
-function failStartup(error: unknown): never {
-  // Startup died: same sequence as the hooks, before the forced exit.
-  try { drainExit(() => processRecord); } catch { /* best-effort drain */ }
-  try {
-    process.stderr.write("anysearch MCP server error: " + (error instanceof Error ? error.message : String(error)) + "\n");
-  } catch { /* dead stderr */ }
-  process.exit(1);
-}
-
 async function main(options: ServeOptions) {
-  const { transport, port, daemon, portSpecified } = options;
-  // Design: 先按启动目录把相对路径 env 转成绝对路径，再切到中性 cwd — 数据库和进程记录才不会分到两个目录。
-  if (daemon) {
-    anchorDaemonPathEnv(process.env);
-    enterDaemonNeutralCwd();
-  }
+  // stdio has no transport options to apply here; the parameter stays for the
+  // shared entry shape pinned by the host-engine boundary guard.
+  void options;
   // #311: this entry's lifetime is a process record, so an upgrade can see that a
   // resident server is still executing the build it started on. Registration
   // failures only warn — a broken registry must not cost the host its MCP server.
   processRecord = registerMcpProcess(ansDurableDbPath(), (message) => {
     process.stderr.write("[warn] " + message + "\n");
   });
-  // #210: one process-level tool state for either transport. stdio already had
-  // process-level behavior through its single long-lived server; HTTP now gets
-  // the same scope even though it builds a fresh server per request.
+  // #210: stdio is process-wide: one server, one engine for the process lifetime.
   const toolState = createMcpToolState();
-  if (transport === "stdio") {
-    // stdio is process-wide: one server, one engine for the process lifetime.
-    const server = buildServer(undefined, toolState);
-    const t = new StdioServerTransport();
-    await server.connect(t);
-    // stdio: log to stderr only (stdout is protocol channel)
-    process.stderr.write("anysearch MCP server: stdio transport ready\n");
-  } else {
-    // #112: HTTP is stateless per request, so the engine is built ONCE here and
-    // shared by every request in this process; before
-    // this change each request called createEngine() and opened two fresh
-    // better-sqlite3 handles, so connections grew with request count.
-    // This process serves many callers, so its cwd is not their project (S3).
-    markHttpTransport();
-    const engine = createDefaultEngine();
-    if (daemon) {
-      // #1122: shared daemon for the Active Domain. It owns discovery, the
-      // strict bearer, Host/Origin/CORS, the 1 MiB body cap and /health
-      // build fields; startup failures still end the record via failStartup.
-      const handle = await startDaemon(engine, toolState, {
-        port,
-        portSpecified,
-        fatal: (error) => failStartup(error),
-        idleExit: {
-          endProcessRecord: () => {
-            const record = processRecord;
-            processRecord = undefined;
-            record?.end();
-          },
-          exit: () => { process.exit(0); },
-        },
-      });
-      process.stderr.write(
-        "anysearch MCP server: HTTP daemon on port " + handle.port +
-        " (domain " + handle.entry.domain + ")\n",
-      );
-      return;
-    }
-    const app = createHttpApp(engine, toolState);
-
-    // SECURITY: localhost-only binding — no remote access (CWE-306).
-    const httpServer = app.listen(port, "127.0.0.1", () => {
-      process.stderr.write("anysearch MCP server: HTTP transport on port " + port + "\n");
-    });
-    httpServer.on("error", (error: Error) => failStartup(error));
-  }
+  const server = buildServer(undefined, toolState);
+  const t = new StdioServerTransport();
+  await server.connect(t);
+  // stdio: log to stderr only (stdout is protocol channel)
+  process.stderr.write("anysearch MCP server: stdio transport ready\n");
 }
 
 /**
- * Start the stdio or HTTP server for an already-parsed mode. Startup failures
- * take the drain + exit 1 path, same as the MCP entry always did.
+ * Start the stdio MCP server for an already-parsed mode. Startup failures take
+ * the drain + exit 1 path, same as the MCP entry always did.
  */
 export async function runServer(options: ServeOptions): Promise<void> {
   try {
@@ -119,6 +60,6 @@ export async function runServer(options: ServeOptions): Promise<void> {
 
     await main(options);
   } catch (e) {
-    failStartup(e);
+    exitOnStartupFailure(() => processRecord, e);
   }
 }

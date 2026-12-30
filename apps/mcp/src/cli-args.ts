@@ -17,6 +17,8 @@ export type McpOptions =
     /** Thin stdio bridge to the shared HTTP daemon. */
     bridge: boolean;
     help: boolean;
+    /** Print the package version and exit. */
+    version: boolean;
   }
   | { command: "status"; help: boolean };
 
@@ -33,6 +35,7 @@ export const MCP_USAGE =
   "  --port <n>             HTTP port (default: 3001)\n" +
   "  --bridge               Thin stdio bridge to the shared HTTP daemon\n" +
   "  --daemon               Shared HTTP daemon for the Active Domain (implies http)\n" +
+  "  --version, -v          Print the version\n" +
   "  --help, -h             Print this help\n";
 
 export function parseMcpArgs(argv: readonly string[]): McpArgsResult {
@@ -52,12 +55,17 @@ export function parseMcpArgs(argv: readonly string[]): McpArgsResult {
   let bridge = false;
   let daemon = false;
   let help = false;
+  let version = false;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === undefined) continue;
     if (arg === "--help" || arg === "-h") {
       help = true;
+      continue;
+    }
+    if (arg === "--version" || arg === "-v") {
+      version = true;
       continue;
     }
     if (arg === "--bridge") {
@@ -107,8 +115,8 @@ export function parseMcpArgs(argv: readonly string[]): McpArgsResult {
   }
   if (daemon) transport = "http";
   if (help) {
-    return { ok: true, options: { command: "serve", transport, port, portSpecified, daemon, bridge, help: true } };
+    return { ok: true, options: { command: "serve", transport, port, portSpecified, daemon, bridge, help: true, version } };
   }
 
-  return { ok: true, options: { command: "serve", transport, port, portSpecified, daemon, bridge, help: false } };
+  return { ok: true, options: { command: "serve", transport, port, portSpecified, daemon, bridge, help: false, version } };
 }

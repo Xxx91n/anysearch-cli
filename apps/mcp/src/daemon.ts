@@ -24,7 +24,7 @@ import {
 import { resolveActiveDomain, resolveMcpDaemonToken } from "@anysearch-cli/store/local-service";
 import { createHttpApp } from "./http.js";
 import { changedDiskBuildId, mcpBuildInfo, mcpBuildInfoFile } from "./mcp-process.js";
-import { PKG_VERSION } from "./server.js";
+import { PKG_VERSION } from "./version.js";
 import { redactDiagnostic, writeStderr } from "./stderr.js";
 import type { McpToolState } from "./tool-state.js";
 import { inFlightMcpTaskCount } from "./mcp-task.js";

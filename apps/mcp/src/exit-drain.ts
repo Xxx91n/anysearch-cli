@@ -29,6 +29,24 @@ export function drainExit(getRecord: () => McpProcessRecord | undefined): void {
   runTeardown();
 }
 
+/**
+ * Startup failure sequence: end the record and drain first, then report the
+ * error and exit 1. Shared by the stdio and HTTP entries so both exits keep
+ * the same order as `drainExit`.
+ */
+export function exitOnStartupFailure(
+  getRecord: () => McpProcessRecord | undefined,
+  error: unknown,
+): never {
+  try { drainExit(getRecord); } catch { /* best-effort drain */ }
+  try {
+    process.stderr.write(
+      "anysearch MCP server error: " + (error instanceof Error ? error.message : String(error)) + "\n",
+    );
+  } catch { /* dead stderr */ }
+  process.exit(1);
+}
+
 /** Wire the MCP entry's signal and normal-exit paths to `drainExit`. */
 export function registerExitDrain(opts: ExitDrainOptions): void {
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {

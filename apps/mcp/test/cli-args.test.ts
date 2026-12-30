@@ -26,6 +26,7 @@ test("defaults to stdio on port 3001", () => {
     daemon: false,
     bridge: false,
     help: false,
+    version: false,
   });
 });
 
@@ -47,6 +48,7 @@ test("--daemon implies http and keeps an explicit port marker", () => {
     daemon: true,
     bridge: false,
     help: false,
+    version: false,
   });
   const explicit = ok(["--daemon", "--transport", "http", "--port", "4000"]);
   assert.equal(explicit.transport, "http");
@@ -65,6 +67,19 @@ test("recognises help flags and still validates other arguments", () => {
   fails(["--help", "--bogus"], /unknown argument: --bogus/);
   fails(["--help", "--port", "99999"], /--port must be an integer between 1 and 65535/);
   fails(["--bridge", "--transport", "stdio", "--help"], /--bridge cannot be combined/);
+});
+
+test("recognises version flags and still validates other arguments", () => {
+  assert.equal(ok(["--version"]).version, true);
+  assert.equal(ok(["-v"]).version, true);
+  assert.equal(ok(["--transport", "http", "--version"]).version, true);
+  assert.equal(ok(["--bridge", "--version"]).version, true);
+  const both = ok(["--help", "--version"]);
+  assert.equal(both.help, true);
+  assert.equal(both.version, true);
+  fails(["--version", "--bogus"], /unknown argument: --bogus/);
+  fails(["--version", "--port", "99999"], /--port must be an integer between 1 and 65535/);
+  fails(["status", "--version"], /unknown argument: --version/);
 });
 
 test("rejects invalid transport values", () => {
