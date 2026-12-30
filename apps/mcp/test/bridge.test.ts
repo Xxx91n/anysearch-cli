@@ -602,6 +602,17 @@ test("notifications/cancelled aborts the in-flight HTTP request; long requests k
           res.end("data: " + JSON.stringify({ jsonrpc: "2.0", id: 13, result: { content: [{ type: "text", text: "sse-ok-你好" }] } }));
           return;
         }
+        if (body?.id === 14) {
+          // Multi-line data: lines join with "\n" and dispatch on the blank line.
+          res.writeHead(200, { "content-type": "text/event-stream" });
+          const payload = JSON.stringify(
+            { jsonrpc: "2.0", id: 14, result: { content: [{ type: "text", text: "multi-ok" }] } },
+            null,
+            2,
+          );
+          res.end("event: message\n" + payload.split("\n").map((line) => "data: " + line).join("\n") + "\n\n");
+          return;
+        }
         if (body?.id === 8) {
           slowRequests += 1;
           setTimeout(() => {
@@ -653,6 +664,10 @@ test("notifications/cancelled aborts the in-flight HTTP request; long requests k
     const tail = await bridge.rpc("tools/call", { name: "search_web", arguments: { query: "tail" } }, 13);
     assert.equal(tail.id, 13);
     assert.equal(tail.result?.content?.[0]?.text, "sse-ok-你好", "a trailing SSE line without a newline is flushed");
+
+    const multi = await bridge.rpc("tools/call", { name: "search_web", arguments: { query: "multi" } }, 14);
+    assert.equal(multi.id, 14);
+    assert.equal(multi.result?.content?.[0]?.text, "multi-ok", "multi-line SSE data joins into one event");
 
     const slow = await bridge.rpc("tools/call", { name: "search_web", arguments: { query: "slow" } }, 8);
     assert.equal(slow.id, 8);

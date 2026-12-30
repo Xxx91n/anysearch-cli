@@ -83,6 +83,7 @@ export function parseMcpArgs(argv: readonly string[]): McpArgsResult {
       continue;
     }
     if (arg === "--port") {
+      if (bridge) return { ok: false, error: "--bridge does not take --port" };
       const value: string | undefined = argv[++i];
       const parsed = value === undefined ? undefined : parseDecimalInt(value);
       if (parsed === undefined || parsed < 1 || parsed > 65535) {

@@ -204,18 +204,18 @@ test("the scan really sees both host trees and their allowed imports", () => {
   );
   assert.match(
     readFileSync(join(repoRoot, "apps/mcp/src/entry-server.ts"), "utf8"),
-    /\bregisterExitDrain\s*\(\s*\{/,
-    "the MCP server startup wires its exit paths through registerExitDrain",
+    /export\s+async\s+function\s+runServer[\s\S]*?try\s*\{[^}]*registerExitDrain\s*\(\s*\{[^}]*getRecord\s*:\s*\(\)\s*=>\s*processRecord/,
+    "runServer registers exit drain inside try with getRecord bound to this process record",
   );
   const entryText = readFileSync(join(repoRoot, "apps/mcp/src/index.ts"), "utf8");
   assert.match(
     entryText,
-    /\bimport\s*\(\s*["']\.\/entry-server\.js["']\s*\)/,
-    "the MCP entry loads entry-server for non-bridge modes",
+    /if\s*\(\s*options\.bridge\s*\)\s*\{[\s\S]*?import\s*\(\s*["']\.\/bridge\/index\.js["']\s*\)[\s\S]*?return\s*;/,
+    "the MCP entry loads the bridge only for --bridge and returns",
   );
   assert.match(
     entryText,
-    /\bimport\s*\(\s*["']\.\/bridge\/index\.js["']\s*\)/,
-    "the MCP entry loads the bridge only for --bridge",
+    /if\s*\(\s*options\.bridge\s*\)\s*\{[\s\S]*?return\s*;\s*\}\s*const\s*\{\s*runServer\s*\}\s*=\s*await\s+import\s*\(\s*["']\.\/entry-server\.js["']\s*\)/,
+    "the MCP entry loads entry-server only after the bridge branch",
   );
 });

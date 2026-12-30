@@ -46,8 +46,7 @@ interface JsonRpcMessage {
 }
 
 interface BridgeConnection {
-  entry: McpServerRegistryEntry;
-  /** entry.url without a trailing slash. */
+  /** Daemon URL without a trailing slash. */
   baseUrl: string;
   token: string;
 }
@@ -60,6 +59,10 @@ interface SpawnedDaemon {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function singleLine(text: string): string {
+  return text.replace(/\s*\r?\n\s*/g, " ");
 }
 
 function idKey(id: unknown): string | null {
@@ -132,40 +135,90 @@ async function probeHealth(entry: McpServerRegistryEntry, token: string): Promis
   }
 }
 
-function spawnDaemon(env: NodeJS.ProcessEnv, warn: (line: string) => void): SpawnedDaemon {
-  const script = mcpEntryScript();
-  const neutral = ansMcpNeutralDir(env);
-  try {
-    mkdirSync(neutral, { recursive: true, mode: 0o700 });
-  } catch {
-    // The daemon reports its own neutral-dir failure; still try once from here.
+function loaderArgs(): string[] {
+  const argv = process.execArgv;
+  const kept: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (
+      (arg === "--import" || arg === "--loader" || arg === "-r" || arg === "--require") &&
+      argv[i + 1] !== undefined
+    ) {
+      kept.push(arg, argv[++i]);
+    } else if (/^(?:--import|--loader|--require|-r)=/.test(arg)) {
+      kept.push(arg);
+    }
   }
-  const childEnv: NodeJS.ProcessEnv = { ...env };
-  // The daemon starts in the neutral cwd, so relative path env is anchored to
-  // the bridge's cwd (the caller's workspace) before spawning.
-  anchorDaemonPathEnv(childEnv, process.cwd());
-  // Dev runs under tsx; the exec argv carries the loader the entry script needs.
-  const args = script.endsWith(".ts")
-    ? [...process.execArgv, script, "--transport", "http", "--daemon"]
-    : [script, "--transport", "http", "--daemon"];
+  return kept;
+}
+
+function spawnDaemon(env: NodeJS.ProcessEnv, warn: (line: string) => void): SpawnedDaemon {
   let spawnError: string | null = null;
   let exit: { code: number | null; signal: NodeJS.Signals | null } | null = null;
-  const child = spawn(process.execPath, args, {
-    env: childEnv,
-    cwd: neutral,
-    detached: true,
-    stdio: "ignore",
-    windowsHide: true,
-  });
-  child.on("error", (error) => {
+  const fail = (error: unknown): void => {
     spawnError = errorText(error);
     warn("could not start shared daemon: " + spawnError);
-  });
-  child.once("exit", (code, signal) => {
-    exit = { code, signal };
-  });
-  child.unref();
+  };
+  try {
+    const script = mcpEntryScript();
+    const neutral = ansMcpNeutralDir(env);
+    try {
+      mkdirSync(neutral, { recursive: true, mode: 0o700 });
+    } catch {
+      // The daemon reports its own neutral-dir failure; still try once from here.
+    }
+    const childEnv: NodeJS.ProcessEnv = { ...env };
+    // The daemon starts in the neutral cwd, so relative path env is anchored to
+    // the bridge's cwd (the caller's workspace) before spawning.
+    anchorDaemonPathEnv(childEnv, process.cwd());
+    // Dev runs under tsx; pass only loader flags, never --inspect/--test.
+    const args = script.endsWith(".ts")
+      ? [...loaderArgs(), script, "--transport", "http", "--daemon"]
+      : [script, "--transport", "http", "--daemon"];
+    const child = spawn(process.execPath, args, {
+      env: childEnv,
+      cwd: neutral,
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    child.on("error", fail);
+    child.once("exit", (code, signal) => {
+      exit = { code, signal };
+    });
+    child.unref();
+  } catch (error) {
+    fail(error);
+  }
   return { spawnError: () => spawnError, exit: () => exit };
+}
+
+type EntryCheck =
+  | { kind: "healthy"; conn: BridgeConnection }
+  | { kind: "unauthorized"; error: Error }
+  | { kind: "unhealthy" };
+
+async function inspectEntry(
+  env: NodeJS.ProcessEnv,
+  entry: McpServerRegistryEntry,
+  domain: string,
+): Promise<EntryCheck> {
+  const token = bridgeToken(env);
+  if (!token) return { kind: "unhealthy" };
+  const outcome = await probeHealth(entry, token);
+  if (outcome === "healthy") {
+    return { kind: "healthy", conn: { baseUrl: trimTrailingSlashes(entry.url), token } };
+  }
+  if (outcome === "unauthorized") {
+    return {
+      kind: "unauthorized",
+      error: new Error(
+        "the shared MCP daemon for domain \"" + domain + "\" at " + entry.url +
+        " rejected this process's bearer token",
+      ),
+    };
+  }
+  return { kind: "unhealthy" };
 }
 
 /** Reuse a healthy daemon from discovery; otherwise spawn one and wait for /health. */
@@ -173,36 +226,18 @@ async function openConnection(env: NodeJS.ProcessEnv, warn: (line: string) => vo
   const domain = resolveActiveDomain(env).name;
   const existing = readMcpServerRegistry(env, domain);
   if (existing) {
-    const token = bridgeToken(env);
-    if (token) {
-      const outcome = await probeHealth(existing, token);
-      if (outcome === "healthy") {
-        return { entry: existing, baseUrl: trimTrailingSlashes(existing.url), token };
-      }
-      if (outcome === "unauthorized") {
-        throw new Error(
-          "the shared MCP daemon for domain \"" + domain + "\" at " + existing.url +
-          " rejected this process's bearer token",
-        );
-      }
-    }
+    const checked = await inspectEntry(env, existing, domain);
+    if (checked.kind === "healthy") return checked.conn;
+    if (checked.kind === "unauthorized") throw checked.error;
   }
   const spawned = spawnDaemon(env, warn);
   const deadline = Date.now() + DAEMON_READY_TIMEOUT_MS;
   for (;;) {
     const entry = readMcpServerRegistry(env, domain);
-    const token = bridgeToken(env);
-    if (entry && token) {
-      const outcome = await probeHealth(entry, token);
-      if (outcome === "healthy") {
-        return { entry, baseUrl: trimTrailingSlashes(entry.url), token };
-      }
-      if (outcome === "unauthorized") {
-        throw new Error(
-          "the shared MCP daemon for domain \"" + domain + "\" at " + entry.url +
-          " rejected this process's bearer token",
-        );
-      }
+    if (entry) {
+      const checked = await inspectEntry(env, entry, domain);
+      if (checked.kind === "healthy") return checked.conn;
+      if (checked.kind === "unauthorized") throw checked.error;
     }
     const spawnFailure = spawned.spawnError();
     if (spawnFailure) {
@@ -244,15 +279,19 @@ function extractDaemonError(status: number, parsed: unknown): { code: number; me
 export async function runBridge(): Promise<void> {
   const env = process.env;
   const warn = (line: string): void => {
-    process.stderr.write("[ans-mcp bridge] " + line + "\n");
+    process.stderr.write("[ans-mcp bridge] " + singleLine(line) + "\n");
   };
+  // The bridge speaks for the host project: resolve the root from this
+  // process's cwd and send it as x-ans-project; the daemon runs elsewhere.
   const projectRoot = resolveProjectContext(process.cwd(), env).root;
   let connection: BridgeConnection | null = null;
   let connecting: Promise<BridgeConnection> | null = null;
   let negotiatedVersion: string | null = null;
   const inFlight = new Map<string, AbortController>();
   let pendingTasks = 0;
+  let pendingStdoutWrites = 0;
   let stdinClosed = false;
+  let leaving = false;
 
   // SIGHUP has no handler: the bridge stays out of the host's signal policy
   // beyond stdin EOF and SIGINT/SIGTERM.
@@ -262,20 +301,31 @@ export async function runBridge(): Promise<void> {
   });
 
   function leaveNow(code: number): void {
-    const exit = () => process.exit(code);
+    if (leaving) return;
+    leaving = true;
+    const exit = (): void => process.exit(code);
     if (process.stdout.writableLength > 0) process.stdout.once("drain", exit);
     else exit();
   }
 
   function leaveWhenDrained(): void {
-    if (!stdinClosed || pendingTasks > 0) return;
-    // Queued stdout frames flush on the next tick; then leave even if an idle
-    // HTTP keep-alive socket still holds the loop. The daemon is not touched.
-    setImmediate(() => leaveNow(0));
+    if (!stdinClosed || pendingTasks > 0 || pendingStdoutWrites > 0) return;
+    // Wait for every frame's write callback, then leave even if an idle HTTP
+    // keep-alive socket still holds the loop. The daemon is not touched.
+    setImmediate(() => {
+      if (!stdinClosed || pendingTasks > 0 || pendingStdoutWrites > 0) return;
+      leaveNow(0);
+    });
+  }
+
+  function onFrameWritten(): void {
+    pendingStdoutWrites -= 1;
+    leaveWhenDrained();
   }
 
   function writeFrame(frame: unknown): void {
-    process.stdout.write(JSON.stringify(frame) + "\n");
+    pendingStdoutWrites += 1;
+    process.stdout.write(JSON.stringify(frame) + "\n", onFrameWritten);
   }
 
   function invalidateConnection(conn: BridgeConnection): void {
@@ -287,8 +337,9 @@ export async function runBridge(): Promise<void> {
     if (!connecting) {
       connecting = openConnection(env, warn).then(
         (conn) => {
-          connection = conn;
           connecting = null;
+          // A warm-up that lands after stdin closed must not stay cached.
+          if (!stdinClosed) connection = conn;
           return conn;
         },
         (error) => {
@@ -359,16 +410,25 @@ export async function runBridge(): Promise<void> {
     const reader = body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
-    const consumeLine = (rawLine: string): void => {
-      const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
-      if (!line.startsWith("data:")) return;
-      const data = line.slice("data:".length).trim();
+    const dataLines: string[] = [];
+    const dispatchEvent = (): void => {
+      if (dataLines.length === 0) return;
+      const data = dataLines.join("\n");
+      dataLines.length = 0;
       if (!data || data === "[DONE]") return;
       try {
         emitted += emitFrame(JSON.parse(data), isInitialize, expectedId);
       } catch {
         // Ignore non-JSON keepalive data lines.
       }
+    };
+    const consumeLine = (rawLine: string): void => {
+      const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+      if (line.length === 0) {
+        dispatchEvent();
+        return;
+      }
+      if (line.startsWith("data:")) dataLines.push(line.slice("data:".length).trimStart());
     };
     const consumeBuffer = (final: boolean): void => {
       let newline = buffer.indexOf("\n");
@@ -377,8 +437,9 @@ export async function runBridge(): Promise<void> {
         buffer = buffer.slice(newline + 1);
         newline = buffer.indexOf("\n");
       }
-      if (final && buffer.length > 0) {
-        consumeLine(buffer);
+      if (final) {
+        if (buffer.length > 0) consumeLine(buffer);
+        dispatchEvent();
         buffer = "";
       }
     };
@@ -559,6 +620,12 @@ export async function runBridge(): Promise<void> {
   rl.on("line", (line) => dispatch(line));
   rl.on("close", () => {
     stdinClosed = true;
+    leaveWhenDrained();
+  });
+  process.stdin.on("error", (error) => {
+    warn("stdin error: " + errorText(error));
+    stdinClosed = true;
+    rl.close();
     leaveWhenDrained();
   });
 
