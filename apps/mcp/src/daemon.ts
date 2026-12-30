@@ -251,7 +251,7 @@ export async function startDaemon(
   const domain = active.name;
   const startedAt = new Date().toISOString();
   const instanceId = randomUUID();
-  // Design: buildLabel 启动时读一次，空闲检查重读同一文件 — 进程执行的代码不变，磁盘文件会随升级换掉。
+  // Design: buildLabel 启动时读一次定死，空闲检查重读同一个文件；进程跑的是旧代码，磁盘会换成新版。
   const buildInfoFile = opts.buildInfoFile ?? mcpBuildInfoFile();
   const buildInfo: BuildInfo | null = mcpBuildInfo(buildInfoFile);
   const buildLabel = buildInfo ? buildId(buildInfo) : null;
