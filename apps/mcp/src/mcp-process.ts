@@ -17,6 +17,7 @@ import {
   buildId,
   ensureOwnerOnlyDb,
   openTaskRegistry,
+  readBuildInfo,
   type BuildInfo,
   type RegisteredProcess,
   type TaskRegistry,
