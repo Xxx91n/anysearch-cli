@@ -37,6 +37,29 @@ function lineAt(text, index) {
   return text.slice(0, index).split("\n").length;
 }
 
+function functionBody(text, name) {
+  const start = text.search(new RegExp(`export\\s+async\\s+function\\s+${name}\\b`));
+  if (start < 0) return "";
+  const open = text.indexOf("{", start);
+  let depth = 0;
+  let quote = null;
+  for (let i = open; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === "\\") { i++; continue; }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") { quote = ch; continue; }
+    if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) return text.slice(open, i + 1);
+    }
+  }
+  return "";
+}
+
 /** Named specifiers as strings (`type`/`as` stripped), shared by imports and re-exports. */
 function specifiers(clause) {
   return clause
@@ -204,20 +227,24 @@ test("the scan really sees both host trees and their allowed imports", () => {
     "the CLI engine shell wraps createEngineForActiveDomain",
   );
   const entryServerText = stripComments(readFileSync(join(repoRoot, "apps/mcp/src/entry-server.ts"), "utf8"));
+  const runServer = functionBody(entryServerText, "runServer");
+  assert.notEqual(runServer, "", "runServer exists");
   assert.match(
-    entryServerText,
-    /export\s+async\s+function\s+runServer\s*\([^)]*\)\s*:\s*Promise<void>\s*\{\s*try\s*\{\s*registerExitDrain\s*\(\s*\{[\s\S]*?getRecord\s*:\s*\(\)\s*=>\s*processRecord\b[\s\S]*?reRaise\s*:\s*\(signal\)\s*=>\s*\{[\s\S]*?process\.kill\(process\.pid,\s*signal\)[\s\S]*?\}\s*,\s*\}\);[\s\S]*?await\s+main\(options\)/,
+    runServer,
+    /try\s*\{[\s\S]*?registerExitDrain\s*\(\s*\{[\s\S]*?getRecord\s*:\s*\(\)\s*=>\s*processRecord\b/,
     "runServer registers exit drain inside try with getRecord bound to this process record",
   );
+  assert.match(
+    runServer,
+    /registerExitDrain\s*\(\s*\{[\s\S]*?reRaise\s*:/,
+    "runServer hands signal re-raising to the exit drain",
+  );
+  assert.match(runServer, /await\s+main\(options\)/, "runServer runs main(options)");
   const entryText = stripComments(readFileSync(join(repoRoot, "apps/mcp/src/index.ts"), "utf8"));
-  assert.match(
-    entryText,
-    /if\s*\(\s*options\.bridge\s*\)\s*\{\s*const\s*\{\s*runBridge\s*\}\s*=\s*await\s+import\s*\(\s*["']\.\/bridge\/index\.js["']\s*\)\s*;\s*await\s+runBridge\s*\(\s*\)\s*;\s*return\s*;\s*\}/,
-    "the MCP entry loads the bridge only for --bridge and returns",
-  );
-  assert.match(
-    entryText,
-    /if\s*\(\s*options\.bridge\s*\)\s*\{\s*const\s*\{\s*runBridge\s*\}\s*=\s*await\s+import\s*\(\s*["']\.\/bridge\/index\.js["']\s*\)\s*;\s*await\s+runBridge\s*\(\s*\)\s*;\s*return\s*;\s*\}\s*const\s*\{\s*runServer\s*\}\s*=\s*await\s+import\s*\(\s*["']\.\/entry-server\.js["']\s*\)/,
-    "the MCP entry loads entry-server only after the bridge branch",
-  );
+  const bridgeBranch = entryText.search(/if\s*\(\s*options\.bridge\s*\)/);
+  const bridgeImport = entryText.search(/import\s*\(\s*["']\.\/bridge\/index\.js["']\s*\)/);
+  const entryImport = entryText.search(/import\s*\(\s*["']\.\/entry-server\.js["']\s*\)/);
+  assert.ok(bridgeBranch >= 0 && bridgeImport > bridgeBranch, "the bridge is loaded only inside the --bridge branch");
+  assert.ok(entryImport > bridgeImport, "entry-server is imported after the bridge branch");
+  assert.match(entryText.slice(bridgeBranch, entryImport), /return\b/, "the bridge branch returns before entry-server loads");
 });

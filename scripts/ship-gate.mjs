@@ -272,6 +272,12 @@ function stepStaticAssertions() {
   const BRIDGE_DIR = "apps/mcp/src/bridge";
   const SOURCE_EXTS = /\.(ts|mts|cts)$/;
   const relPath = (p) => path.relative(ROOT, p).split(path.sep).join("/");
+  let rootReal = path.resolve(ROOT);
+  try {
+    rootReal = fs.realpathSync(ROOT);
+  } catch {
+    // Walk with the resolved path when ROOT cannot be canonicalized.
+  }
   const walkSourceFiles = (abs, onError) => {
     const files = [];
     const stack = [abs];
@@ -283,6 +289,11 @@ function stepStaticAssertions() {
         real = fs.realpathSync(cur);
       } catch (error) {
         onError(`${relPath(cur)} — cannot resolve directory: ${error.message}`);
+        continue;
+      }
+      const relReal = path.relative(rootReal, real);
+      if (relReal === ".." || relReal.startsWith(".." + path.sep) || path.isAbsolute(relReal)) {
+        onError(`${relPath(cur)} — symlink points outside the repository`);
         continue;
       }
       if (seen.has(real)) continue;

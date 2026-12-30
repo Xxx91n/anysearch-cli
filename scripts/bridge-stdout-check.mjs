@@ -8,7 +8,8 @@ import path from "node:path";
 const SOURCE_EXTS = /\.(ts|mts|cts|js|mjs|cjs)$/;
 const WRITE_CALL = /process\s*\.\s*stdout\s*\.\s*write\s*\(/g;
 // The bridge writes one shape: JSON.stringify(frame) + "\n" with any callback.
-const FRAME_WRITE = /process\s*\.\s*stdout\s*\.\s*write\s*\(\s*JSON\s*\.\s*stringify\s*\(\s*(?!["'`])[\s\S]*?\)\s*\+\s*["'`]\\n["'`]\s*(?:,|\))/g;
+// Inline object literals must start with jsonrpc so debug JSON lines fail.
+const FRAME_WRITE = /process\s*\.\s*stdout\s*\.\s*write\s*\(\s*JSON\s*\.\s*stringify\s*\(\s*(?:(?!["'`{])|\{\s*["']?jsonrpc["']?\s*:)[\s\S]*?\)\s*\+\s*["'`]\\n["'`]\s*(?:,|\))/g;
 const FORBIDDEN = [
   [/\bconsole\s*\.[A-Za-z_$][\w$]*/g, "console write"],
   [/\bwriteSync\s*\(/g, "direct fd write"],
@@ -19,7 +20,7 @@ const REGEX_KEYWORDS = new Set([
   "return", "case", "throw", "typeof", "instanceof", "in", "of", "new",
   "delete", "void", "else", "do", "yield", "await",
 ]);
-const KEEP_STRING_VALUES = new Set(["stdout", "process", "\\n"]);
+const KEEP_STRING_VALUES = new Set(["stdout", "process", "jsonrpc", "\\n"]);
 
 function lineOf(text, index) {
   return text.slice(0, index).split("\n").length;
@@ -35,10 +36,7 @@ function scanSource(src) {
   let i = 0;
   let prevChar = "";
   let lastWord = "";
-
-  const append = (ch, maskedCh = ch) => {
-    masked += maskedCh;
-  };
+  let lastWordAfterDot = false;
 
   const scanString = (quote) => {
     masked += quote;
@@ -159,21 +157,30 @@ function scanSource(src) {
         scanString(ch);
         prevChar = ch;
         lastWord = "";
+        lastWordAfterDot = false;
         continue;
       }
       if (ch === "`") {
         scanTemplate();
         prevChar = "`";
         lastWord = "";
+        lastWordAfterDot = false;
         continue;
       }
-      if (ch === "/" && (prevChar === "" || "([{=,:;!&|?+-*%^~<>".includes(prevChar) || REGEX_KEYWORDS.has(lastWord))) {
+      if (
+        ch === "/" &&
+        (prevChar === "" ||
+          "([{=,:;!&|?+-*%^~<>".includes(prevChar) ||
+          (!lastWordAfterDot && REGEX_KEYWORDS.has(lastWord)))
+      ) {
         scanRegex();
         prevChar = "/";
         lastWord = "";
+        lastWordAfterDot = false;
         continue;
       }
       if (/[A-Za-z_$]/.test(ch)) {
+        const afterDot = prevChar === ".";
         let word = "";
         while (i < src.length && /[\w$]/.test(src[i])) {
           word += src[i];
@@ -181,15 +188,17 @@ function scanSource(src) {
           i++;
         }
         lastWord = word;
+        lastWordAfterDot = afterDot;
         prevChar = word[word.length - 1] ?? prevChar;
         continue;
       }
       if (ch === "{") depth++;
       if (ch === "}") depth--;
-      append(ch);
+      masked += ch;
       if (!/\s/.test(ch)) {
         prevChar = ch;
         lastWord = "";
+        lastWordAfterDot = false;
       }
       i++;
     }
@@ -235,7 +244,7 @@ export function checkBridgeStdoutTree(root, bridgeDir = "apps/mcp/src/bridge") {
   }
   const isInsideRoot = (real) => {
     const rel = path.relative(rootReal, real);
-    return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+    return rel === "" || (rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel));
   };
 
   const scanFile = (file) => {
@@ -274,9 +283,6 @@ export function checkBridgeStdoutTree(root, bridgeDir = "apps/mcp/src/bridge") {
       const unmatched = allWriteCalls.filter((match) => !allowedStarts.has(match.index));
       for (const match of unmatched) {
         violations.push(`${rel}:${lineOf(view, match.index)} — stdout write is not a JSON-RPC frame`);
-      }
-      if (unmatched.length === 0) {
-        violations.push(`${rel} — stdout write is not a JSON-RPC frame`);
       }
     }
   };

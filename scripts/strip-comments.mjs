@@ -14,13 +14,15 @@ export function stripComments(src) {
   let inClass = false;
   let prev = "";
   let lastWord = "";
+  let lastWordAfterDot = false;
+  let inWord = false;
   for (let i = 0; i < src.length; i++) {
     const ch = src[i];
     const next = src[i + 1];
     if (quote !== null) {
       out += ch;
       if (ch === "\\") { out += next ?? ""; i++; continue; }
-      if (ch === quote) { quote = null; prev = ch; lastWord = ""; }
+      if (ch === quote) { quote = null; prev = ch; lastWord = ""; lastWordAfterDot = false; inWord = false; }
       continue;
     }
     if (regex) {
@@ -28,7 +30,7 @@ export function stripComments(src) {
       if (ch === "\\") { out += next ?? ""; i++; continue; }
       if (ch === "[") { inClass = true; continue; }
       if (ch === "]") { inClass = false; continue; }
-      if (ch === "/" && !inClass) { regex = false; prev = ch; lastWord = ""; }
+      if (ch === "/" && !inClass) { regex = false; prev = ch; lastWord = ""; lastWordAfterDot = false; inWord = false; }
       continue;
     }
     if (ch === '"' || ch === "'" || ch === "`") { quote = ch; out += ch; continue; }
@@ -46,20 +48,31 @@ export function stripComments(src) {
       i++;
       continue;
     }
-    if (ch === "/" && (isRegexStart(prev) || REGEX_KEYWORDS.has(lastWord))) {
+    if (ch === "/" && (isRegexStart(prev) || (!lastWordAfterDot && REGEX_KEYWORDS.has(lastWord)))) {
       regex = true;
       inClass = false;
       out += ch;
       lastWord = "";
+      lastWordAfterDot = false;
+      inWord = false;
       continue;
     }
     out += ch;
     if (/[A-Za-z_$]/.test(ch)) {
+      if (!inWord) {
+        lastWord = "";
+        lastWordAfterDot = prev === ".";
+        inWord = true;
+      }
       lastWord += ch;
       prev = ch;
     } else if (!/\s/.test(ch)) {
+      inWord = false;
       lastWord = "";
+      lastWordAfterDot = false;
       prev = ch;
+    } else {
+      inWord = false;
     }
   }
   return out;

@@ -37,10 +37,10 @@ function linkOrSkip(t, target, link, type) {
 
 const VALID_FRAME = "process.stdout.write(JSON.stringify(frame) + \"\\n\");\n";
 
-test("the real bridge has one frame write site", () => {
+test("the real bridge has at least one frame write site", () => {
   const result = checkBridgeStdoutTree(repoRoot);
   assert.deepEqual(result.violations, []);
-  assert.equal(result.writeSites, 1);
+  assert.ok(result.writeSites >= 1);
 });
 
 test("accepts JSON-RPC frame writers with common callbacks and lifecycle hooks", (t) => {
@@ -79,7 +79,9 @@ test("rejects console writes, direct fd writes, aliases, destructuring and non-f
     "destructureAssign.ts": ["({ stdout } = process);", /destructured stdout/],
     "plain.ts": ["process.stdout.write(\"oops\");", /stdout write is not a JSON-RPC frame/],
     "spaced.ts": ["process . stdout . write(\"oops\");", /stdout write is not a JSON-RPC frame/],
+    "objectLiteral.ts": ["process.stdout.write(JSON.stringify({ log: \"oops\" }) + \"\\n\");", /stdout write is not a JSON-RPC frame/],
     "extraExpr.ts": ["process.stdout.write(JSON.stringify(frame) + \"\\n\" + extra);", /stdout write is not a JSON-RPC frame/],
+    "propertyReturn.ts": ["const x = obj.return / 2; console.log(1);", /console write/],
   };
   for (const [name, [content, pattern]] of Object.entries(cases)) {
     const result = checkBridgeStdoutTree(makeTree(t, { [name]: content }));

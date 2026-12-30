@@ -33,10 +33,9 @@ const RPC_INVALID_REQUEST = -32600;
 const RPC_INTERNAL_ERROR = -32603;
 const PROBE_TIMEOUT_MS = 2000;
 const NOTIFICATION_TIMEOUT_MS = 10_000;
-const DAEMON_READY_TIMEOUT_MS = 15000;
+const DAEMON_READY_TIMEOUT_MS = 30000;
 const DAEMON_READY_POLL_MS = 100;
 const DRAIN_TIMEOUT_MS = 5000;
-const BROKEN_STDOUT_DRAIN_TIMEOUT_MS = 1000;
 
 interface JsonRpcMessage {
   jsonrpc?: string;
@@ -113,7 +112,7 @@ function trustedDaemonBaseUrl(raw: string): string | null {
     const url = new URL(raw);
     if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || !url.port) return null;
     if (url.username || url.password || url.search || url.hash) return null;
-    if (url.pathname !== "/") return null;
+    if (!/^\/+$/.test(url.pathname)) return null;
     return url.origin;
   } catch {
     return null;
@@ -317,16 +316,16 @@ export async function runBridge(): Promise<void> {
   // beyond stdin EOF and SIGINT/SIGTERM.
   process.stdout.on("error", (error: NodeJS.ErrnoException) => {
     if (error.code !== "EPIPE") warn("stdout error: " + errorText(error));
-    leaveNow(error.code === "EPIPE" ? 0 : 1, BROKEN_STDOUT_DRAIN_TIMEOUT_MS);
+    process.exit(error.code === "EPIPE" ? 0 : 1);
   });
 
-  function leaveNow(code: number, drainTimeoutMs: number = DRAIN_TIMEOUT_MS): void {
+  function leaveNow(code: number): void {
     if (leaving) return;
     leaving = true;
     const exit = (): void => process.exit(code);
     if (process.stdout.writableLength > 0 || stdoutBackpressured) {
       // Stop waiting if the peer never drains.
-      const timer = setTimeout(() => process.exit(code), drainTimeoutMs);
+      const timer = setTimeout(() => process.exit(code), DRAIN_TIMEOUT_MS);
       process.stdout.once("drain", () => {
         clearTimeout(timer);
         exit();

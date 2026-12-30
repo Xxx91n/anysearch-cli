@@ -25,3 +25,11 @@ test("keeps // inside a regex literal from opening a comment", () => {
 test("does not enter regex state for division", () => {
   assert.equal(stripComments("const a = b / c; // note"), "const a = b / c; ");
 });
+
+test("treats a regex literal after a keyword as regex, not division", () => {
+  assert.equal(stripComments("return /a\\/\\/b/; // note"), "return /a\\/\\/b/; ");
+});
+
+test("treats a property named like a keyword as division", () => {
+  assert.equal(stripComments("const a = obj.return / 2; // note"), "const a = obj.return / 2; ");
+});
