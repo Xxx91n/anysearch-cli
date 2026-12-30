@@ -1,6 +1,6 @@
 // MCP 入口参数解析（ans-mcp 和 ans mcp）。
 // 参数错了退 2，不猜默认值；status 只看状态、不带启动参数；默认命令是 serve。
-// --daemon 隐含 http；--bridge 还没实现，冲突组合先报错；--help 也校验其它参数。
+// --daemon 隐含 http；--bridge 是到共享 daemon 的薄 stdio 桥；--help 也校验其它参数。
 import { parseDecimalInt } from "@anysearch-cli/retriever/num";
 
 export type McpTransport = "stdio" | "http";
@@ -14,6 +14,8 @@ export type McpOptions =
     portSpecified: boolean;
     /** Shared HTTP daemon mode (implies `transport: "http"`). */
     daemon: boolean;
+    /** Thin stdio bridge to the shared HTTP daemon. */
+    bridge: boolean;
     help: boolean;
   }
   | { command: "status"; help: boolean };
@@ -29,7 +31,7 @@ export const MCP_USAGE =
   "Options:\n" +
   "  --transport stdio|http  Transport mode (default: stdio)\n" +
   "  --port <n>             HTTP port (default: 3001)\n" +
-  "  --bridge               Thin stdio bridge (not available yet)\n" +
+  "  --bridge               Thin stdio bridge to the shared HTTP daemon\n" +
   "  --daemon               Shared HTTP daemon for the Active Domain (implies http)\n" +
   "  --help, -h             Print this help\n";
 
@@ -101,11 +103,8 @@ export function parseMcpArgs(argv: readonly string[]): McpArgsResult {
   }
   if (daemon) transport = "http";
   if (help) {
-    return { ok: true, options: { command: "serve", transport, port, portSpecified, daemon, help: true } };
-  }
-  if (bridge) {
-    return { ok: false, error: "--bridge is not available yet" };
+    return { ok: true, options: { command: "serve", transport, port, portSpecified, daemon, bridge, help: true } };
   }
 
-  return { ok: true, options: { command: "serve", transport, port, portSpecified, daemon, help: false } };
+  return { ok: true, options: { command: "serve", transport, port, portSpecified, daemon, bridge, help: false } };
 }

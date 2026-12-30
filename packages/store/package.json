@@ -12,6 +12,7 @@
     "./mcp-server-registry": "./src/mcp-server-registry.ts",
     "./paths": "./src/ans-paths.ts",
     "./process-liveness": "./src/process-liveness.ts",
+    "./project-context": "./src/project-context.ts",
     "./upgrade-pause": "./src/upgrade-pause.ts"
   },
   "scripts": {

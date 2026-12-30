@@ -270,6 +270,8 @@ function stepStaticAssertions() {
   // `ans mcp status` prints its report to stdout in status mode; allow that
   // one literal exactly once in status.ts, so any extra write still fails.
   const stdoutAllowed = new Map([["apps/mcp/src/status.ts", "process.stdout.write(text)"]]);
+  // The thin bridge (apps/mcp/src/bridge) writes JSON-RPC frames on stdout; it gets its own check below.
+  const BRIDGE_DIR = "apps/mcp/src/bridge";
   const dirty = [];
   for (const dir of ["apps/mcp/src", "packages/kernel/src"]) {
     const abs = path.join(ROOT, dir);
@@ -279,9 +281,12 @@ function stepStaticAssertions() {
       const cur = stack.pop();
       for (const e of fs.readdirSync(cur, { withFileTypes: true })) {
         const p = path.join(cur, e.name);
-        if (e.isDirectory()) stack.push(p);
-        else if (/\.(ts|mts|cts)$/.test(e.name)) {
-          const rel = path.relative(ROOT, p).split(path.sep).join("/");
+        const rel = path.relative(ROOT, p).split(path.sep).join("/");
+        if (e.isDirectory()) {
+          if (rel !== BRIDGE_DIR) stack.push(p);
+          continue;
+        }
+        if (/\.(ts|mts|cts)$/.test(e.name)) {
           let src = fs.readFileSync(p, "utf8");
           const allowed = stdoutAllowed.get(rel);
           if (allowed) {
@@ -306,6 +311,53 @@ function stepStaticAssertions() {
     );
   }
   report("pass", "no console.log | stdout.write in apps/mcp/src + packages/kernel/src");
+
+  // 1d-bridge.: the bridge may write stdout only as JSON-RPC frames.
+  {
+    const bridgeAbs = path.join(ROOT, BRIDGE_DIR);
+    const bridgeDirty = [];
+    let writeSites = 0;
+    if (!fs.existsSync(bridgeAbs)) {
+      fail(`${BRIDGE_DIR} missing: the thin bridge owns the only stdout writer`);
+    } else {
+      const stack = [bridgeAbs];
+      while (stack.length) {
+        const cur = stack.pop();
+        for (const e of fs.readdirSync(cur, { withFileTypes: true })) {
+          const p = path.join(cur, e.name);
+          if (e.isDirectory()) {
+            stack.push(p);
+            continue;
+          }
+          if (!/\.(ts|mts|cts)$/.test(e.name)) continue;
+          const src = fs.readFileSync(p, "utf8");
+          const rel = path.relative(ROOT, p);
+          const forbidden = /(console\.(log|info|warn|error)|process\.stdout\.dir)\b/.exec(src);
+          if (forbidden) bridgeDirty.push(`${rel} — ${forbidden[0]}`);
+          for (const line of src.split(/\r?\n/)) {
+            const m = /process\.stdout\.write\((.*)\)\s*;/.exec(line);
+            if (!m) continue;
+            writeSites++;
+            if (!/^JSON\.stringify\(.+\)\s*\+\s*"\\n"$/.test(m[1].trim())) {
+              bridgeDirty.push(`${rel} — stdout write is not a JSON-RPC frame: ${line.trim()}`);
+            }
+          }
+        }
+      }
+    }
+    if (bridgeDirty.length) {
+      fail(
+        `bridge stdout purity violation:\n  - ${bridgeDirty.join("\n  - ")}\n` +
+        ": the bridge writes JSON-RPC frames only on stdout; use process.stderr.write for logs."
+      );
+    }
+    if (fs.existsSync(bridgeAbs) && writeSites === 0) {
+      fail(`${BRIDGE_DIR} has no stdout write site; the bridge must forward frames`);
+    }
+    if (fs.existsSync(bridgeAbs) && writeSites > 0 && !bridgeDirty.length) {
+      report("pass", `bridge stdout writes JSON-RPC frames only (${writeSites} write site)`);
+    }
+  }
 
   // Design: source-text occurrence counts are not gate assertions — the same
   // count can land on one schema while another stays open. The real per-tool

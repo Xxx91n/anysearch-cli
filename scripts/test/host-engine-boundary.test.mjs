@@ -203,8 +203,8 @@ test("the scan really sees both host trees and their allowed imports", () => {
     "the CLI engine shell wraps createEngineForActiveDomain",
   );
   assert.match(
-    readFileSync(join(repoRoot, "apps/mcp/src/index.ts"), "utf8"),
+    readFileSync(join(repoRoot, "apps/mcp/src/entry-server.ts"), "utf8"),
     /\bregisterExitDrain\s*\(\s*\{/,
-    "the MCP entry wires its exit paths through registerExitDrain",
+    "the MCP server startup wires its exit paths through registerExitDrain",
   );
 });
