@@ -1,8 +1,8 @@
 // 必需模块的动态 import 装载器，供 MCP 入口按模式取模块。
 //
-// 纪律：调用点都写静态字面量 specifier；同一 specifier 同时只跑一个 in-flight
-// promise；成功结果缓存；失败的 promise 不缓存，下一次调用重新加载；加载后校验
-// 期望的导出是函数，缺了就给出清楚的报错，而不是在调用处抛 TypeError。
+// Design: 调用点都写静态字面量 specifier — 同一 specifier 同时只跑一个 in-flight
+// promise，成功结果缓存，失败的 promise 不缓存（下一次调用重新加载），加载后校验
+// 期望的导出是函数；缺导出时给清楚的报错，而不是在调用处抛 TypeError。
 const resolved = new Map<string, unknown>();
 const inFlight = new Map<string, Promise<unknown>>();
 

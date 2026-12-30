@@ -186,6 +186,25 @@ test("a required stdio loader failure reports clearly, drains, and exits 1", { t
   assert.equal(existsSync(marker), true, "the store drain ran before exit");
 });
 
+test("an HTTP loader failure reports clearly, drains, and exits 1", { timeout: 60000 }, (t) => {
+  const home = mkdtempSync(join(tmpdir(), "ans-1129-http-fail-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const marker = join(home, "drained.txt");
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: home,
+    USERPROFILE: home,
+    ANS_DB_PATH: join(home, "ans.db"),
+    FAIL_IMPORT: "./entry-http.js",
+    DRAIN_REPORT: marker,
+  };
+
+  const result = runEntryWithHook(["--transport", "http"], env);
+  assert.equal(result.status, 1, result.stderr || String(result.error));
+  assert.match(result.stderr, /anysearch MCP server error: failed to load entry-http\.js:/);
+  assert.equal(existsSync(marker), true, "the store drain ran before exit");
+});
+
 test("a bridge loader failure reports clearly and skips the store drain", { timeout: 60000 }, (t) => {
   const home = mkdtempSync(join(tmpdir(), "ans-1129-bridge-fail-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));

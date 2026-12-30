@@ -16,19 +16,22 @@ type ServeOptions = Extract<McpOptions, { command: "serve" }>;
 
 let activeOptions: McpOptions | undefined;
 
-function writeStderr(text: string): void {
+function writeRawStderr(text: string): void {
   try {
     process.stderr.write(text);
   } catch { /* dead stderr */ }
 }
 
 async function drainAfterLoadFailure(options: McpOptions | undefined): Promise<void> {
-  if (options === undefined) return;
-  // The bridge path must not load store/exit-drain (better-sqlite3): it has no
-  // store handle to drain and its dependency boundary forbids those modules.
-  if (options.command === "serve" && options.bridge) return;
+  // Only serve modes own a store lifecycle. The bridge path must not load
+  // store/exit-drain (better-sqlite3), and status is diagnostic-only.
+  if (options?.command !== "serve" || options.bridge) return;
   try {
-    const { drainExit } = await import("./exit-drain.js");
+    const drainExit = await loadRequired<(getRecord: () => undefined) => void>(
+      "exit-drain.js",
+      () => import("./exit-drain.js"),
+      "drainExit",
+    );
     drainExit(() => undefined);
   } catch { /* best-effort drain */ }
 }
@@ -36,7 +39,7 @@ async function drainAfterLoadFailure(options: McpOptions | undefined): Promise<v
 async function entry(): Promise<void> {
   const parsed = parseMcpArgs(process.argv.slice(2));
   if (!parsed.ok) {
-    writeStderr("ans-mcp: " + parsed.error + "\n" + MCP_USAGE);
+    writeRawStderr("ans-mcp: " + parsed.error + "\n" + MCP_USAGE);
     process.exitCode = 2;
     return;
   }
@@ -44,7 +47,7 @@ async function entry(): Promise<void> {
   activeOptions = options;
   if (options.command === "status") {
     if (options.help) {
-      writeStderr(MCP_USAGE);
+      writeRawStderr(MCP_USAGE);
       process.exitCode = 0;
       return;
     }
@@ -58,7 +61,7 @@ async function entry(): Promise<void> {
     return;
   }
   if (options.help) {
-    writeStderr(MCP_USAGE);
+    writeRawStderr(MCP_USAGE);
     process.exitCode = 0;
     return;
   }
@@ -94,7 +97,7 @@ async function entry(): Promise<void> {
 }
 
 entry().catch(async (error) => {
-  writeStderr(
+  writeRawStderr(
     "anysearch MCP server error: " + (error instanceof Error ? error.message : String(error)) + "\n",
   );
   await drainAfterLoadFailure(activeOptions);

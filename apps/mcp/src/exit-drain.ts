@@ -30,9 +30,8 @@ export function drainExit(getRecord: () => McpProcessRecord | undefined): void {
 }
 
 /**
- * Startup failure sequence: end the record and drain first, then report the
- * error and exit 1. Shared by the stdio and HTTP entries so both exits keep
- * the same order as `drainExit`.
+ * Design: 启动失败先结束进程记录并排空，再报错并退 1 — 与 `drainExit` 同一顺序，
+ * 由 stdio 和 HTTP 两个入口共用。
  */
 export function exitOnStartupFailure(
   getRecord: () => McpProcessRecord | undefined,
