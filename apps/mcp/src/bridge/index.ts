@@ -529,9 +529,13 @@ export async function runBridge(): Promise<void> {
     return 1;
   }
 
-  async function readSse(response: Response, isInitialize: boolean, expectedId: unknown): Promise<number> {
+  async function readSse(
+    response: Response,
+    isInitialize: boolean,
+    expectedId: unknown,
+  ): Promise<{ emitted: number; failure: unknown }> {
     const body = response.body;
-    if (!body) return 0;
+    if (!body) return { emitted: 0, failure: null };
     let emitted = 0;
     const reader = body.getReader();
     const decoder = new TextDecoder();
@@ -570,6 +574,7 @@ export async function runBridge(): Promise<void> {
         buffer = "";
       }
     };
+    let failure: unknown = null;
     try {
       for (;;) {
         const { done, value } = await reader.read();
@@ -579,10 +584,12 @@ export async function runBridge(): Promise<void> {
       }
       buffer += decoder.decode();
       consumeBuffer(true);
+    } catch (error) {
+      failure = error;
     } finally {
       try { reader.releaseLock(); } catch { /* already released */ }
     }
-    return emitted;
+    return { emitted, failure };
   }
 
   async function cancelBody(response: Response): Promise<void> {
@@ -627,16 +634,18 @@ export async function runBridge(): Promise<void> {
     const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
     try {
       if (contentType.includes("text/event-stream")) {
-        let emitted = 0;
-        try {
-          emitted = await readSse(response, isInitialize, id);
-        } catch (error) {
-          if (aborter.signal.aborted) return;
+        const { emitted, failure } = await readSse(response, isInitialize, id);
+        if (aborter.signal.aborted) return;
+        if (failure !== null) {
           invalidateConnection(conn);
-          writeFrame(errorResponse(id, RPC_INTERNAL_ERROR, "anysearch MCP daemon response failed: " + errorText(error)));
+          // A result already emitted is final; a broken stream after it must
+          // not produce a second frame for the same id.
+          if (emitted === 0 && id !== undefined && id !== null) {
+            writeFrame(errorResponse(id, RPC_INTERNAL_ERROR, "anysearch MCP daemon response failed: " + errorText(failure)));
+          }
           return;
         }
-        if (emitted === 0 && !aborter.signal.aborted && id !== undefined && id !== null) {
+        if (emitted === 0 && id !== undefined && id !== null) {
           invalidateConnection(conn);
           writeFrame(errorResponse(id, RPC_INTERNAL_ERROR, "anysearch MCP daemon closed the response stream without a result"));
         }
