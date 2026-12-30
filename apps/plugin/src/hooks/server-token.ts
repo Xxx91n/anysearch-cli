@@ -12,6 +12,7 @@ export {
   serverRegistryPath,
   projectIndexDbPath,
   DEFAULT_SERVER_URL,
+  loopbackUrl,
   type ActiveDomain,
   type ResolvedToken,
   type ServerEndpoint,

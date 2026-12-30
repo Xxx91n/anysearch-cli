@@ -65,7 +65,7 @@ export async function callServer(
     timeoutMs?: number;
     /** Caller cancellation forwarded into the fetch signal. */
     signal?: AbortSignal;
-    /** Called with the HTTP status when the response is not 2xx (still returns null). */
+    /** Called with the response status when a non-2xx or malformed body returns null. */
     onHttpStatus?: (status: number) => void;
   },
 ): Promise<Record<string, unknown> | null> {
@@ -92,7 +92,12 @@ export async function callServer(
     // bodyless 2xx (e.g. MCP notifications/initialized 202) yields {} —
     // the JSON.parse throw used to collapse that success into null.
     const text = await response.text();
-    return (text ? JSON.parse(text) : {}) as Record<string, unknown>;
+    try {
+      return (text ? JSON.parse(text) : {}) as Record<string, unknown>;
+    } catch {
+      opts?.onHttpStatus?.(response.status);
+      return null;
+    }
   } catch {
     return null;
   }

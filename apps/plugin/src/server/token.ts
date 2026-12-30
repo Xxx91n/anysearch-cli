@@ -27,3 +27,5 @@ export {
   readMcpServerRegistry,
   type McpServerRegistryEntry,
 } from "@anysearch-cli/store/mcp-server-registry";
+
+export { loopbackUrl } from "@anysearch-cli/store/loopback";

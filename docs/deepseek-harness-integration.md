@@ -123,18 +123,22 @@ when set, otherwise the active domain's live discovery record
 `~/.ans/mcp/<domain>.json` (`pid` alive), otherwise `http://127.0.0.1:3001`.
 Serve it with `ans-mcp --transport http` (standalone) or
 `ans-mcp --transport http --daemon` (shared daemon for the Active Domain).
-`ANS_MCP_URL` is explicit operator input and is not forced to loopback; pointing
-it at a remote endpoint sends the bearer token there.
+`ANS_MCP_URL` must be an `http(s)` URL. A non-loopback endpoint must use
+`https://` and requires an explicit `ANS_MCP_KEY`; the plugin refuses to send
+the shared install token to a remote endpoint. Loopback endpoints may keep
+plain `http://`.
 The Bearer token is resolved on every call as `ANS_MCP_KEY > ANS_SERVER_TOKEN >
 ~/.ans/server-token`; the token file is read-only (the bundle never creates
 one), and a non-empty `ANS_MCP_KEY` strictly overrides the install token. The
 bundle caches a stateless initialize handshake per endpoint and bearer. A
 failed handshake is not cached: the call returns a clear error and the next
-call tries again. Session errors re-handshake once. A transport failure
-re-reads discovery and re-handshakes once for the next call, never replays the
-failed request (`ans_chat` can have side effects), and returns a clear error
-instead of an empty `{content:[]}` result. The plugin does not spawn or ensure
-a daemon in v1. An upstream `isError` becomes a tool error.
+call tries again. HTTP failures report their status; auth rejections drop the
+cached channel and do not trigger a background handshake. Session errors
+re-handshake once. A transport failure re-reads discovery and re-handshakes
+once for the next call, never replays the failed request (`ans_chat` can have
+side effects), and returns a clear error instead of an empty `{content:[]}`
+result. The plugin does not spawn or ensure a daemon in v1. An upstream
+`isError` becomes a tool error.
 
 ## Layering rules (verified on the real loader)
 
