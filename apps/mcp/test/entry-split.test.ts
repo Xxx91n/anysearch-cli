@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { entryErrorText } from "../src/entry-error.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MCP_DIR = join(HERE, "..");
@@ -66,6 +67,16 @@ function localGraph(root: string, followDynamic: boolean): { files: string[]; ex
     external: [...external].sort(),
   };
 }
+
+test("entryErrorText falls back when the error cannot be stringified", () => {
+  assert.equal(entryErrorText(new Error("boom")), "boom");
+  const hostile = {
+    toString() {
+      throw new Error("no string");
+    },
+  };
+  assert.equal(entryErrorText(hostile), "[unprintable error]");
+});
 
 test("the entry's static graph stays tiny for the --help/--version fast paths", () => {
   const { files, external } = localGraph(ENTRY, false);

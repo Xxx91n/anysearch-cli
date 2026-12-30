@@ -28,13 +28,14 @@ export function drainExit(getRecord: () => McpProcessRecord | undefined): void {
 }
 
 function reportEntryFailure(error: unknown, drainError?: unknown): void {
-  if (drainError !== undefined) {
-    process.stderr.write("anysearch MCP server error: drain failed: " + entryErrorText(drainError) + "\n");
-  }
-  process.stderr.write("anysearch MCP server error: " + entryErrorText(error) + "\n");
+  try {
+    if (drainError !== undefined) {
+      process.stderr.write("anysearch MCP server error: drain failed: " + entryErrorText(drainError) + "\n");
+    }
+    process.stderr.write("anysearch MCP server error: " + entryErrorText(error) + "\n");
+  } catch { /* stderr closed */ }
 }
 
-// Design: 启动失败先排空再报错退 1 — 与 drainExit 同一顺序，两个入口共用。
 export function exitOnStartupFailure(
   getRecord: () => McpProcessRecord | undefined,
   error: unknown,
@@ -62,6 +63,19 @@ export function registerMcpExitDrain(getRecord: () => McpProcessRecord | undefin
       }
     },
   });
+}
+
+/** 两个服务入口共用的启停收尾：先挂退出排空，再跑 main，启动失败排空后退出 1。 */
+export async function runMcpEntry(
+  getRecord: () => McpProcessRecord | undefined,
+  main: () => Promise<void>,
+): Promise<void> {
+  try {
+    registerMcpExitDrain(getRecord);
+    await main();
+  } catch (e) {
+    exitOnStartupFailure(getRecord, e);
+  }
 }
 
 /** Wire the MCP entry's signal and normal-exit paths to `drainExit`. */

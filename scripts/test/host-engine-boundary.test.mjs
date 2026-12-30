@@ -238,51 +238,90 @@ test("the scan really sees both host trees and their allowed imports", () => {
     const text = stripComments(readFileSync(join(repoRoot, file), "utf8"), stripOptions);
     const run = functionBody(text, name);
     assert.notEqual(run, "", name + " exists");
-    const tryMatch = run.match(/try\s*\{/);
-    const tryBlock = braceBlock(run, tryMatch ? tryMatch.index + tryMatch[0].length - 1 : -1);
-    assert.notEqual(tryBlock, "", name + " has a try block");
     assert.match(
-      tryBlock,
-      /registerMcpExitDrain\s*\(\s*\(\)\s*=>\s*processRecord\s*\)/,
-      name + " registers the exit drain inside try",
+      run,
+      /return\s+runMcpEntry\s*\(\s*\(\)\s*=>\s*processRecord\s*,\s*\(\)\s*=>\s*main\(options\)\s*\)/,
+      name + " runs through the shared entry lifecycle",
     );
-    assert.match(run, /await\s+main\(options\)/, name + " runs main(options)");
   }
   const exitDrainText = stripComments(
     readFileSync(join(repoRoot, "apps/mcp/src/exit-drain.ts"), "utf8"),
     stripOptions,
   );
+  const runMcpEntry = functionBody(exitDrainText, "runMcpEntry");
+  assert.notEqual(runMcpEntry, "", "runMcpEntry exists");
+  const entryTryMatch = runMcpEntry.match(/try\s*\{/);
+  const entryTryBlock = braceBlock(
+    runMcpEntry,
+    entryTryMatch ? entryTryMatch.index + entryTryMatch[0].length - 1 : -1,
+  );
+  assert.notEqual(entryTryBlock, "", "runMcpEntry has a try block");
+  assert.match(
+    entryTryBlock,
+    /registerMcpExitDrain\s*\(\s*getRecord\s*\)/,
+    "runMcpEntry registers the exit drain inside try",
+  );
+  assert.match(entryTryBlock, /await\s+main\s*\(\s*\)/, "runMcpEntry awaits main inside try");
+  assert.match(
+    runMcpEntry,
+    /catch\s*\([^)]*\)\s*\{[\s\S]*?exitOnStartupFailure\s*\(\s*getRecord\s*,/,
+    "runMcpEntry drains on startup failure",
+  );
   const registerMcpExitDrain = functionBody(exitDrainText, "registerMcpExitDrain");
   assert.notEqual(registerMcpExitDrain, "", "registerMcpExitDrain exists");
   assert.match(registerMcpExitDrain, /registerExitDrain\s*\(\s*\{/, "the helper registers the exit drain");
-  assert.match(registerMcpExitDrain, /getRecord\b/, "the helper passes the record getter");
+  assert.match(
+    registerMcpExitDrain,
+    /registerExitDrain\s*\(\s*\{[\s\S]*?\bgetRecord\s*[,}]/,
+    "the helper passes the record getter",
+  );
   assert.match(
     registerMcpExitDrain,
     /reRaise\s*:\s*\(signal\)\s*=>\s*\{[\s\S]*?process\.kill\(process\.pid,\s*signal\)/,
     "signal re-raising is handed to the exit drain",
   );
   const entryText = stripComments(readFileSync(join(repoRoot, "apps/mcp/src/index.ts"), "utf8"), stripOptions);
+  const importPositions = (spec) =>
+    [...entryText.matchAll(new RegExp("import\\s*\\(\\s*[\"']\\.\\/" + spec + "[\"']\\s*\\)", "g"))]
+      .map((match) => match.index);
   const bridgeBranch = entryText.search(/if\s*\(\s*options\.bridge\s*\)/);
   const bridgeOpen = bridgeBranch >= 0 ? entryText.indexOf("{", bridgeBranch) : -1;
   const bridgeBlock = braceBlock(entryText, bridgeOpen);
-  assert.match(bridgeBlock, /import\s*\(\s*["']\.\/bridge\/index\.js["']\s*\)/, "the bridge is loaded in the --bridge branch");
-  assert.match(bridgeBlock, /^\s*return\b/m, "the --bridge branch returns before falling through");
+  assert.notEqual(bridgeBlock, "", "the --bridge branch exists");
+  const bridgeImports = importPositions("bridge\\/index\\.js");
+  assert.equal(bridgeImports.length, 1, "the bridge is imported exactly once");
+  assert.ok(
+    bridgeImports[0] > bridgeOpen && bridgeImports[0] < bridgeOpen + bridgeBlock.length,
+    "the bridge is loaded in the --bridge branch",
+  );
+  const bridgeReturn = bridgeBlock.search(/^\s*return\b/m);
+  assert.ok(
+    bridgeReturn > bridgeImports[0] - bridgeOpen,
+    "the --bridge branch returns after loading the bridge",
+  );
   const httpBranch = entryText.search(/if\s*\(\s*options\.transport\s*===\s*["']http["']\s*\)/);
   const httpOpen = httpBranch >= 0 ? entryText.indexOf("{", httpBranch) : -1;
   const httpBlock = braceBlock(entryText, httpOpen);
   assert.notEqual(httpBlock, "", "the HTTP branch exists");
-  assert.match(
-    httpBlock,
-    /import\s*\(\s*["']\.\/entry-http\.js["']\s*\)/,
-    "entry-http is loaded in the HTTP branch",
-  );
-  assert.match(httpBlock, /^\s*return\b/m, "the HTTP branch returns before falling through");
-  const entryHttpImport = entryText.search(/import\s*\(\s*["']\.\/entry-http\.js["']\s*\)/);
+  const httpImports = importPositions("entry-http\\.js");
+  assert.equal(httpImports.length, 1, "entry-http is imported exactly once");
   assert.ok(
-    entryHttpImport > httpOpen && entryHttpImport < httpOpen + httpBlock.length,
+    httpImports[0] > httpOpen && httpImports[0] < httpOpen + httpBlock.length,
     "entry-http is imported only inside the HTTP branch",
   );
-  const entryImport = entryText.search(/import\s*\(\s*["']\.\/entry-server\.js["']\s*\)/);
-  assert.ok(entryImport > bridgeOpen + bridgeBlock.length, "entry-server is imported after the bridge branch");
-  assert.ok(entryImport > httpOpen + httpBlock.length, "entry-server is imported after the HTTP branch");
+  const httpReturn = httpBlock.search(/^\s*return\b/m);
+  assert.ok(
+    httpReturn > httpImports[0] - httpOpen,
+    "the HTTP branch returns after loading entry-http",
+  );
+  assert.match(httpBlock, /await\s+runHttp\s*\(\s*options\s*\)/, "the HTTP branch runs runHttp(options)");
+  const stdioImports = importPositions("entry-server\\.js");
+  assert.equal(stdioImports.length, 1, "entry-server is imported exactly once");
+  assert.ok(stdioImports[0] > bridgeOpen + bridgeBlock.length, "entry-server is imported after the bridge branch");
+  assert.ok(stdioImports[0] > httpOpen + httpBlock.length, "entry-server is imported after the HTTP branch");
+  assert.match(
+    entryText.slice(httpOpen + httpBlock.length),
+    /await\s+runServer\s*\(\s*options\s*\)/,
+    "the stdio fallthrough runs runServer(options)",
+  );
 });

@@ -5,7 +5,7 @@ import { buildServer } from "./server.js";
 import { createMcpToolState } from "./tool-state.js";
 import { ansDurableDbPath } from "@anysearch-cli/store";
 import { registerMcpProcess, type McpProcessRecord } from "./mcp-process.js";
-import { exitOnStartupFailure, registerMcpExitDrain } from "./exit-drain.js";
+import { runMcpEntry } from "./exit-drain.js";
 import type { McpServeOptions } from "./cli-args.js";
 
 let processRecord: McpProcessRecord | undefined;
@@ -24,11 +24,6 @@ async function main(_options: McpServeOptions) {
 }
 
 /** Start the stdio MCP server for an already-parsed mode. */
-export async function runServer(options: McpServeOptions): Promise<void> {
-  try {
-    registerMcpExitDrain(() => processRecord);
-    await main(options);
-  } catch (e) {
-    exitOnStartupFailure(() => processRecord, e);
-  }
+export function runServer(options: McpServeOptions): Promise<void> {
+  return runMcpEntry(() => processRecord, () => main(options));
 }

@@ -1,8 +1,8 @@
 // 必需模块的动态 import 装载器，供 MCP 入口按模式取模块。
 //
-// Design: 调用点都写静态字面量 specifier — 每个 (specifier, exportName) 同时只跑
-// 一个 in-flight promise，成功结果缓存，失败的 promise 不缓存（下一次调用重新加载），
-// 加载后校验期望的导出是函数；缺导出时给清楚的报错，而不是在调用处抛 TypeError。
+// Design: 同一模块+导出只加载一次，失败不缓存，缺导出报清楚 — 入口按模式取模块时行为一致。
+import { entryErrorText } from "./entry-error.js";
+
 const resolved = new Map<string, unknown>();
 const inFlight = new Map<string, Promise<unknown>>();
 
@@ -35,8 +35,7 @@ export function loadRequired<T>(
     },
     (error: unknown) => {
       inFlight.delete(key);
-      const reason = error instanceof Error ? error.message : String(error);
-      throw new Error("failed to load " + specifier + ": " + reason, { cause: error });
+      throw new Error("failed to load " + specifier + ": " + entryErrorText(error), { cause: error });
     },
   );
   inFlight.set(key, pending);

@@ -8,7 +8,7 @@ import { createMcpToolState } from "./tool-state.js";
 import { markHttpTransport } from "./transport-mode.js";
 import { ansDurableDbPath } from "@anysearch-cli/store";
 import { registerMcpProcess, type McpProcessRecord } from "./mcp-process.js";
-import { exitOnStartupFailure, registerMcpExitDrain } from "./exit-drain.js";
+import { exitOnStartupFailure, runMcpEntry } from "./exit-drain.js";
 import type { McpServeOptions } from "./cli-args.js";
 
 let processRecord: McpProcessRecord | undefined;
@@ -59,11 +59,6 @@ async function main(options: McpServeOptions) {
 }
 
 /** Start the HTTP server for an already-parsed mode. */
-export async function runHttp(options: McpServeOptions): Promise<void> {
-  try {
-    registerMcpExitDrain(() => processRecord);
-    await main(options);
-  } catch (e) {
-    exitOnStartupFailure(() => processRecord, e);
-  }
+export function runHttp(options: McpServeOptions): Promise<void> {
+  return runMcpEntry(() => processRecord, () => main(options));
 }

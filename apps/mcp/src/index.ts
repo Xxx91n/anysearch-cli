@@ -6,19 +6,25 @@ import { entryErrorText } from "./entry-error.js";
 import { loadRequired } from "./loader.js";
 import { PKG_VERSION } from "./version.js";
 
+function writeEntryStderr(text: string): void {
+  try {
+    process.stderr.write(text);
+  } catch { /* stderr closed */ }
+}
+
 async function entry(): Promise<void> {
   let options: McpOptions | undefined;
   try {
     const parsed = parseMcpArgs(process.argv.slice(2));
     if (!parsed.ok) {
-      process.stderr.write("ans-mcp: " + parsed.error + "\n" + MCP_USAGE);
+      writeEntryStderr("ans-mcp: " + parsed.error + "\n" + MCP_USAGE);
       process.exitCode = 2;
       return;
     }
     options = parsed.options;
     if (options.command === "status") {
       if (options.help) {
-        process.stderr.write(MCP_USAGE);
+        writeEntryStderr(MCP_USAGE);
         process.exitCode = 0;
         return;
       }
@@ -36,7 +42,7 @@ async function entry(): Promise<void> {
       return;
     }
     if (options.help) {
-      process.stderr.write(MCP_USAGE);
+      writeEntryStderr(MCP_USAGE);
       process.exitCode = 0;
       return;
     }
@@ -65,15 +71,17 @@ async function entry(): Promise<void> {
     );
     await runServer(options);
   } catch (error) {
-    process.stderr.write("anysearch MCP server error: " + entryErrorText(error) + "\n");
     if (options?.command === "serve" && !options.bridge) {
       try {
-        const { drainExit } = await import("./exit-drain.js");
-        drainExit(() => undefined);
+        const { exitOnStartupFailure } = await import("./exit-drain.js");
+        exitOnStartupFailure(() => undefined, error);
       } catch (drainError) {
-        process.stderr.write("anysearch MCP server error: drain failed: " + entryErrorText(drainError) + "\n");
+        writeEntryStderr("anysearch MCP server error: " + entryErrorText(error) + "\n");
+        writeEntryStderr("anysearch MCP server error: drain failed: " + entryErrorText(drainError) + "\n");
+        process.exit(1);
       }
     }
+    writeEntryStderr("anysearch MCP server error: " + entryErrorText(error) + "\n");
     process.exit(1);
   }
 }
