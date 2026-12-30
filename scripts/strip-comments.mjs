@@ -7,7 +7,8 @@ const REGEX_KEYWORDS = new Set([
   "return", "case", "throw", "typeof", "instanceof", "in", "of", "new",
   "delete", "void", "else", "do", "yield", "await",
 ]);
-export function stripComments(src) {
+export function stripComments(src, options = {}) {
+  const maskRegex = options.maskRegex === true;
   let out = "";
   let quote = null;
   let regex = false;
@@ -26,6 +27,19 @@ export function stripComments(src) {
       continue;
     }
     if (regex) {
+      if (maskRegex) {
+        if (ch === "\\") {
+          const escaped = next ?? "";
+          out += escaped === "\n" ? " \n" : " ".repeat(1 + escaped.length);
+          i++;
+          continue;
+        }
+        out += ch === "\n" ? "\n" : " ";
+        if (ch === "[") inClass = true;
+        if (ch === "]") inClass = false;
+        if (ch === "/" && !inClass) { regex = false; prev = ch; lastWord = ""; lastWordAfterDot = false; inWord = false; }
+        continue;
+      }
       out += ch;
       if (ch === "\\") { out += next ?? ""; i++; continue; }
       if (ch === "[") { inClass = true; continue; }
@@ -51,7 +65,7 @@ export function stripComments(src) {
     if (ch === "/" && (isRegexStart(prev) || (!lastWordAfterDot && REGEX_KEYWORDS.has(lastWord)))) {
       regex = true;
       inClass = false;
-      out += ch;
+      out += maskRegex ? " " : ch;
       lastWord = "";
       lastWordAfterDot = false;
       inWord = false;

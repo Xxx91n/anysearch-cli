@@ -33,3 +33,10 @@ test("treats a regex literal after a keyword as regex, not division", () => {
 test("treats a property named like a keyword as division", () => {
   assert.equal(stripComments("const a = obj.return / 2; // note"), "const a = obj.return / 2; ");
 });
+
+test("maskRegex hides regex bodies from brace scanners", () => {
+  const out = stripComments('const r = /}/; const q = /"/; // note', { maskRegex: true });
+  assert.equal(out.includes("}"), false);
+  assert.equal(out.includes('"'), false);
+  assert.equal(out.includes("//"), false);
+});
