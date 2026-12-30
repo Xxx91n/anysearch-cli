@@ -4,7 +4,8 @@
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { buildServer, createDefaultEngine } from "./server.js";
 import { createHttpApp } from "./http.js";
-import { anchorDaemonPathEnv, enterDaemonNeutralCwd, startDaemon } from "./daemon.js";
+import { enterDaemonNeutralCwd, startDaemon } from "./daemon.js";
+import { anchorDaemonPathEnv } from "./daemon-env.js";
 import { createMcpToolState } from "./tool-state.js";
 import { markHttpTransport } from "./transport-mode.js";
 import { ansDurableDbPath } from "@anysearch-cli/store";

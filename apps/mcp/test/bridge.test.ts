@@ -551,6 +551,13 @@ test("notifications/cancelled aborts the in-flight HTTP request; long requests k
           });
           return;
         }
+        if (body?.id === 12) {
+          // An SSE stream that closes without a JSON-RPC frame must not leave
+          // the host request hanging.
+          res.writeHead(200, { "content-type": "text/event-stream" });
+          res.end();
+          return;
+        }
         if (body?.id === 8) {
           slowRequests += 1;
           setTimeout(() => {
@@ -595,6 +602,10 @@ test("notifications/cancelled aborts the in-flight HTTP request; long requests k
     await sleep(300);
     assert.equal(bridge.frames.some((frame) => frame.id === 7), false, "cancelled request emits no response frame");
 
+    const truncated = await bridge.rpc("tools/call", { name: "search_web", arguments: { query: "truncated" } }, 12);
+    assert.equal(truncated.id, 12);
+    assert.equal(truncated.error?.code, -32603, "a truncated SSE stream ends with an explicit JSON-RPC error");
+
     const slow = await bridge.rpc("tools/call", { name: "search_web", arguments: { query: "slow" } }, 8);
     assert.equal(slow.id, 8);
     assert.equal(slow.result?.content?.[0]?.text, "slow-ok", "long request is not cut by a short timeout");
@@ -610,6 +621,20 @@ test("notifications/cancelled aborts the in-flight HTTP request; long requests k
   } finally {
     bridge.kill();
   }
+});
+
+test("stdin EOF exits promptly even while a cold daemon cannot start", { timeout: 30000 }, async (t) => {
+  const root = tempDir(t, "ans-bridge-eof-");
+  // A file where HOME should be makes the neutral-dir mkdir and daemon spawn
+  // fail; the bridge must still leave as soon as stdin closes.
+  const fakeHome = join(root.dir, "not-a-directory");
+  writeFileSync(fakeHome, "x", "utf8");
+  const env = sandboxEnv(fakeHome, join(root.dir, "ans.db"));
+  const bridge = spawnBridge(env, root.dir);
+  t.after(() => bridge.kill());
+  bridge.closeStdin();
+  const exitCode = await bridge.waitExit(5000);
+  assert.equal(exitCode, 0, "bridge exits on stdin EOF without waiting for the warm-up: " + bridge.stderr());
 });
 
 test("bridge spawns a shared daemon on demand and EOF leaves the daemon running", { timeout: 120000 }, async (t) => {

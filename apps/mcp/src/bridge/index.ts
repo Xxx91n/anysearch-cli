@@ -23,6 +23,11 @@ import { anchorDaemonPathEnv } from "../daemon-env.js";
 // non-initialize request then carries the negotiated value, because the HTTP
 // transport rejects a 2026-07-28 header with 400 before dispatch.
 const LEGACY_PROTOCOL_VERSION = "2025-11-25";
+const METHOD_INITIALIZE = "initialize";
+const METHOD_CANCELLED = "notifications/cancelled";
+const RPC_PARSE_ERROR = -32700;
+const RPC_INVALID_REQUEST = -32600;
+const RPC_INTERNAL_ERROR = -32603;
 const PROBE_TIMEOUT_MS = 2000;
 const DAEMON_READY_TIMEOUT_MS = 15000;
 const DAEMON_READY_POLL_MS = 100;
@@ -39,6 +44,8 @@ interface JsonRpcMessage {
 
 interface BridgeConnection {
   entry: McpServerRegistryEntry;
+  /** entry.url without a trailing slash. */
+  baseUrl: string;
   token: string;
 }
 
@@ -59,6 +66,10 @@ function delay(ms: number): Promise<void> {
 
 function errorResponse(id: unknown, code: number, message: string): JsonRpcMessage {
   return { jsonrpc: "2.0", id: id === undefined ? null : (id as string | number | null), error: { code, message } };
+}
+
+function trimTrailingSlashes(url: string): string {
+  return url.replace(/\/+$/, "");
 }
 
 /**
@@ -83,7 +94,7 @@ function bridgeToken(env: NodeJS.ProcessEnv): string | null {
 
 async function probeHealth(entry: McpServerRegistryEntry, token: string): Promise<boolean> {
   try {
-    const response = await fetch(entry.url.replace(/\/+$/, "") + "/health", {
+    const response = await fetch(trimTrailingSlashes(entry.url) + "/health", {
       headers: { Authorization: "Bearer " + token },
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
@@ -139,14 +150,18 @@ async function openConnection(env: NodeJS.ProcessEnv, warn: (line: string) => vo
   const existing = readMcpServerRegistry(env, domain);
   if (existing) {
     const token = bridgeToken(env);
-    if (token && await probeHealth(existing, token)) return { entry: existing, token };
+    if (token && await probeHealth(existing, token)) {
+      return { entry: existing, baseUrl: trimTrailingSlashes(existing.url), token };
+    }
   }
   spawnDaemon(env, warn);
   const deadline = Date.now() + DAEMON_READY_TIMEOUT_MS;
   for (;;) {
     const entry = readMcpServerRegistry(env, domain);
     const token = bridgeToken(env);
-    if (entry && token && await probeHealth(entry, token)) return { entry, token };
+    if (entry && token && await probeHealth(entry, token)) {
+      return { entry, baseUrl: trimTrailingSlashes(entry.url), token };
+    }
     if (Date.now() >= deadline) {
       throw new Error("shared MCP daemon for domain \"" + domain + "\" did not become ready in time");
     }
@@ -158,14 +173,14 @@ function extractDaemonError(status: number, parsed: unknown): { code: number; me
   if (parsed && typeof parsed === "object" && "error" in parsed) {
     const error = parsed.error;
     if (error && typeof error === "object") {
-      const code = "code" in error && typeof error.code === "number" ? error.code : -32603;
+      const code = "code" in error && typeof error.code === "number" ? error.code : RPC_INTERNAL_ERROR;
       const message = "message" in error && typeof error.message === "string" && error.message
         ? error.message
         : "HTTP " + status;
       return { code, message };
     }
   }
-  return { code: -32603, message: "HTTP " + status };
+  return { code: RPC_INTERNAL_ERROR, message: "HTTP " + status };
 }
 
 /**
@@ -185,16 +200,23 @@ export async function runBridge(): Promise<void> {
   let pendingTasks = 0;
   let stdinClosed = false;
 
-  function maybeExit(): void {
-    if (stdinClosed && pendingTasks === 0) {
-      // No handles left besides stdout; let the event loop end naturally so a
-      // queued frame is never cut off by a hard exit.
-      process.exitCode = 0;
-    }
+  function leaveWhenDrained(): void {
+    if (!stdinClosed || pendingTasks > 0) return;
+    // Queued stdout frames flush on the next tick; then leave even if an idle
+    // HTTP keep-alive socket still holds the loop. The daemon is not touched.
+    setImmediate(() => {
+      const exit = () => process.exit(0);
+      if (process.stdout.writableLength > 0) process.stdout.once("drain", exit);
+      else exit();
+    });
   }
 
   function writeFrame(frame: unknown): void {
     process.stdout.write(JSON.stringify(frame) + "\n");
+  }
+
+  function invalidateConnection(conn: BridgeConnection): void {
+    if (connection === conn) connection = null;
   }
 
   async function ensureConnection(): Promise<BridgeConnection> {
@@ -225,11 +247,11 @@ export async function runBridge(): Promise<void> {
       accept: "application/json, text/event-stream",
       Authorization: "Bearer " + conn.token,
     };
-    if (message.method !== "initialize") {
+    if (message.method !== METHOD_INITIALIZE) {
       headers["MCP-Protocol-Version"] = negotiatedVersion ?? LEGACY_PROTOCOL_VERSION;
     }
     if (projectRoot) headers[ANS_PROJECT_HEADER] = encodeProjectHeader(projectRoot);
-    return fetch(conn.entry.url.replace(/\/+$/, "") + "/mcp", {
+    return fetch(conn.baseUrl + "/mcp", {
       method: "POST",
       headers,
       body: JSON.stringify(message),
@@ -237,32 +259,36 @@ export async function runBridge(): Promise<void> {
     });
   }
 
-  function emitFrame(frame: unknown, isInitialize: boolean, expectedId: unknown): void {
-    if (frame === null || frame === undefined) return;
+  function emitFrame(frame: unknown, isInitialize: boolean, expectedId: unknown): number {
+    if (frame === null || frame === undefined) return 0;
     if (Array.isArray(frame)) {
-      for (const item of frame) emitFrame(item, isInitialize, expectedId);
-      return;
+      let emitted = 0;
+      for (const item of frame) emitted += emitFrame(item, isInitialize, expectedId);
+      return emitted;
     }
-    if (typeof frame !== "object") return;
+    if (typeof frame !== "object") return 0;
     const message = frame as JsonRpcMessage;
     if (!("jsonrpc" in message)) {
       // Plain HTTP error body ({ error: { code, message } }) for a request.
       if (expectedId !== undefined && expectedId !== null) {
         const info = extractDaemonError(0, frame);
         writeFrame(errorResponse(expectedId, info.code, info.message));
+        return 1;
       }
-      return;
+      return 0;
     }
     if (isInitialize && message.result && typeof message.result === "object" && "protocolVersion" in message.result) {
       const version = message.result.protocolVersion;
       if (typeof version === "string" && version) negotiatedVersion = version;
     }
     writeFrame(message);
+    return 1;
   }
 
-  async function readSse(response: Response, isInitialize: boolean, expectedId: unknown): Promise<void> {
+  async function readSse(response: Response, isInitialize: boolean, expectedId: unknown): Promise<number> {
     const body = response.body;
-    if (!body) return;
+    if (!body) return 0;
+    let emitted = 0;
     const reader = body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
@@ -281,7 +307,7 @@ export async function runBridge(): Promise<void> {
           const data = line.slice("data:".length).trim();
           if (!data || data === "[DONE]") continue;
           try {
-            emitFrame(JSON.parse(data), isInitialize, expectedId);
+            emitted += emitFrame(JSON.parse(data), isInitialize, expectedId);
           } catch {
             // Ignore non-JSON keepalive data lines.
           }
@@ -290,6 +316,11 @@ export async function runBridge(): Promise<void> {
     } finally {
       try { reader.releaseLock(); } catch { /* already released */ }
     }
+    return emitted;
+  }
+
+  async function cancelBody(response: Response): Promise<void> {
+    try { await response.body?.cancel(); } catch { /* already closed */ }
   }
 
   async function relayRequest(
@@ -298,30 +329,27 @@ export async function runBridge(): Promise<void> {
     aborter: AbortController,
   ): Promise<void> {
     const id = message.id;
-    const isInitialize = message.method === "initialize";
+    const isInitialize = message.method === METHOD_INITIALIZE;
     let response: Response;
     try {
       response = await postToDaemon(conn, message, aborter.signal);
     } catch (error) {
-      connection = null;
       if (aborter.signal.aborted) return;
-      writeFrame(errorResponse(id, -32603, "anysearch MCP daemon unreachable: " + errorText(error)));
+      invalidateConnection(conn);
+      writeFrame(errorResponse(id, RPC_INTERNAL_ERROR, "anysearch MCP daemon unreachable: " + errorText(error)));
       return;
     }
     if (response.status === 202 || response.status === 204) {
-      try { await response.body?.cancel(); } catch { /* already closed */ }
+      await cancelBody(response);
       if (aborter.signal.aborted) return;
-      if (isInitialize) writeFrame(errorResponse(id, -32603, "anysearch MCP daemon returned an empty response"));
+      if (isInitialize) writeFrame(errorResponse(id, RPC_INTERNAL_ERROR, "anysearch MCP daemon returned an empty response"));
       return;
     }
     if (!response.ok) {
       let parsed: unknown = null;
       try { parsed = await response.json(); } catch { /* non-JSON error body */ }
-      if (aborter.signal.aborted) {
-        connection = null;
-        return;
-      }
-      connection = null;
+      if (aborter.signal.aborted) return;
+      invalidateConnection(conn);
       const info = extractDaemonError(response.status, parsed);
       writeFrame(errorResponse(id, info.code, info.message));
       return;
@@ -329,7 +357,10 @@ export async function runBridge(): Promise<void> {
     const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
     try {
       if (contentType.includes("text/event-stream")) {
-        await readSse(response, isInitialize, id);
+        const emitted = await readSse(response, isInitialize, id);
+        if (emitted === 0 && !aborter.signal.aborted && id !== undefined && id !== null) {
+          writeFrame(errorResponse(id, RPC_INTERNAL_ERROR, "anysearch MCP daemon closed the response stream without a result"));
+        }
         return;
       }
       let parsed: unknown;
@@ -337,34 +368,36 @@ export async function runBridge(): Promise<void> {
         parsed = await response.json();
       } catch {
         if (!aborter.signal.aborted) {
-          writeFrame(errorResponse(id, -32603, "anysearch MCP daemon returned invalid JSON"));
+          writeFrame(errorResponse(id, RPC_INTERNAL_ERROR, "anysearch MCP daemon returned invalid JSON"));
         }
         return;
       }
       if (aborter.signal.aborted) return;
-      emitFrame(parsed, isInitialize, id);
+      if (emitFrame(parsed, isInitialize, id) === 0 && id !== undefined && id !== null) {
+        writeFrame(errorResponse(id, RPC_INTERNAL_ERROR, "anysearch MCP daemon returned no JSON-RPC response"));
+      }
     } catch (error) {
       if (aborter.signal.aborted) return;
-      writeFrame(errorResponse(id, -32603, "anysearch MCP daemon response failed: " + errorText(error)));
+      writeFrame(errorResponse(id, RPC_INTERNAL_ERROR, "anysearch MCP daemon response failed: " + errorText(error)));
     }
   }
 
   async function postNoReply(conn: BridgeConnection, message: JsonRpcMessage): Promise<void> {
     const response = await postToDaemon(conn, message, undefined);
-    try { await response.body?.cancel(); } catch { /* already closed */ }
+    await cancelBody(response);
     if (!response.ok) {
-      connection = null;
+      invalidateConnection(conn);
       warn("daemon answered HTTP " + response.status + " for " + (message.method ?? "client response"));
     }
   }
 
   async function handleMessage(rawMessage: unknown): Promise<void> {
     if (!rawMessage || typeof rawMessage !== "object" || Array.isArray(rawMessage)) {
-      writeFrame({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } });
+      writeFrame({ jsonrpc: "2.0", id: null, error: { code: RPC_INVALID_REQUEST, message: "Invalid Request" } });
       return;
     }
     const message = rawMessage as JsonRpcMessage;
-    if (message.method === "notifications/cancelled") {
+    if (message.method === METHOD_CANCELLED) {
       // Stateless HTTP cancellation closes the response stream; it is never a
       // separate POST.
       const params = message.params;
@@ -386,7 +419,7 @@ export async function runBridge(): Promise<void> {
           await relayRequest(conn, message, aborter);
         } catch (error) {
           if (!aborter.signal.aborted) {
-            writeFrame(errorResponse(message.id, -32603, errorText(error)));
+            writeFrame(errorResponse(message.id, RPC_INTERNAL_ERROR, errorText(error)));
           }
         } finally {
           if (key && inFlight.get(key) === aborter) inFlight.delete(key);
@@ -397,12 +430,13 @@ export async function runBridge(): Promise<void> {
           const conn = await ensureConnection();
           await postNoReply(conn, message);
         } catch (error) {
-          if (!connection) warn("message failed: " + errorText(error));
+          connection = null;
+          warn("message failed: " + errorText(error));
         }
       }
     } finally {
       pendingTasks -= 1;
-      maybeExit();
+      leaveWhenDrained();
     }
   }
 
@@ -413,7 +447,7 @@ export async function runBridge(): Promise<void> {
     try {
       parsed = JSON.parse(text);
     } catch {
-      writeFrame({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
+      writeFrame({ jsonrpc: "2.0", id: null, error: { code: RPC_PARSE_ERROR, message: "Parse error" } });
       return;
     }
     if (Array.isArray(parsed)) {
@@ -431,16 +465,12 @@ export async function runBridge(): Promise<void> {
   rl.on("line", (line) => dispatch(line));
   rl.on("close", () => {
     stdinClosed = true;
-    maybeExit();
+    leaveWhenDrained();
   });
 
-  // Warm the connection eagerly so a cold daemon starts before the first request.
-  pendingTasks += 1;
-  ensureConnection().then(
-    () => { /* ready */ },
-    (error) => { warn("shared daemon unavailable: " + errorText(error)); },
-  ).finally(() => {
-    pendingTasks -= 1;
-    maybeExit();
+  // Warm the connection eagerly so a cold daemon starts before the first
+  // request, but do not hold stdin EOF hostage to it.
+  void ensureConnection().catch((error) => {
+    warn("shared daemon unavailable: " + errorText(error));
   });
 }
