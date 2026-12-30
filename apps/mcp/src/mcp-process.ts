@@ -41,8 +41,8 @@ export function mcpBuildInfoFile(): string {
 /**
  * 读取本进程所在目录的 build-info.json，没打标或读不了就返回 null。
  */
-export function mcpBuildInfo(): BuildInfo | null {
-  return readBuildInfo(mcpBuildInfoFile());
+export function mcpBuildInfo(file: string = mcpBuildInfoFile()): BuildInfo | null {
+  return readBuildInfo(file);
 }
 
 /**
@@ -51,6 +51,7 @@ export function mcpBuildInfo(): BuildInfo | null {
  *
  * 未知绝不当成 stale：只有两份都读得出来、确实不同才说明文件换了。
  */
+// Design: 任一侧读不出来都返回 null（未知），不当 stale — 文件可能正被半装或损坏，只有两份都有效且不同才说明换版。
 export function changedDiskBuildId(
   executingBuildId: string | null,
   file: string = mcpBuildInfoFile(),

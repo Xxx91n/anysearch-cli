@@ -102,6 +102,11 @@ export function startIdleExit(opts: IdleExitOptions): IdleExitWatch {
     timer.unref?.();
   };
 
+  const hold = (): void => {
+    pendingBuildId = null;
+    schedule();
+  };
+
   const watch: IdleExitWatch = {
     get shuttingDown() { return shuttingDown; },
     touch(): void {
@@ -125,24 +130,21 @@ export function startIdleExit(opts: IdleExitOptions): IdleExitWatch {
     timer = undefined;
     if (stopped || shuttingDown) return;
     if (safe(() => opts.activeCount(), 1) > 0) {
-      pendingBuildId = null;
-      schedule();
+      hold();
       return;
     }
     if (safe(() => opts.upgradePaused(), true)) {
       // 升级结束前按空闲间隔再看一次。
-      pendingBuildId = null;
-      schedule();
+      hold();
       return;
     }
     if (safe(() => opts.lateSettlementPending(), true) && !lateGraceUsed) {
       // 晚结算先多等一轮，还不完就照常退。
       lateGraceUsed = true;
-      pendingBuildId = null;
-      schedule();
+      hold();
       return;
     }
-    // 磁盘上换了构建：连续两次读到同一个新 buildId 才退，避免半装窗口。
+    // Design: 连续两次读到同一个新 buildId 才退 — 单次看到可能撞上换文件的半装窗口，未知/变回旧版都不算确认。
     const changed = safe(() => opts.changedBuildId?.() ?? null, null);
     if (changed !== null && changed !== pendingBuildId) {
       pendingBuildId = changed;

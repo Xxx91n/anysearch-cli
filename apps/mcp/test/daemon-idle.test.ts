@@ -15,7 +15,7 @@ import { connect, createServer } from "node:net";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
-import { AdmissionClosedError, openTaskRegistry, pendingTeardowns } from "@anysearch-cli/store";
+import { AdmissionClosedError, BUILD_INFO_SCHEMA, openTaskRegistry, pendingTeardowns } from "@anysearch-cli/store";
 import { MemoryPipeline, pendingMemoryWrites } from "@anysearch-cli/kernel";
 import { startDaemon } from "../src/daemon.js";
 import { inFlightMcpTaskCount, withMcpTask } from "../src/mcp-task.js";
@@ -157,7 +157,7 @@ function writePauseRecord(home: string): void {
 
 function writeBuildFile(file: string, version: string, commit: string): void {
   writeFileSync(file, JSON.stringify({
-    schema: "anysearch/installation@1",
+    schema: BUILD_INFO_SCHEMA,
     packageName: "@anysearch-cli/cli",
     version,
     commit,
@@ -564,7 +564,7 @@ test("a different disk build waits for an in-flight /mcp request before exiting"
   }
 });
 
-test("a closed admission gate refuses new calls and blocks build self-exit until it reopens", { timeout: 30000 }, async (t) => {
+test("an open upgrade_gate refuses new calls and blocks build self-exit until it closes", { timeout: 30000 }, async (t) => {
   const { home, dbPath, cleanup } = tempHome("build-gate");
   t.after(cleanup);
   const buildFile = join(home, "build-info.json");

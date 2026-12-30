@@ -14,7 +14,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openTaskRegistry } from "@anysearch-cli/store";
+import { BUILD_INFO_SCHEMA, openTaskRegistry } from "@anysearch-cli/store";
 import { changedDiskBuildId, mcpBuildId, registerMcpProcess } from "../src/mcp-process";
 
 let passed = 0;
@@ -60,11 +60,23 @@ function main(): void {
       check("1: 重复 end() 不抛", true);
     }
 
+    // ---- 3. 登记表坏了：warn 一句，服务照起 ----
+    {
+      const warnings: string[] = [];
+      // 把库路径指到一个目录上：打不开，也就登记不了。
+      const record = registerMcpProcess(dir, (m) => { warnings.push(m); });
+      check("3: 打不开库时 warn 一句", warnings.length === 1, warnings.join(" / "));
+      check("3: warn 说清是没登记，不是服务失败",
+        warnings[0]!.includes("unrecorded"), warnings[0]);
+      record.end();
+      check("3: 空句柄的 end() 不抛", true);
+    }
+
     // ---- 4. 磁盘构建对比：未知或坏文件不当 stale ----
     {
       const file = join(dir, "build-info.json");
       const stamp = (version: string, commit: string) => JSON.stringify({
-        schema: "anysearch/installation@1",
+        schema: BUILD_INFO_SCHEMA,
         packageName: "@anysearch-cli/cli",
         version,
         commit,
@@ -85,18 +97,6 @@ function main(): void {
       check("4: foreign schema is unknown, not stale", changedDiskBuildId(exec, file) === null);
       rmSync(file, { force: true });
       check("4: missing build-info is unknown, not stale", changedDiskBuildId(exec, file) === null);
-    }
-
-    // ---- 3. 登记表坏了：warn 一句，服务照起 ----
-    {
-      const warnings: string[] = [];
-      // 把库路径指到一个目录上：打不开，也就登记不了。
-      const record = registerMcpProcess(dir, (m) => { warnings.push(m); });
-      check("3: 打不开库时 warn 一句", warnings.length === 1, warnings.join(" / "));
-      check("3: warn 说清是没登记，不是服务失败",
-        warnings[0]!.includes("unrecorded"), warnings[0]);
-      record.end();
-      check("3: 空句柄的 end() 不抛", true);
     }
   } finally {
     try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* best effort */ }

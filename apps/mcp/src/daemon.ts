@@ -12,7 +12,7 @@ import { hostname } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import type { Express } from "express";
 import { pendingLateSettlements, pendingMemoryWrites, type CompositionResult } from "@anysearch-cli/kernel";
-import { buildId, ensureMcpNeutralDir, readBuildInfo, registerTeardown, runTeardown, type BuildInfo, type TaskRegistry } from "@anysearch-cli/store";
+import { buildId, ensureMcpNeutralDir, registerTeardown, runTeardown, type BuildInfo, type TaskRegistry } from "@anysearch-cli/store";
 import {
   acquireMcpServerLock,
   clearMcpServerRegistry,
@@ -24,7 +24,7 @@ import {
 } from "@anysearch-cli/store/mcp-server-registry";
 import { resolveActiveDomain, resolveMcpDaemonToken } from "@anysearch-cli/store/local-service";
 import { createHttpApp } from "./http.js";
-import { changedDiskBuildId, mcpBuildInfoFile } from "./mcp-process.js";
+import { changedDiskBuildId, mcpBuildInfo, mcpBuildInfoFile } from "./mcp-process.js";
 import { PKG_VERSION } from "./server.js";
 import { redactDiagnostic, writeStderr } from "./stderr.js";
 import type { McpToolState } from "./tool-state.js";
@@ -251,8 +251,9 @@ export async function startDaemon(
   const domain = active.name;
   const startedAt = new Date().toISOString();
   const instanceId = randomUUID();
+  // Design: 启动时读一次执行版本定死 buildLabel，空闲检查时重读同一路径看磁盘 — 进程执行的代码不会变，磁盘文件会随升级被换掉。
   const buildInfoFile = opts.buildInfoFile ?? mcpBuildInfoFile();
-  const buildInfo: BuildInfo | null = readBuildInfo(buildInfoFile);
+  const buildInfo: BuildInfo | null = mcpBuildInfo(buildInfoFile);
   const buildLabel = buildInfo ? buildId(buildInfo) : null;
   const auth = resolveMcpDaemonToken(env);
   if (auth.generated && auth.path) {
