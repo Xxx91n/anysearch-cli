@@ -13,7 +13,6 @@ ans-mcp                                            # stdio transport (default)
 ans-mcp --transport http --port 3001               # Streamable HTTP (standalone)
 ans-mcp --transport http --daemon                  # shared daemon for the Active Domain
 ans mcp                                            # same process, routed by the product launcher
-ans mcp --transport http --port 3001
 ans mcp --daemon                                   # same shared daemon through the launcher
 ans mcp status                                     # read-only status for the Active Domain
 ```

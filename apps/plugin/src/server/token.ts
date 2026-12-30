@@ -1,7 +1,8 @@
-// Server token and address discovery are shared with the MCP recall fallback,
-// so the implementation lives in @anysearch-cli/store/local-service (node
-// builtins only, safe for the hook bundles). This module keeps the plugin-side
-// import path stable.
+// Server token, address discovery and MCP daemon discovery are shared with
+// the MCP recall fallback, so the implementation lives in
+// @anysearch-cli/store/local-service and /mcp-server-registry (node builtins
+// only, safe for the hook bundles). This module keeps the plugin-side import
+// path stable.
 export {
   DEFAULT_SERVER_URL,
   serverTokenPath,
