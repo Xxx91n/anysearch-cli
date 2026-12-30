@@ -850,3 +850,29 @@ test("bridge reuses an already-running healthy daemon instead of starting anothe
     await stopDaemon(daemon.child);
   }
 });
+
+test("bridge exits 0 promptly when stdout closes (EPIPE)", { timeout: 30000 }, async (t) => {
+  const home = tempDir(t, "ans-bridge-epipe-");
+  const project = tempProject(t, "epipe");
+  const dbPath = join(home.dir, "ans.db");
+  const token = "bridge-epipe-token";
+  const fake = await startFakeDaemon(token);
+  t.after(() => fake.close());
+  writeToken(home.dir, token);
+  writeDiscovery(home.dir, { url: fake.url, pid: process.pid, instanceId: fake.instanceId });
+  const env = sandboxEnv(home.dir, dbPath);
+  replaceProcessEnv(t, env);
+  const bridge = spawnBridge(env, project);
+  t.after(() => bridge.kill());
+  try {
+    await handshake(bridge, LEGACY);
+    bridge.child.stdout.destroy();
+    bridge.sendRaw(JSON.stringify({ jsonrpc: "2.0", id: 999, method: "tools/list" }) + "\n");
+    const started = Date.now();
+    const code = await bridge.waitExit(5000);
+    assert.equal(code, 0, "EPIPE exits 0: " + bridge.stderr());
+    assert.equal(Date.now() - started < 3000, true, "EPIPE exits without waiting for drain");
+  } finally {
+    bridge.kill();
+  }
+});

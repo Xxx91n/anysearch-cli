@@ -315,8 +315,7 @@ export async function runBridge(): Promise<void> {
   // beyond stdin EOF and SIGINT/SIGTERM.
   process.stdout.on("error", (error: NodeJS.ErrnoException) => {
     if (error.code !== "EPIPE") warn("stdout error: " + errorText(error));
-    if (error.code === "EPIPE") leaveNow(0);
-    else process.exit(1);
+    process.exit(error.code === "EPIPE" ? 0 : 1);
   });
 
   function leaveNow(code: number): void {

@@ -8,8 +8,9 @@ import { isWithinRoot } from "./repo-path.mjs";
 
 const SOURCE_EXTS = /\.(ts|mts|cts|js|mjs|cjs)$/;
 const WRITE_CALL = /process\s*\.\s*stdout\s*\.\s*write\s*\(/g;
-// The bridge writes one shape: JSON.stringify(frame) + "\n" with any callback.
-// Inline object literals must start with jsonrpc so debug JSON lines fail.
+// The bridge writes the one allowed shape: JSON.stringify(frame) + "\n" with
+// an optional callback. Inline object literals must start with jsonrpc and
+// stay single-level so debug JSON lines fail.
 const FRAME_WRITE = /process\s*\.\s*stdout\s*\.\s*write\s*\(\s*JSON\s*\.\s*stringify\s*\(\s*(?:[^{}"'`]*?|\{\s*["']?jsonrpc["']?\s*:[^{}]*?\})\s*\)\s*\+\s*["'`]\\n["'`]\s*(?:,|\))/g;
 const FORBIDDEN = [
   [/\bconsole\s*\.[A-Za-z_$][\w$]*/g, "console write"],
