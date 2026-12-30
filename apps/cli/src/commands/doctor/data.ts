@@ -363,7 +363,7 @@ async function pluginServiceRow(ctx: DataContext): Promise<DiagEntry> {
       name: "常驻插件服务",
       state: "unconfigured",
       mode: "offline",
-      detail: "有安装令牌，但没有已发布地址（注册表里没有可用记录：没有、坏了、不是本机或进程已不在）；需要时手动启动 ans-plugin-server",
+      detail: "有安装令牌，但没有已发布地址；需要时手动启动 ans-plugin-server",
     };
   }
   if (!ctx.live) {

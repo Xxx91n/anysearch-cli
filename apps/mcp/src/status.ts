@@ -83,7 +83,7 @@ async function probeHealth(entry: McpServerRegistryEntry, env: NodeJS.ProcessEnv
   if (probe.kind === "unauthorized") {
     return {
       ok: false,
-      reason: "HTTP 401：令牌被拒（确认 status 和 daemon 的 ANS_MCP_KEY / ANS_SERVER_TOKEN / 安装令牌一致）",
+      reason: "HTTP 401：令牌被拒（daemon 用了 ANS_MCP_KEY 时，status 也要用同一个值）",
     };
   }
   if (probe.kind === "http") {
@@ -184,7 +184,7 @@ function readRegistryRows(dbPath: string): RegistryReadResult {
 export async function collectMcpStatus(env: NodeJS.ProcessEnv = process.env): Promise<McpStatusReport> {
   const active = resolveActiveDomain(env);
   const domain = tryDomainName(active.name);
-  const domainError = domain === null ? "领域名不合法：" + DOMAIN_NAME_RULE : null;
+  const domainError = domain === null ? "领域名不合法（" + DOMAIN_NAME_RULE + "）" : null;
   const discoveryPath = domain === null ? null : ansMcpServerRegistryPath(env, domain);
   const discoveryPresent = discoveryPath !== null && existsSync(discoveryPath);
   const discovery = domain === null ? null : readMcpServerRegistry(env, domain);
@@ -203,7 +203,7 @@ export async function collectMcpStatus(env: NodeJS.ProcessEnv = process.env): Pr
     dbPath,
     dbPresent: domain !== null && dbPath !== ":memory:" && existsSync(dbPath),
     dbError: registry.error,
-    dbUnread: domain === null && registry.error === null,
+    dbUnread: domain === null,
     processes: registry.processes,
     tasks: registry.tasks,
     gate: registry.gate,
