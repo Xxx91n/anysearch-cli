@@ -183,6 +183,8 @@ interface McpChannel { version: string }
 interface ChannelSlot {
   promise: Promise<McpChannel | null>;
   settled: boolean;
+  waiters: number;
+  controller: AbortController;
 }
 /** One MCP initialize/initialized handshake per (base,token); cleared on failure. */
 const channels = new Map<string, ChannelSlot>();
@@ -192,16 +194,23 @@ function channelKey(base: string, token: string): string {
   return JSON.stringify([base, token]);
 }
 
-async function mcpHandshake(base: string, token: string): Promise<McpChannel | null> {
+async function mcpHandshake(base: string, token: string, signal: AbortSignal): Promise<McpChannel | null> {
+  if (signal.aborted) return null;
+  let status: number | undefined;
   const init = await callServer(base + '/mcp', token, {
     jsonrpc: '2.0', id: ++rpcSeq, method: 'initialize',
     params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'anysearch-dsh-plugin', version: PKG_VERSION } },
-  }, { headers: { Accept: MCP_ACCEPT }, timeoutMs: 15_000 });
+  }, { headers: { Accept: MCP_ACCEPT }, timeoutMs: 15_000, signal, onHttpStatus: (code) => { status = code; } });
+  if (signal.aborted) return null;
+  if (status === 401 || status === 403) throw new Error('ans-mcp auth rejected at ' + base + ' (HTTP ' + status + ')');
   const negotiated = (init?.result as { protocolVersion?: unknown } | undefined)?.protocolVersion;
   if (typeof negotiated !== 'string' || negotiated.length === 0) return null;
+  status = undefined;
   const ack = await callServer(base + '/mcp', token, {
     jsonrpc: '2.0', method: 'notifications/initialized',
-  }, { headers: { Accept: MCP_ACCEPT, 'MCP-Protocol-Version': negotiated }, timeoutMs: 15_000 });
+  }, { headers: { Accept: MCP_ACCEPT, 'MCP-Protocol-Version': negotiated }, timeoutMs: 15_000, signal, onHttpStatus: (code) => { status = code; } });
+  if (signal.aborted) return null;
+  if (status === 401 || status === 403) throw new Error('ans-mcp auth rejected at ' + base + ' (HTTP ' + status + ')');
   if (ack === null) return null;
   return { version: negotiated };
 }
@@ -216,8 +225,8 @@ function mcpChannel(base: string, token: string): Promise<McpChannel | null> {
   }
   // Design: a failed handshake is not cached — null would block later calls;
   // the next call retries instead.
-  const slot = { settled: false } as ChannelSlot;
-  slot.promise = mcpHandshake(base, token).then(
+  const slot = { settled: false, waiters: 0, controller: new AbortController() } as ChannelSlot;
+  slot.promise = mcpHandshake(base, token, slot.controller.signal).then(
     (ch) => {
       slot.settled = true;
       if (!ch && channels.get(key) === slot) channels.delete(key);
@@ -238,6 +247,23 @@ function mcpChannel(base: string, token: string): Promise<McpChannel | null> {
     }
   }
   return slot.promise;
+}
+
+async function awaitMcpChannel(base: string, token: string, signal: AbortSignal, wire: KernelToolName): Promise<McpChannel | null> {
+  const key = channelKey(base, token);
+  const promise = mcpChannel(base, token);
+  const slot = channels.get(key);
+  if (!slot) return waitWithAbort(promise, signal, wire);
+  slot.waiters++;
+  try {
+    return await waitWithAbort(promise, signal, wire);
+  } finally {
+    slot.waiters--;
+    if (signal.aborted && slot.waiters === 0 && !slot.settled) {
+      slot.controller.abort();
+      if (channels.get(key) === slot) channels.delete(key);
+    }
+  }
 }
 
 /** Design: after a transport failure, re-read discovery and refresh the handshake once in the background for the next call. */
@@ -267,6 +293,8 @@ function waitWithAbort<T>(promise: Promise<T>, signal: AbortSignal, wire: Kernel
   });
 }
 
+interface AnsToolResult { content: ContentBlock[]; taskId?: string }
+
 /**
  * execute body: MCP tools/call through the shared callServer contract
  * (Bearer + propagation trio). Reachable-but-erroring calls materialize as
@@ -282,68 +310,78 @@ function waitWithAbort<T>(promise: Promise<T>, signal: AbortSignal, wire: Kernel
  * project-index write. A host that does not know the id simply forwards none;
  * the service records "no link" instead of inventing one.
  */
-async function callAnsTool(wire: KernelToolName, args: Record<string, unknown>, exec: ToolRunContext, timeoutMs: number): Promise<{ content: ContentBlock[]; taskId?: string }> {
+async function callAnsToolOnce(wire: KernelToolName, args: Record<string, unknown>, root: string | null, exec: ToolRunContext, timeoutMs: number, allowSessionRetry: true): Promise<AnsToolResult | null>;
+async function callAnsToolOnce(wire: KernelToolName, args: Record<string, unknown>, root: string | null, exec: ToolRunContext, timeoutMs: number, allowSessionRetry: false): Promise<AnsToolResult>;
+async function callAnsToolOnce(wire: KernelToolName, args: Record<string, unknown>, root: string | null, exec: ToolRunContext, timeoutMs: number, allowSessionRetry: boolean): Promise<AnsToolResult | null> {
+  if (exec.signal.aborted) throw abortError(wire);
+  const base = resolveMcpBaseUrl();
+  const token = resolveMcpBearer();
+  const key = channelKey(base, token);
+  const ch = await awaitMcpChannel(base, token, exec.signal, wire);
+  if (exec.signal.aborted) throw abortError(wire);
+  if (!ch) {
+    throw new Error('ans-mcp unavailable at ' + base + ': MCP initialize handshake failed (endpoint down)');
+  }
+  let httpStatus: number | undefined;
+  const resp = await callServer(base + '/mcp', token, {
+    jsonrpc: '2.0', id: ++rpcSeq, method: 'tools/call',
+    params: { name: wire, arguments: args },
+  }, {
+    sessionId: sessionIdOf(exec.agent),
+    headers: {
+      Accept: MCP_ACCEPT,
+      'MCP-Protocol-Version': ch.version,
+      // Percent-encode: HTTP header values are ByteString-only, so a raw
+      // non-ASCII project root would make fetch throw and collapse the call.
+      ...(root === null ? {} : { [ANS_PROJECT_HEADER]: encodeProjectHeader(root) }),
+    },
+    timeoutMs,
+    signal: exec.signal,
+    onHttpStatus: (status) => { httpStatus = status; },
+  });
+  if (exec.signal.aborted) throw abortError(wire);
+  if (resp === null) {
+    if (httpStatus === 401 || httpStatus === 403) {
+      throw new Error('ans-mcp tools/call ' + wire + ' failed at ' + base + ': HTTP ' + httpStatus + ' (auth rejected)');
+    }
+    // Design: after a transport failure, refresh discovery and the handshake
+    // once in the background without replaying the request — ans_chat can
+    // have side effects, so only the next call retries.
+    channels.delete(key);
+    rehandshakeAfterTransportFailure();
+    throw new Error('ans-mcp tools/call ' + wire + ' failed at ' + base + ': transport error');
+  }
+  const rpcError = resp.error as { code?: number; message?: string } | undefined;
+  if (rpcError) {
+    // session/not-initialized errors re-handshake once; other RPC errors surface.
+    if ((rpcError.code === -32001 || rpcError.code === -32600) && allowSessionRetry) {
+      channels.delete(key);
+      return null;
+    }
+    throw new Error('ans-mcp tools/call ' + wire + ': ' + (rpcError.message ?? 'rpc error'));
+  }
+  const result = resp.result as { content?: ContentBlock[]; isError?: boolean; structuredContent?: Record<string, unknown> } | undefined;
+  if (result?.isError) {
+    const text = (result.content ?? []).map((b) => (b as { text?: string }).text ?? '').filter(Boolean).join('\n');
+    throw new Error(text || 'ans tool ' + wire + ' failed upstream');
+  }
+  // #307: keep the MCP task id for the post-work attribution. It rides the
+  // tool value, so the model-facing content is unchanged.
+  const taskId = (result?.structuredContent?.closeout as { taskId?: unknown } | undefined)?.taskId;
+  return {
+    content: result?.content ?? [],
+    ...(typeof taskId === 'string' && taskId.length > 0 ? { taskId } : {}),
+  };
+}
+
+async function callAnsTool(wire: KernelToolName, args: Record<string, unknown>, exec: ToolRunContext, timeoutMs: number): Promise<AnsToolResult> {
   // The host's workspace rides the x-ans-project header, percent-encoded; when
   // the project root is unknown (null) no header is sent. A projectPaths the
   // model chose itself is sent through untouched.
   const root = projectRoot();
-  for (let attempt = 0; ; attempt++) {
-    if (exec.signal.aborted) throw abortError(wire);
-    const base = resolveMcpBaseUrl();
-    const token = resolveMcpBearer();
-    const key = channelKey(base, token);
-    const ch = await waitWithAbort(mcpChannel(base, token), exec.signal, wire);
-    if (exec.signal.aborted) throw abortError(wire);
-    if (!ch) {
-      throw new Error('ans-mcp unavailable at ' + base + ': MCP initialize handshake failed (endpoint down or auth rejected)');
-    }
-    const resp = await callServer(base + '/mcp', token, {
-      jsonrpc: '2.0', id: ++rpcSeq, method: 'tools/call',
-      params: { name: wire, arguments: args },
-    }, {
-      sessionId: sessionIdOf(exec.agent),
-      headers: {
-        Accept: MCP_ACCEPT,
-        'MCP-Protocol-Version': ch.version,
-        // Percent-encode: HTTP header values are ByteString-only, so a raw
-        // non-ASCII project root would make fetch throw and collapse the call.
-        ...(root === null ? {} : { [ANS_PROJECT_HEADER]: encodeProjectHeader(root) }),
-      },
-      timeoutMs,
-      signal: exec.signal,
-    });
-    if (exec.signal.aborted) throw abortError(wire);
-    if (resp === null) {
-      // Design: after a transport failure, refresh discovery and the handshake
-      // once in the background without replaying the request — ans_chat can
-      // have side effects, so only the next call retries.
-      channels.delete(key);
-      rehandshakeAfterTransportFailure();
-      throw new Error('ans-mcp tools/call ' + wire + ' failed at ' + base + ': transport error');
-    }
-    const rpcError = resp.error as { code?: number; message?: string } | undefined;
-    if (rpcError) {
-      // session/not-initialized errors re-handshake once; other RPC errors surface.
-      if ((rpcError.code === -32001 || rpcError.code === -32600) && attempt === 0) {
-        channels.delete(key);
-        continue;
-      }
-      throw new Error('ans-mcp tools/call ' + wire + ': ' + (rpcError.message ?? 'rpc error'));
-    }
-    const result = resp.result as { content?: ContentBlock[]; isError?: boolean; structuredContent?: Record<string, unknown> } | undefined;
-    if (result?.isError) {
-      const text = (result.content ?? []).map((b) => (b as { text?: string }).text ?? '').filter(Boolean).join('\n');
-      throw new Error(text || 'ans tool ' + wire + ' failed upstream');
-    }
-    if (exec.signal.aborted) throw abortError(wire);
-    // #307: keep the MCP task id for the post-work attribution. It rides the
-    // tool value, so the model-facing content is unchanged.
-    const taskId = (result?.structuredContent?.closeout as { taskId?: unknown } | undefined)?.taskId;
-    return {
-      content: result?.content ?? [],
-      ...(typeof taskId === 'string' && taskId.length > 0 ? { taskId } : {}),
-    };
-  }
+  const first = await callAnsToolOnce(wire, args, root, exec, timeoutMs, true);
+  if (first !== null) return first;
+  return callAnsToolOnce(wire, args, root, exec, timeoutMs, false);
 }
 
 export function apply(ctx: Context): void {

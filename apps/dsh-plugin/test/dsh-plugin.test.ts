@@ -509,7 +509,7 @@ test('native execute (#1131): server unreachable returns a clear error, not empt
     assert.ok(def, 'ans_recall_memory not registered');
     await assert.rejects(
       () => def!.execute({ query: 'x' }, execCtx()),
-      /ans-mcp unavailable at http:\/\/127\.0\.0\.1:1: MCP initialize handshake failed \(endpoint down or auth rejected\)/,
+      /ans-mcp unavailable at http:\/\/127\.0\.0\.1:1: MCP initialize handshake failed \(endpoint down\)/,
     );
   } finally { delete process.env.ANS_MCP_URL; }
 });
@@ -920,6 +920,72 @@ test('native execute (#1131): an aborted call reports abort and does not re-hand
   } finally {
     srv.close();
     delete process.env.ANS_MCP_URL;
+  }
+});
+
+test('native execute (#1131): auth rejections are reported separately and do not rebuild the handshake', async () => {
+  let mode: 'handshake' | 'tools' = 'handshake';
+  const { url, srv, reqs } = await fakeAnsServer(({ url, body }) => {
+    if (url !== '/mcp') return { status: 404 };
+    if (mode === 'handshake') return { status: 401, body: { error: 'unauthorized' } };
+    const rpc = JSON.parse(body) as { method?: string; id?: unknown };
+    if (rpc.method === 'initialize') return { status: 200, body: { jsonrpc: '2.0', id: rpc.id, result: { protocolVersion: '2025-11-25', capabilities: {}, serverInfo: { name: 'fake', version: '0' } } } };
+    if (rpc.method === 'notifications/initialized') return { status: 202, body: {} };
+    if (rpc.method === 'tools/call') return { status: 403, body: { error: 'forbidden' } };
+    return { status: 400 };
+  });
+  process.env.ANS_MCP_URL = url;
+  try {
+    const ctx = mockCtx();
+    apply(ctx as unknown as Context);
+    const def = ctx.tools.get('ans_search_web') as { execute(a: unknown, e: unknown): Promise<unknown> } | undefined;
+    assert.ok(def, 'ans_search_web not registered');
+    await assert.rejects(() => def!.execute({ query: 'q' }, execCtx()), /ans-mcp auth rejected at .*HTTP 401/);
+    assert.equal(reqs.filter((r) => r.body.includes('"initialize"')).length, 1);
+
+    mode = 'tools';
+    await assert.rejects(() => def!.execute({ query: 'q' }, execCtx()), /HTTP 403 \(auth rejected\)/);
+    assert.equal(reqs.filter((r) => r.body.includes('"initialize"')).length, 2, 'the failed handshake was retried by the next call');
+  } finally {
+    srv.close();
+    delete process.env.ANS_MCP_URL;
+  }
+});
+
+test('native execute (#1131): handshake cache keeps 8 LRU entries', async () => {
+  const { url, srv, reqs } = await fakeAnsServer(({ url, body }) => {
+    if (!url.endsWith('/mcp')) return { status: 404 };
+    const rpc = JSON.parse(body) as { method?: string; id?: unknown };
+    if (rpc.method === 'initialize') return { status: 200, body: { jsonrpc: '2.0', id: rpc.id, result: { protocolVersion: '2025-11-25', capabilities: {}, serverInfo: { name: 'fake', version: '0' } } } };
+    if (rpc.method === 'notifications/initialized') return { status: 202, body: {} };
+    if (rpc.method === 'tools/call') return { status: 200, body: { jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text: 'ok' }], isError: false } } };
+    return { status: 400 };
+  });
+  const saved = saveEnv(['ANS_MCP_URL']);
+  try {
+    const ctx = mockCtx();
+    apply(ctx as unknown as Context);
+    const def = ctx.tools.get('ans_search_web') as { execute(a: unknown, e: unknown): Promise<unknown> } | undefined;
+    assert.ok(def, 'ans_search_web not registered');
+    const call = async (path: string): Promise<void> => {
+      process.env.ANS_MCP_URL = url + path;
+      await def!.execute({ query: 'q' }, execCtx());
+    };
+    const initCount = (): number => reqs.filter((r) => r.body.includes('"initialize"')).length;
+
+    for (let i = 0; i < 8; i++) await call('/e' + i);
+    assert.equal(initCount(), 8);
+    await call('/e0');
+    assert.equal(initCount(), 8, 'a cached endpoint reuses its handshake and moves to the end');
+    await call('/e8');
+    assert.equal(initCount(), 9);
+    await call('/e0');
+    assert.equal(initCount(), 9, 'the touched endpoint survived the eviction');
+    await call('/e1');
+    assert.equal(initCount(), 10, 'the least recently used endpoint was evicted');
+  } finally {
+    srv.close();
+    restoreEnv(saved);
   }
 });
 

@@ -65,6 +65,8 @@ export async function callServer(
     timeoutMs?: number;
     /** Caller cancellation forwarded into the fetch signal. */
     signal?: AbortSignal;
+    /** Called with the HTTP status when the response is not 2xx (still returns null). */
+    onHttpStatus?: (status: number) => void;
   },
 ): Promise<Record<string, unknown> | null> {
   // single narrow IPC channel to the long-running plugin server.
@@ -83,7 +85,10 @@ export async function callServer(
       body: JSON.stringify(payload),
       signal: opts?.signal ? AbortSignal.any([timeout, opts.signal]) : timeout,
     });
-    if (!response.ok) return null;
+    if (!response.ok) {
+      opts?.onHttpStatus?.(response.status);
+      return null;
+    }
     // bodyless 2xx (e.g. MCP notifications/initialized 202) yields {} —
     // the JSON.parse throw used to collapse that success into null.
     const text = await response.text();
