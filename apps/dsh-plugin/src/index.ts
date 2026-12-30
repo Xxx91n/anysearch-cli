@@ -158,8 +158,10 @@ const MCP_ACCEPT = 'application/json, text/event-stream';
 /**
  * Resolve the MCP endpoint at call time: `ANS_MCP_URL` > the active domain's
  * live discovery record (`~/.ans/mcp/<domain>.json`, pid alive) > default
- * 3001. Read every call so a daemon restart or `ans domain` switch needs no
- * plugin reload.
+ * 3001.
+ *
+ * Design: resolve on every call instead of caching at load — a daemon restart
+ * or `ans domain` switch must not need a dsh plugin reload.
  */
 export function resolveMcpBaseUrl(env: NodeJS.ProcessEnv = process.env): string {
   const explicit = env.ANS_MCP_URL?.trim();
@@ -175,6 +177,10 @@ export function resolveMcpBaseUrl(env: NodeJS.ProcessEnv = process.env): string 
  * `~/.ans/server-token`. Read-only: the plugin never creates a token file. A
  * non-empty `ANS_MCP_KEY` strictly overrides the install token; blank counts
  * as unset (same rule as the daemon).
+ *
+ * Design: read-only token resolution with strict ANS_MCP_KEY precedence — a
+ * client must never mint the install token, and the daemon rejects the shared
+ * token when ANS_MCP_KEY is set.
  */
 export function resolveMcpBearer(env: NodeJS.ProcessEnv = process.env): string {
   const key = env.ANS_MCP_KEY?.trim();
@@ -205,8 +211,8 @@ function mcpChannel(base: string, token: string): Promise<McpChannel | null> {
   const key = base + '|' + token;
   let p = channels.get(key);
   if (!p) {
-    // Never cache a failed handshake: a null result or rejection clears the
-    // entry so the next call tries again instead of staying broken forever.
+    // Design: never cache a failed handshake — caching null would wedge every
+    // later tool call for the process lifetime; the next call retries instead.
     let pending: Promise<McpChannel | null>;
     pending = mcpHandshake(base, token).then(
       (ch) => {
@@ -280,9 +286,10 @@ async function callAnsTool(wire: KernelToolName, args: Record<string, unknown>, 
       signal: exec.signal,
     });
     if (resp === null) {
-      // Transport failure (or non-2xx): never replay the request. Re-read
-      // discovery and refresh the handshake once so the next call can recover,
-      // then surface a clear error.
+      // Design: a transport failure re-reads discovery and refreshes the
+      // handshake once, but never replays the request — ans_chat and other
+      // tools can have side effects, so this call fails clearly and only the
+      // next call retries against the refreshed endpoint.
       channels.delete(key);
       await rehandshakeAfterTransportFailure();
       throw new Error('ans-mcp tools/call ' + wire + ' failed at ' + base + ': transport error');
