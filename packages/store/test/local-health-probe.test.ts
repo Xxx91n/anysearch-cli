@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
-import { probeLocalHealth } from "../src/local-service.js";
+import { probeLocalHealth, readMcpDaemonToken } from "../src/local-service.js";
 
 test("probeLocalHealth refuses non-loopback URLs without sending the token", async () => {
   const started = Date.now();
@@ -52,10 +55,41 @@ test("probeLocalHealth classifies 401, 403, non-2xx, healthy and malformed bodie
     reply = { status: 200, body: JSON.stringify({ status: "starting" }) };
     result = await probeLocalHealth(url, "token", 1000);
     assert.equal(result.kind, "not_ok");
+
+    reply = { status: 200, body: JSON.stringify({ status: "ok" }) };
+    result = await probeLocalHealth(url, "token", 0);
+    assert.equal(result.kind, "ok", "invalid timeout falls back to the default instead of throwing");
+    result = await probeLocalHealth(url, "token", Number.NaN);
+    assert.equal(result.kind, "ok");
   } finally {
     const closed = Promise.withResolvers<void>();
     server.close(() => closed.resolve());
     await closed.promise;
+  }
+});
+
+test("readMcpDaemonToken follows daemon priority without creating a token file", () => {
+  const home = mkdtempSync(join(tmpdir(), "ans-daemon-token-"));
+  try {
+    const tokenPath = join(home, ".ans", "server-token");
+    assert.equal(readMcpDaemonToken({ HOME: home, USERPROFILE: home }), null);
+    assert.equal(existsSync(tokenPath), false, "missing token file must not be created");
+
+    mkdirSync(join(home, ".ans"), { recursive: true });
+    writeFileSync(tokenPath, "file-token\n", "utf8");
+    assert.equal(readMcpDaemonToken({ HOME: home, USERPROFILE: home }), "file-token");
+    assert.equal(
+      readMcpDaemonToken({ HOME: home, USERPROFILE: home, ANS_SERVER_TOKEN: "server-token" }),
+      "server-token",
+    );
+    assert.equal(
+      readMcpDaemonToken({
+        HOME: home, USERPROFILE: home, ANS_SERVER_TOKEN: "server-token", ANS_MCP_KEY: "mcp-key",
+      }),
+      "mcp-key",
+    );
+  } finally {
+    rmSync(home, { recursive: true, force: true });
   }
 });
 

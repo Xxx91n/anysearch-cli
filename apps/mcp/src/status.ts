@@ -1,6 +1,7 @@
 // ans mcp status：打印当前领域的发现文件、daemon /health、进程/任务登记、升级准入和暂停记录。
 import { existsSync } from "node:fs";
 import {
+  DOMAIN_NAME_RULE,
   errorText,
   openTaskRegistryReadonly,
   tryDomainName,
@@ -80,7 +81,10 @@ async function probeHealth(entry: McpServerRegistryEntry, env: NodeJS.ProcessEnv
     return { ok: false, reason: "连不上：" + probe.message.slice(0, 160) };
   }
   if (probe.kind === "unauthorized") {
-    return { ok: false, reason: "HTTP 401：令牌被拒（确认和 daemon 的 ANS_MCP_KEY / 安装令牌一致）" };
+    return {
+      ok: false,
+      reason: "HTTP 401：令牌被拒（确认 status 和 daemon 的 ANS_MCP_KEY / ANS_SERVER_TOKEN / 安装令牌一致）",
+    };
   }
   if (probe.kind === "http") {
     return { ok: false, reason: "HTTP " + probe.status };
@@ -180,7 +184,7 @@ function readRegistryRows(dbPath: string): RegistryReadResult {
 export async function collectMcpStatus(env: NodeJS.ProcessEnv = process.env): Promise<McpStatusReport> {
   const active = resolveActiveDomain(env);
   const domain = tryDomainName(active.name);
-  const domainError = domain === null ? "领域名不合法（不能为空、. 或 ..，也不能带 /、\\ 或空字符）" : null;
+  const domainError = domain === null ? "领域名不合法：" + DOMAIN_NAME_RULE : null;
   const discoveryPath = domain === null ? null : ansMcpServerRegistryPath(env, domain);
   const discoveryPresent = discoveryPath !== null && existsSync(discoveryPath);
   const discovery = domain === null ? null : readMcpServerRegistry(env, domain);
@@ -197,9 +201,9 @@ export async function collectMcpStatus(env: NodeJS.ProcessEnv = process.env): Pr
     discovery,
     health,
     dbPath,
-    dbPresent: dbPath !== ":memory:" && existsSync(dbPath),
+    dbPresent: domain !== null && dbPath !== ":memory:" && existsSync(dbPath),
     dbError: registry.error,
-    dbUnread: domain === null,
+    dbUnread: domain === null && registry.error === null,
     processes: registry.processes,
     tasks: registry.tasks,
     gate: registry.gate,
@@ -250,13 +254,13 @@ export function formatMcpStatus(report: McpStatusReport): string {
       lines.push("/health：" + (health ? health.reason : "没探"));
     }
   }
-  if (report.dbUnread) {
-    lines.push("进程登记库：没读（领域名不合法）");
-  } else if (report.dbError) {
+  if (report.dbError) {
     lines.push("进程登记库读不了：" + report.dbError + "（" + report.dbPath + "）");
     lines.push("entry=mcp 进程行：没读（库读不了）");
     lines.push("未收尾的 mcp.* 任务：没读（库读不了）");
     lines.push("升级准入：没读（库读不了）");
+  } else if (report.dbUnread) {
+    lines.push("进程登记库：没读（领域名不合法）");
   } else {
     if (!report.dbPresent) {
       lines.push("进程登记库：" + report.dbPath + "（还没有；没有进程行和任务行可读）");

@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import Database from "better-sqlite3";
 import { openTaskRegistry, openTaskRegistryReadonly } from "../src/task-registry.js";
 
 test("openTaskRegistryReadonly reads processes, tasks and gate without writing", () => {
@@ -32,6 +33,27 @@ test("openTaskRegistryReadonly reads processes, tasks and gate without writing",
       reader.close();
     }
     assert.throws(() => openTaskRegistryReadonly(join(dir, "missing.db")));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("openTaskRegistryReadonly reports missing tables and missing columns by name", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ans-registry-schema-"));
+  try {
+    const emptyPath = join(dir, "empty.db");
+    const empty = new Database(emptyPath);
+    empty.close();
+    assert.throws(() => openTaskRegistryReadonly(emptyPath), /missing table task_records/);
+
+    const oldPath = join(dir, "old.db");
+    const old = new Database(oldPath);
+    old.exec("CREATE TABLE task_records (task_id TEXT)");
+    old.close();
+    assert.throws(
+      () => openTaskRegistryReadonly(oldPath),
+      /task_records missing .*role.*origin.*parent_task_id/,
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

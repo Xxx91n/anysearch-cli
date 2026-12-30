@@ -27,7 +27,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { openDatabase, tableHasColumns } from "./db";
+import { openDatabase } from "./db";
 import { beginInit, endInit, execDdlAtomically, isDuplicateColumnError, withInitBusyRetry } from "./sqlite-init";
 import { pidIsAlive } from "./process-liveness";
 import { SCHEMA_SQL } from "./schema-content";
@@ -839,17 +839,19 @@ export function openTaskRegistryReadonly(dbPath: string, opts: TaskRegistryOptio
   const db = openDatabase(dbPath, { readonly: true, fileMustExist: true, timeout: 1000 });
   try {
     const required: Array<[string, string[]]> = [
-      ["task_records", ["task_id", "kind", "entry", "owner_pid", "owner_host", "started_at", "ended_at", "dismissed_at"]],
-      ["process_records", ["pid", "owner_host", "entry", "build", "started_at", "ended_at"]],
+      ["task_records", [
+        "task_id", "kind", "role", "entry", "owner_pid", "owner_host", "session_id", "origin",
+        "parent_task_id", "started_at", "ended_at", "exit_code", "dismissed_at", "dismissed_reason",
+      ]],
+      ["process_records", ["id", "pid", "owner_host", "entry", "build", "started_at", "ended_at"]],
       ["upgrade_gate", ["gate_id", "opened_at", "opened_by_pid", "opened_by_host", "note"]],
     ];
     for (const [table, columns] of required) {
-      if (tableHasColumns(db, table, columns)) continue;
-      const present = new Set(
-        (db.prepare("PRAGMA table_info(" + table + ")").all() as Array<{ name: string }>).map((row) => row.name),
-      );
+      const rows = db.prepare("PRAGMA table_info(" + table + ")").all() as Array<{ name: string }>;
+      if (rows.length === 0) throw new Error("old registry schema: missing table " + table);
+      const present = new Set(rows.map((row) => row.name));
       const missing = columns.filter((column) => !present.has(column));
-      throw new Error("old registry schema: " + table + " missing " + (missing.length ? missing.join(", ") : "table"));
+      if (missing.length > 0) throw new Error("old registry schema: " + table + " missing " + missing.join(", "));
     }
     return new TaskRegistry(db, { ...opts, ownsConnection: true });
   } catch (error) {

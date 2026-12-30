@@ -460,11 +460,11 @@ async function main() {
     HOME: ansHome,
     USERPROFILE: ansHome,
     ANS_SERVER_REGISTRY: join(ansHome, "server.json"),
+    ANS_SERVER_TOKEN: token,
   };
   const dshEnv = {
     DSH_HOME: dshHome,
     ...ansHomeEnv,
-    ANS_SERVER_TOKEN: token,
     ANS_SERVER_URL: "",
     ANS_MCP_URL: "",
     ANS_DOMAINS_DIR: domains,
@@ -520,7 +520,6 @@ async function main() {
     cwd: temp,
     env: {
       ...ansHomeEnv,
-      ANS_SERVER_TOKEN: token,
       ANS_SERVER_PORT: String(policyPort),
       ANS_PROJECT_DB: join(ansHome, "project-index.db"),
       ANS_DB_PATH: join(ansHome, DB_FILENAME),

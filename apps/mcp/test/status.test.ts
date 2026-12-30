@@ -245,6 +245,13 @@ test("ans mcp status keeps reporting when ANS_DOMAIN is not a legal domain name"
     assert.match(out, /暂停记录：无/);
     assert.equal(existsSync(dbPath), false);
     assert.equal(existsSync(join(home, ".ans", "server-token")), false);
+
+    const report = await collectMcpStatus(sandboxEnv(home, { ANS_DB_PATH: dbPath, ANS_DOMAIN: "a/b" }));
+    assert.equal(report.dbUnread, true);
+    assert.equal(report.dbError, null);
+    assert.deepEqual(report.processes, []);
+    assert.deepEqual(report.tasks, []);
+    assert.equal(report.gate, null);
   } finally {
     cleanup();
   }

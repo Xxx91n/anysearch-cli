@@ -1,6 +1,6 @@
 // 数据层：库路径、库布局、迁移前备份、正文块与记忆向量的积压、用户根的访问保护、常驻插件服务。
 // 库路径和迁移状态各包一个 try，抛了只让对应那一行记未检查；这一层只读，不跑子进程、不迁移、不写文件。
-// 权限记录来自 repair.ts 并随 ctx 传进来；常驻插件服务行 --live 才探 /health。
+// 权限记录来自 repair.ts；常驻插件服务行 --live 才探 /health。
 
 import { existsSync, accessSync, constants } from "node:fs";
 import path from "node:path";
@@ -339,7 +339,6 @@ async function pluginServiceRow(ctx: DataContext): Promise<DiagEntry> {
       detail: "没找到安装令牌；需要项目索引回退时手动启动 ans-plugin-server",
     };
   }
-  // 只认 loopback origin；拒掉时不回显原始 URL（可能带凭据）。
   let explicitUrl: string | null = null;
   let explicitInvalid = false;
   const explicitRaw = ctx.env.ANS_SERVER_URL?.trim();
@@ -364,7 +363,7 @@ async function pluginServiceRow(ctx: DataContext): Promise<DiagEntry> {
       name: "常驻插件服务",
       state: "unconfigured",
       mode: "offline",
-      detail: "有安装令牌，但没有已发布地址（注册表里没有可用记录：地址不是本机或进程已不在）；需要时手动启动 ans-plugin-server",
+      detail: "有安装令牌，但没有已发布地址（注册表里没有可用记录：没有、坏了、不是本机或进程已不在）；需要时手动启动 ans-plugin-server",
     };
   }
   if (!ctx.live) {
@@ -378,7 +377,6 @@ async function pluginServiceRow(ctx: DataContext): Promise<DiagEntry> {
     };
   }
   const url = publishedUrl;
-  // /health 默认 2 秒超时。
   const probe = await probeLocalHealth(url, token);
   const sourceNote = explicitUrl ? "（地址来自 ANS_SERVER_URL）" : "";
   if (probe.kind !== "ok") {
