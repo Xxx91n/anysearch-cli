@@ -4,9 +4,10 @@
  * Thin Cordis bundle: hooks layer + native tool plane . Zero
  * runtime deps; @deepseek-ai/* packages are devDep TYPE-ONLY imports (the
  * compile-time churn alarm — an upstream contract change breaks this build,
- * which is the point). All business logic stays in the anysearch server at
- * 127.0.0.1 over HTTP IPC (fail-open by contract); anysearch capability is
- * re-used from @anysearch-cli/plugin hook modules bundled into lib/index.js
+ * which is the point). All business logic stays in the anysearch server over
+ * HTTP IPC; hooks fail open except the URL policy, and the native tool plane
+ * reports an unavailable MCP endpoint as a clear error. anysearch capability
+ * is re-used from @anysearch-cli/plugin hook modules bundled into lib/index.js
  * at build time.
  *
  * Five hook surfaces:
@@ -19,8 +20,9 @@
  * tools/result → unused (a non-awaited notification is no place for a write)
  * Tool plane:
  * ctx.tools.register → five native ans_* tools; execute = MCP tools/call
- * over the ans-mcp HTTP endpoint (zero business logic); the MCP task id is
- * carried into the tool value so the index write can name its parent (#307)
+ * over the ans-mcp HTTP endpoint (endpoint and bearer resolved per call);
+ * the MCP task id is carried into the tool value so the index write can name
+ * its parent (#307)
  */
 import type { Context } from '@deepseek-ai/cordis';
 import type { Agent, SessionStartSource } from '@deepseek-ai/dsh-agent';
@@ -42,7 +44,11 @@ import { isAnsTool, callServer, unwrapToolResponse, type HookDecision, type Hook
 import { makePreToolUseDecision } from '@anysearch-cli/plugin/hooks/preheat';
 import { makePostToolUseDecision } from '@anysearch-cli/plugin/hooks/distill';
 import { DEFAULT_ROUTING_CARD } from '@anysearch-cli/plugin/hooks/routing-card';
-import { resolveServerToken } from '@anysearch-cli/plugin/hooks/server-token';
+import {
+  readMcpServerRegistry,
+  readServerToken,
+  resolveActiveDomain,
+} from '@anysearch-cli/plugin/hooks/server-token';
 import { resolveHookProject } from '@anysearch-cli/plugin/hooks/project-identity';
 import { indexToProject } from '@anysearch-cli/plugin/hooks/index-entries';
 import { ANS_TOOL_TIMEOUTS } from './tool-timeouts.js';
@@ -145,11 +151,36 @@ const ANS_NATIVE_TOOLS: readonly AnsNativeTool[] = KERNEL_TOOL_NAMES.map((wire) 
   timeoutMs: ANS_TOOL_TIMEOUTS[wire],
 }));
 
-/** ans-mcp HTTP transport base (POST {base}/mcp); `ans mcp --transport http` serves it. */
-const mcpBaseUrl = (): string => process.env.ANS_MCP_URL || 'http://127.0.0.1:3001';
-/** Bearer for the MCP endpoint: ANS_MCP_KEY when the server enforces auth, else the server token. */
-const mcpBearer = (): string => process.env.ANS_MCP_KEY || resolveServerToken().token;
+/** Default ans-mcp HTTP transport base (POST {base}/mcp); `ans-mcp --transport http` serves it. */
+const DEFAULT_MCP_BASE_URL = 'http://127.0.0.1:3001';
 const MCP_ACCEPT = 'application/json, text/event-stream';
+
+/**
+ * Resolve the MCP endpoint at call time: `ANS_MCP_URL` > the active domain's
+ * live discovery record (`~/.ans/mcp/<domain>.json`, pid alive) > default
+ * 3001. Read every call so a daemon restart or `ans domain` switch needs no
+ * plugin reload.
+ */
+export function resolveMcpBaseUrl(env: NodeJS.ProcessEnv = process.env): string {
+  const explicit = env.ANS_MCP_URL?.trim();
+  if (explicit) return explicit.replace(/\/+$/, '');
+  const domain = resolveActiveDomain(env).name;
+  const record = readMcpServerRegistry(env, domain);
+  if (record) return record.url;
+  return DEFAULT_MCP_BASE_URL;
+}
+
+/**
+ * Resolve the Bearer token at call time: `ANS_MCP_KEY` > `ANS_SERVER_TOKEN` >
+ * `~/.ans/server-token`. Read-only: the plugin never creates a token file. A
+ * non-empty `ANS_MCP_KEY` strictly overrides the install token; blank counts
+ * as unset (same rule as the daemon).
+ */
+export function resolveMcpBearer(env: NodeJS.ProcessEnv = process.env): string {
+  const key = env.ANS_MCP_KEY?.trim();
+  if (key) return key;
+  return readServerToken(env) ?? '';
+}
 
 let rpcSeq = 0;
 interface McpChannel { version: string }
@@ -173,15 +204,46 @@ async function mcpHandshake(base: string, token: string): Promise<McpChannel | n
 function mcpChannel(base: string, token: string): Promise<McpChannel | null> {
   const key = base + '|' + token;
   let p = channels.get(key);
-  if (!p) { p = mcpHandshake(base, token); channels.set(key, p); }
+  if (!p) {
+    // Never cache a failed handshake: a null result or rejection clears the
+    // entry so the next call tries again instead of staying broken forever.
+    let pending: Promise<McpChannel | null>;
+    pending = mcpHandshake(base, token).then(
+      (ch) => {
+        if (!ch && channels.get(key) === pending) channels.delete(key);
+        return ch;
+      },
+      (error) => {
+        if (channels.get(key) === pending) channels.delete(key);
+        throw error;
+      },
+    );
+    channels.set(key, pending);
+    p = pending;
+  }
   return p;
+}
+
+/** After a transport failure: re-read discovery and refresh the handshake once for the next call. */
+async function rehandshakeAfterTransportFailure(): Promise<void> {
+  const base = resolveMcpBaseUrl();
+  const token = resolveMcpBearer();
+  channels.delete(base + '|' + token); // force a fresh initialize
+  try {
+    await mcpChannel(base, token);
+  } catch {
+    /* a failed handshake cleared its own cache entry; the next call retries */
+  }
 }
 
 /**
  * execute body: MCP tools/call through the shared callServer contract
- * (Bearer + propagation trio + fail-open). Reachable-but-erroring calls
- * materialize as thrown tool errors; transport failure degrades to the
- * canonical empty value (the AGENTS.md "empty results" contract).
+ * (Bearer + propagation trio). Reachable-but-erroring calls materialize as
+ * thrown tool errors. An unavailable endpoint or a transport failure throws a
+ * clear error instead of silently returning an empty result; after a
+ * transport failure discovery is re-read and the handshake refreshed once for
+ * the next call, but the failed request itself is never replayed (tools such
+ * as ans_chat can have side effects).
  *
  * #307: the MCP side reports its per-call task in `structuredContent.closeout`.
  * It is carried into the tool VALUE (not the model-facing content) so the
@@ -190,16 +252,18 @@ function mcpChannel(base: string, token: string): Promise<McpChannel | null> {
  * the service records "no link" instead of inventing one.
  */
 async function callAnsTool(wire: KernelToolName, args: Record<string, unknown>, exec: ToolRunContext, timeoutMs: number): Promise<{ content: ContentBlock[]; taskId?: string }> {
-  const base = mcpBaseUrl();
-  const token = mcpBearer();
   // The host's workspace rides the x-ans-project header, percent-encoded; when
   // the project root is unknown (null) no header is sent. A projectPaths the
   // model chose itself is sent through untouched.
   const root = projectRoot();
-  const key = base + '|' + token;
   for (let attempt = 0; attempt < 2; attempt++) {
+    const base = resolveMcpBaseUrl();
+    const token = resolveMcpBearer();
+    const key = base + '|' + token;
     const ch = await mcpChannel(base, token);
-    if (!ch) return { content: [] }; // fail-open: endpoint down/misconfigured
+    if (!ch) {
+      throw new Error('ans-mcp unavailable at ' + base + ': MCP initialize handshake failed');
+    }
     const resp = await callServer(base + '/mcp', token, {
       jsonrpc: '2.0', id: ++rpcSeq, method: 'tools/call',
       params: { name: wire, arguments: args },
@@ -215,10 +279,13 @@ async function callAnsTool(wire: KernelToolName, args: Record<string, unknown>, 
       timeoutMs,
       signal: exec.signal,
     });
-    if (resp === null) { // transport failure: re-handshake once, then empty degrade
+    if (resp === null) {
+      // Transport failure (or non-2xx): never replay the request. Re-read
+      // discovery and refresh the handshake once so the next call can recover,
+      // then surface a clear error.
       channels.delete(key);
-      if (attempt === 0) continue;
-      return { content: [] };
+      await rehandshakeAfterTransportFailure();
+      throw new Error('ans-mcp tools/call ' + wire + ' failed at ' + base + ': transport error');
     }
     const rpcError = resp.error as { code?: number; message?: string } | undefined;
     if (rpcError) {
@@ -239,7 +306,7 @@ async function callAnsTool(wire: KernelToolName, args: Record<string, unknown>, 
       ...(typeof taskId === 'string' && taskId.length > 0 ? { taskId } : {}),
     };
   }
-  return { content: [] };
+  throw new Error('ans-mcp tools/call ' + wire + ': retry exhausted');
 }
 
 export function apply(ctx: Context): void {

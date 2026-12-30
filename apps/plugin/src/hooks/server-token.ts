@@ -2,13 +2,18 @@
 // need them outside the server entry (e.g. the dsh in-process adapter).
 export {
   resolveServerToken,
+  readServerToken,
   resolveServerEndpoint,
+  resolveActiveDomain,
   readServerRegistry,
+  readMcpServerRegistry,
   serverTokenPath,
   serverRegistryPath,
   projectIndexDbPath,
   DEFAULT_SERVER_URL,
+  type ActiveDomain,
   type ResolvedToken,
   type ServerEndpoint,
   type ServerRegistryEntry,
+  type McpServerRegistryEntry,
 } from "../server/token.js";

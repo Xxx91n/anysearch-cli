@@ -97,8 +97,8 @@ resolution of the Active Domain. It implies `--transport http`, binds
   with exit 1; when the default port is taken and no `--port` was given, the
   daemon binds an ephemeral port and publishes the actual address. Invalid
   port values remain usage errors (exit 2). The fallback assumes clients read
-  the discovery file; a client still hard-coded to port 3001 (dsh before its
-  discovery follow-up) needs an explicit fixed `--port`.
+  the discovery file; a client still hard-coded to port 3001 needs an explicit
+  fixed `--port`.
 - **Auth** — the daemon always requires `Authorization: Bearer` on `/health`
   and `/mcp`. Priority is `ANS_MCP_KEY` (trimmed, non-empty) >
   `ANS_SERVER_TOKEN` (trimmed, non-empty) > `~/.ans/server-token`; a non-empty

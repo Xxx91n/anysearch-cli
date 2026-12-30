@@ -20,3 +20,8 @@ export {
   type ServerRegistryEntry,
   type ServerEndpoint,
 } from "@anysearch-cli/store/local-service";
+
+export {
+  readMcpServerRegistry,
+  type McpServerRegistryEntry,
+} from "@anysearch-cli/store/mcp-server-registry";
