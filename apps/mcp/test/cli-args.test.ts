@@ -117,7 +117,11 @@ test("accepts --bridge as the thin stdio bridge mode", () => {
 test("rejects conflicting mode combinations", () => {
   fails(["--bridge", "--port", "3001"], /--bridge does not take --port/);
   fails(["--bridge", "--port", "abc"], /--bridge does not take --port/);
+  fails(["--port", "3001", "--bridge"], /--bridge does not take --port/);
+  fails(["--port", "abc", "--bridge"], /--port must be an integer between 1 and 65535/);
   fails(["--bridge", "--transport", "http"], /--bridge cannot be combined/);
+  fails(["--transport", "http", "--bridge"], /--bridge cannot be combined/);
+  fails(["--transport", "--bridge"], /invalid --transport value: --bridge/);
   fails(["--transport", "stdio", "--bridge"], /--bridge cannot be combined/);
   fails(["--bridge", "--daemon"], /--bridge cannot be combined/);
   fails(["--daemon", "--bridge"], /--bridge cannot be combined/);

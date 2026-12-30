@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { stripComments } from "../../scripts/strip-comments.mjs";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const HOST_ROOTS = ["apps/cli/src", "apps/mcp/src"];
@@ -202,20 +203,21 @@ test("the scan really sees both host trees and their allowed imports", () => {
     kernelImports.get("apps/cli/src/db.ts")?.includes("createEngineForActiveDomain"),
     "the CLI engine shell wraps createEngineForActiveDomain",
   );
+  const entryServerText = stripComments(readFileSync(join(repoRoot, "apps/mcp/src/entry-server.ts"), "utf8"));
   assert.match(
-    readFileSync(join(repoRoot, "apps/mcp/src/entry-server.ts"), "utf8"),
-    /export\s+async\s+function\s+runServer\b[\s\S]*?try\s*\{[\s\S]*?registerExitDrain\s*\(\s*\{[\s\S]*?getRecord\s*:\s*\(\)\s*=>\s*processRecord\b[\s\S]*?reRaise\s*:\s*\(signal\)\s*=>\s*\{[\s\S]*?process\.kill\(process\.pid,\s*signal\)[\s\S]*?\}\s*,\s*\}\);[\s\S]*?await\s+main\(options\)/,
+    entryServerText,
+    /export\s+async\s+function\s+runServer\s*\([^)]*\)\s*:\s*Promise<void>\s*\{\s*try\s*\{\s*registerExitDrain\s*\(\s*\{[\s\S]*?getRecord\s*:\s*\(\)\s*=>\s*processRecord\b[\s\S]*?reRaise\s*:\s*\(signal\)\s*=>\s*\{[\s\S]*?process\.kill\(process\.pid,\s*signal\)[\s\S]*?\}\s*,\s*\}\);[\s\S]*?await\s+main\(options\)/,
     "runServer registers exit drain inside try with getRecord bound to this process record",
   );
-  const entryText = readFileSync(join(repoRoot, "apps/mcp/src/index.ts"), "utf8");
+  const entryText = stripComments(readFileSync(join(repoRoot, "apps/mcp/src/index.ts"), "utf8"));
   assert.match(
     entryText,
-    /if\s*\(\s*options\.bridge\s*\)\s*\{[\s\S]*?import\s*\(\s*["']\.\/bridge\/index\.js["']\s*\)[\s\S]*?return\s*;/,
+    /if\s*\(\s*options\.bridge\s*\)\s*\{\s*const\s*\{\s*runBridge\s*\}\s*=\s*await\s+import\s*\(\s*["']\.\/bridge\/index\.js["']\s*\)\s*;\s*await\s+runBridge\s*\(\s*\)\s*;\s*return\s*;\s*\}/,
     "the MCP entry loads the bridge only for --bridge and returns",
   );
   assert.match(
     entryText,
-    /if\s*\(\s*options\.bridge\s*\)\s*\{[\s\S]*?return\s*;\s*\}\s*const\s*\{\s*runServer\s*\}\s*=\s*await\s+import\s*\(\s*["']\.\/entry-server\.js["']\s*\)/,
+    /if\s*\(\s*options\.bridge\s*\)\s*\{\s*const\s*\{\s*runBridge\s*\}\s*=\s*await\s+import\s*\(\s*["']\.\/bridge\/index\.js["']\s*\)\s*;\s*await\s+runBridge\s*\(\s*\)\s*;\s*return\s*;\s*\}\s*const\s*\{\s*runServer\s*\}\s*=\s*await\s+import\s*\(\s*["']\.\/entry-server\.js["']\s*\)/,
     "the MCP entry loads entry-server only after the bridge branch",
   );
 });

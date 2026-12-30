@@ -38,8 +38,8 @@ import { evalIntegrityCheck, SHIP_OVERRIDE_REASON_CODES } from "./eval-integrity
 import { GOLDEN_FILE, goldenShapeProblems, isLiveScope } from "./golden-shape.mjs";
 import { checkQuarantineRatchet } from "./quarantine-ratchet.mjs";
 import { discoverAllLocalActions, classifyLocalUsesRef, resolveYaml } from "./check-workflows.mjs";
-// stripComments is not a full tokenizer: a regex literal after a keyword
-// (return /x/) can be read as division.
+// stripComments is a heuristic, not a full tokenizer; it handles common
+// keyword regex literals but not every JS edge.
 import { stripComments } from "./strip-comments.mjs";
 import { checkBridgeStdoutTree } from "./bridge-stdout-check.mjs";
 import { dshPlaneMissing } from "./dsh-plane-anchors.mjs";
@@ -272,15 +272,44 @@ function stepStaticAssertions() {
   const BRIDGE_DIR = "apps/mcp/src/bridge";
   const SOURCE_EXTS = /\.(ts|mts|cts)$/;
   const relPath = (p) => path.relative(ROOT, p).split(path.sep).join("/");
-  const walkSourceFiles = (abs) => {
+  const walkSourceFiles = (abs, onError) => {
     const files = [];
     const stack = [abs];
+    const seen = new Set();
     while (stack.length) {
       const cur = stack.pop();
-      for (const e of fs.readdirSync(cur, { withFileTypes: true })) {
+      let real;
+      try {
+        real = fs.realpathSync(cur);
+      } catch (error) {
+        onError(`${relPath(cur)} — cannot resolve directory: ${error.message}`);
+        continue;
+      }
+      if (seen.has(real)) continue;
+      seen.add(real);
+      let entries;
+      try {
+        entries = fs.readdirSync(cur, { withFileTypes: true });
+      } catch (error) {
+        onError(`${relPath(cur)} — cannot read directory: ${error.message}`);
+        continue;
+      }
+      for (const e of entries) {
         const p = path.join(cur, e.name);
-        if (e.isDirectory()) stack.push(p);
-        else if (SOURCE_EXTS.test(e.name)) files.push(p);
+        let isDir = e.isDirectory();
+        let isFile = e.isFile();
+        if (e.isSymbolicLink()) {
+          try {
+            const target = fs.statSync(p);
+            isDir = target.isDirectory();
+            isFile = target.isFile();
+          } catch (error) {
+            onError(`${relPath(p)} — broken symlink: ${error.message}`);
+            continue;
+          }
+        }
+        if (isDir) stack.push(p);
+        else if (isFile && SOURCE_EXTS.test(e.name)) files.push(p);
       }
     }
     return files;
@@ -289,10 +318,17 @@ function stepStaticAssertions() {
   for (const dir of ["apps/mcp/src", "packages/kernel/src"]) {
     const abs = path.join(ROOT, dir);
     if (!fs.existsSync(abs)) continue;
-    for (const p of walkSourceFiles(abs)) {
+    const walkErrors = [];
+    for (const p of walkSourceFiles(abs, (message) => walkErrors.push(message))) {
       const rel = relPath(p);
       if (rel.startsWith(BRIDGE_DIR + "/")) continue;
-      let src = fs.readFileSync(p, "utf8");
+      let src;
+      try {
+        src = fs.readFileSync(p, "utf8");
+      } catch (error) {
+        dirty.push(`${rel} — cannot read file: ${error.message}`);
+        continue;
+      }
       const allowed = stdoutAllowed.get(rel);
       if (allowed) {
         const parts = src.split(allowed);
@@ -305,6 +341,7 @@ function stepStaticAssertions() {
         dirty.push(`${rel} — ${m[0]}`);
       }
     }
+    for (const message of walkErrors) dirty.push(message);
   }
   if (dirty.length) {
     fail(
@@ -323,11 +360,12 @@ function stepStaticAssertions() {
         `bridge stdout purity violation:\n  - ${bridgeCheck.violations.join("\n  - ")}\n` +
         "the bridge writes JSON-RPC frames only on stdout; use process.stderr.write for logs."
       );
+    } else {
+      report(
+        "pass",
+        `bridge stdout writes JSON-RPC frames only (${bridgeCheck.writeSites} write site${bridgeCheck.writeSites === 1 ? "" : "s"})`,
+      );
     }
-    report(
-      "pass",
-      `bridge stdout writes JSON-RPC frames only (${bridgeCheck.writeSites} write site${bridgeCheck.writeSites === 1 ? "" : "s"})`,
-    );
   }
 
   // Design: source-text occurrence counts are not gate assertions — the same

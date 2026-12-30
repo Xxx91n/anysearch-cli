@@ -35,6 +35,8 @@ const PROBE_TIMEOUT_MS = 2000;
 const NOTIFICATION_TIMEOUT_MS = 10_000;
 const DAEMON_READY_TIMEOUT_MS = 15000;
 const DAEMON_READY_POLL_MS = 100;
+const DRAIN_TIMEOUT_MS = 5000;
+const BROKEN_STDOUT_DRAIN_TIMEOUT_MS = 1000;
 
 interface JsonRpcMessage {
   jsonrpc?: string;
@@ -82,14 +84,9 @@ function errorResponse(id: unknown, code: number, message: string): JsonRpcMessa
   return { jsonrpc: "2.0", id: safeId, error: { code, message } };
 }
 
-function trimTrailingSlashes(url: string): string {
-  return url.replace(/\/+$/, "");
-}
-
 /**
- * The daemon entry script to spawn. Dev (tsx) runs `src/index.ts` one level up
- * from this bridge directory; the built bundle is `dist/index.js` beside this
- * chunk (tsup keeps chunks next to the entry).
+ * The daemon entry script to spawn: src/index.ts in dev, dist/index.js in the
+ * built package.
  */
 function mcpEntryScript(): string {
   const here = fileURLToPath(import.meta.url);
@@ -222,7 +219,7 @@ async function inspectEntry(
   domain: string,
 ): Promise<EntryCheck> {
   const baseUrl = trustedDaemonBaseUrl(entry.url);
-  if (!baseUrl || baseUrl !== trimTrailingSlashes(entry.url)) return { kind: "unhealthy" };
+  if (!baseUrl) return { kind: "unhealthy" };
   const token = readMcpDaemonToken(env);
   if (!token) return { kind: "unhealthy" };
   const outcome = await probeHealth(baseUrl, entry, token);
@@ -320,16 +317,16 @@ export async function runBridge(): Promise<void> {
   // beyond stdin EOF and SIGINT/SIGTERM.
   process.stdout.on("error", (error: NodeJS.ErrnoException) => {
     if (error.code !== "EPIPE") warn("stdout error: " + errorText(error));
-    leaveNow(error.code === "EPIPE" ? 0 : 1, true);
+    leaveNow(error.code === "EPIPE" ? 0 : 1, BROKEN_STDOUT_DRAIN_TIMEOUT_MS);
   });
 
-  function leaveNow(code: number, capDrain: boolean = false): void {
+  function leaveNow(code: number, drainTimeoutMs: number = DRAIN_TIMEOUT_MS): void {
     if (leaving) return;
     leaving = true;
     const exit = (): void => process.exit(code);
-    if (process.stdout.writableLength > 0) {
-      // Broken stdout may never emit drain; cap that wait.
-      const timer = capDrain ? setTimeout(() => process.exit(code), 1000) : undefined;
+    if (process.stdout.writableLength > 0 || stdoutBackpressured) {
+      // Stop waiting if the peer never drains.
+      const timer = setTimeout(() => process.exit(code), drainTimeoutMs);
       process.stdout.once("drain", () => {
         clearTimeout(timer);
         exit();
@@ -355,7 +352,7 @@ export async function runBridge(): Promise<void> {
   function writeFrame(frame: unknown): void {
     pendingStdoutWrites += 1;
     const flushed = process.stdout.write(JSON.stringify(frame) + "\n", onFrameWritten);
-    if (!flushed) {
+    if (!flushed && !stdoutBackpressured) {
       stdoutBackpressured = true;
       process.stdin.pause();
       process.stdout.once("drain", () => {
@@ -430,8 +427,11 @@ export async function runBridge(): Promise<void> {
       }
       return 0;
     }
+    if (message.jsonrpc !== "2.0") return 0;
     if (typeof message.method === "string") {
-      // Forward server notifications, but only a response settles the request.
+      // Forward only server notifications; a server request would need a
+      // response the bridge cannot route.
+      if (message.id !== undefined && message.id !== null) return 0;
       writeFrame(message);
       return 0;
     }

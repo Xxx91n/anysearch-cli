@@ -22,10 +22,25 @@ function makeTree(t, files) {
   return root;
 }
 
-test("the real bridge passes with at least one frame write site", () => {
+function linkOrSkip(t, target, link, type) {
+  try {
+    symlinkSync(target, link, type);
+    return true;
+  } catch (error) {
+    if (error && (error.code === "EPERM" || error.code === "EACCES")) {
+      t.skip("symlinks need elevated privileges on this host");
+      return false;
+    }
+    throw error;
+  }
+}
+
+const VALID_FRAME = "process.stdout.write(JSON.stringify(frame) + \"\\n\");\n";
+
+test("the real bridge has one frame write site", () => {
   const result = checkBridgeStdoutTree(repoRoot);
   assert.deepEqual(result.violations, []);
-  assert.ok(result.writeSites >= 1);
+  assert.equal(result.writeSites, 1);
 });
 
 test("accepts JSON-RPC frame writers with common callbacks and lifecycle hooks", (t) => {
@@ -34,71 +49,91 @@ test("accepts JSON-RPC frame writers with common callbacks and lifecycle hooks",
       "// Do not use console.log here.",
       "const help = \"console.log is forbidden\";",
       "function matcher() { return /console.log/; }",
+      "const arrow = () => /console.log/;",
       "process.stdout.on(\"error\", () => {});",
       "process.stdout.off(\"error\", () => {});",
       "if (process.stdout.writableLength > 0) process.stdout.once(\"drain\", () => {});",
       "process.stdout.write(JSON.stringify(frame) + \"\\n\", onFrameWritten);",
       "process.stdout.write(JSON.stringify(frame) + \"\\n\", () => {});",
       "process.stdout.write(JSON.stringify(buildFrame()) + \"\\n\");",
+      "process.stdout.write(JSON.stringify({ jsonrpc: \"2.0\", id, result }) + \"\\n\");",
     ].join("\n"),
   });
   const result = checkBridgeStdoutTree(root);
   assert.deepEqual(result.violations, []);
-  assert.equal(result.writeSites, 3);
+  assert.equal(result.writeSites, 4);
 });
 
 test("rejects console writes, direct fd writes, aliases, destructuring and non-frame stdout writes", (t) => {
   const cases = {
-    "console.ts": "console.debug(1);",
-    "fd.mjs": "fs.writeSync(1, \"x\");",
-    "bracket.js": "process[\"stdout\"].write(\"x\");",
-    "globalThis.ts": "globalThis.process.stdout.write(\"x\");",
-    "optional.ts": "process?.stdout?.write(\"x\");",
-    "globalThisBracket.ts": "globalThis[\"process\"].stdout.write(\"x\");",
-    "alias.ts": "const out = process.stdout;\nout.write(\"x\");",
-    "destructure.ts": "const { stdout } = process;\nstdout.write(\"x\");",
-    "destructureAssign.ts": "({ stdout } = process);",
-    "plain.ts": "process.stdout.write(\"oops\");",
-    "spaced.ts": "process . stdout . write(\"oops\");",
-    "objectLiteral.ts": "process.stdout.write(JSON.stringify({ log: \"oops\" }) + \"\\n\");",
-    "extraExpr.ts": "process.stdout.write(JSON.stringify(frame) + \"\\n\" + extra);",
+    "console.ts": ["console.debug(1);", /console write/],
+    "fd.mjs": ["fs.writeSync(1, \"x\");", /direct fd write/],
+    "bracket.js": ["process[\"stdout\"].write(\"x\");", /stdout write is not a JSON-RPC frame/],
+    "globalThis.ts": ["globalThis.process.stdout.write(\"x\");", /stdout write is not a JSON-RPC frame/],
+    "optional.ts": ["process?.stdout?.write(\"x\");", /stdout write is not a JSON-RPC frame/],
+    "optionalBracket.ts": ["process?.[\"stdout\"].write(\"x\");", /stdout write is not a JSON-RPC frame/],
+    "globalThisBracket.ts": ["globalThis[\"process\"].stdout.write(\"x\");", /stdout write is not a JSON-RPC frame/],
+    "alias.ts": ["const out = process.stdout;\nout.write(\"x\");", /unexpected stdout reference/],
+    "writeAlias.ts": ["const write = process.stdout.write;\nwrite(\"x\");", /unexpected stdout reference/],
+    "destructure.ts": ["const { stdout } = process;\nstdout.write(\"x\");", /destructured stdout/],
+    "destructureAssign.ts": ["({ stdout } = process);", /destructured stdout/],
+    "plain.ts": ["process.stdout.write(\"oops\");", /stdout write is not a JSON-RPC frame/],
+    "spaced.ts": ["process . stdout . write(\"oops\");", /stdout write is not a JSON-RPC frame/],
+    "extraExpr.ts": ["process.stdout.write(JSON.stringify(frame) + \"\\n\" + extra);", /stdout write is not a JSON-RPC frame/],
   };
-  for (const [name, content] of Object.entries(cases)) {
+  for (const [name, [content, pattern]] of Object.entries(cases)) {
     const result = checkBridgeStdoutTree(makeTree(t, { [name]: content }));
-    assert.equal(result.violations.length > 0, true, name + " must be rejected");
+    assert.match(result.violations.join("\n"), pattern, name + " must be rejected with " + pattern);
   }
 });
 
-test("rejects a symlink to offending source and a broken symlink", (t) => {
-  const root = makeTree(t, { "index.ts": "process.stdout.write(JSON.stringify(frame) + \"\\n\");\n" });
+test("scans a symlinked source file inside the repository", (t) => {
+  const root = makeTree(t, { "index.ts": VALID_FRAME });
   const bridgeDir = join(root, "apps", "mcp", "src", "bridge");
   const outside = join(root, "outside.ts");
   writeFileSync(outside, "console.log(1);\n", "utf8");
-  try {
-    symlinkSync(outside, join(bridgeDir, "linked.ts"), "file");
-  } catch (error) {
-    if (error && (error.code === "EPERM" || error.code === "EACCES")) {
-      t.skip("symlinks need elevated privileges on this host");
-      return;
-    }
-    throw error;
-  }
+  if (!linkOrSkip(t, outside, join(bridgeDir, "linked.ts"), "file")) return;
   const result = checkBridgeStdoutTree(root);
   assert.match(result.violations.join("\n"), /linked\.ts:1 — console write/);
+});
 
-  const rootBroken = makeTree(t, { "index.ts": "process.stdout.write(JSON.stringify(frame) + \"\\n\");\n" });
-  const brokenLink = join(rootBroken, "apps", "mcp", "src", "bridge", "broken.ts");
-  try {
-    symlinkSync(join(rootBroken, "missing.ts"), brokenLink, "file");
-  } catch (error) {
-    if (error && (error.code === "EPERM" || error.code === "EACCES")) {
-      t.skip("symlinks need elevated privileges on this host");
-      return;
-    }
-    throw error;
-  }
-  const brokenResult = checkBridgeStdoutTree(rootBroken);
-  assert.match(brokenResult.violations.join("\n"), /broken\.ts — broken symlink/);
+test("flags a broken symlink", (t) => {
+  const root = makeTree(t, { "index.ts": VALID_FRAME });
+  const brokenLink = join(root, "apps", "mcp", "src", "bridge", "broken.ts");
+  if (!linkOrSkip(t, join(root, "missing.ts"), brokenLink, "file")) return;
+  const result = checkBridgeStdoutTree(root);
+  assert.match(result.violations.join("\n"), /broken\.ts — broken symlink/);
+});
+
+test("scans a symlinked directory inside the repository and stops symlink loops", (t) => {
+  const root = makeTree(t, { "index.ts": VALID_FRAME });
+  const bridgeDir = join(root, "apps", "mcp", "src", "bridge");
+  const extra = join(root, "extra");
+  mkdirSync(extra, { recursive: true });
+  writeFileSync(join(extra, "bad.ts"), "console.log(1);\n", "utf8");
+  if (!linkOrSkip(t, extra, join(bridgeDir, "linked-dir"), "dir")) return;
+  const result = checkBridgeStdoutTree(root);
+  assert.match(result.violations.join("\n"), /linked-dir\/bad\.ts:1 — console write/);
+
+  const loopRoot = makeTree(t, { "index.ts": VALID_FRAME });
+  const loopDir = join(loopRoot, "apps", "mcp", "src", "bridge", "loop");
+  mkdirSync(loopDir, { recursive: true });
+  if (!linkOrSkip(t, loopDir, join(loopDir, "back"), "dir")) return;
+  const loopResult = checkBridgeStdoutTree(loopRoot);
+  assert.deepEqual(loopResult.violations, []);
+  assert.equal(loopResult.writeSites, 1);
+});
+
+test("rejects a symlink pointing outside the repository", (t) => {
+  const root = makeTree(t, { "index.ts": VALID_FRAME });
+  const outsideRoot = mkdtempSync(join(tmpdir(), "bridge-stdout-outside-"));
+  t.after(() => rmSync(outsideRoot, { recursive: true, force: true }));
+  mkdirSync(outsideRoot, { recursive: true });
+  writeFileSync(join(outsideRoot, "bad.ts"), "console.log(1);\n", "utf8");
+  const link = join(root, "apps", "mcp", "src", "bridge", "outside-dir");
+  if (!linkOrSkip(t, outsideRoot, link, "dir")) return;
+  const result = checkBridgeStdoutTree(root);
+  assert.match(result.violations.join("\n"), /symlink points outside the repository/);
 });
 
 test("reports a missing or non-directory bridge path", (t) => {

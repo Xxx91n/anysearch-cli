@@ -7,11 +7,12 @@ import path from "node:path";
 
 const SOURCE_EXTS = /\.(ts|mts|cts|js|mjs|cjs)$/;
 const WRITE_CALL = /process\s*\.\s*stdout\s*\.\s*write\s*\(/g;
-const FRAME_WRITE = /process\s*\.\s*stdout\s*\.\s*write\s*\(\s*JSON\s*\.\s*stringify\s*\(\s*(?!\{)(?!\[)[\s\S]*?\)\s*\+\s*["'`]\\n["'`]\s*(?:,|\))/g;
+// The bridge writes one shape: JSON.stringify(frame) + "\n" with any callback.
+const FRAME_WRITE = /process\s*\.\s*stdout\s*\.\s*write\s*\(\s*JSON\s*\.\s*stringify\s*\(\s*(?!["'`])[\s\S]*?\)\s*\+\s*["'`]\\n["'`]\s*(?:,|\))/g;
 const FORBIDDEN = [
   [/\bconsole\s*\.[A-Za-z_$][\w$]*/g, "console write"],
   [/\bwriteSync\s*\(/g, "direct fd write"],
-  [/\bprocess\s*\.\s*stdout\b(?!\s*\.\s*(?:write|on|once|off|removeListener|removeAllListeners|writableLength)\b)/g, "unexpected stdout reference"],
+  [/\bprocess\s*\.\s*stdout\b(?!\s*\.\s*(?:write\s*\(|on\s*\(|once\s*\(|off\s*\(|removeListener\s*\(|removeAllListeners\s*\(|writableLength\b))/g, "unexpected stdout reference"],
   [/\{[^}]*\bstdout\b[^}]*\}\s*=\s*process\b/g, "destructured stdout"],
 ];
 const REGEX_KEYWORDS = new Set([
@@ -24,21 +25,22 @@ function lineOf(text, index) {
   return text.slice(0, index).split("\n").length;
 }
 
+function maskPair(pair) {
+  return pair.includes("\n") ? pair.replace(/[^\n]/g, " ") : " ".repeat(pair.length);
+}
+
 /** Strip comments and mask literal contents while keeping code structure. */
 function scanSource(src) {
-  let code = "";
   let masked = "";
   let i = 0;
   let prevChar = "";
   let lastWord = "";
 
   const append = (ch, maskedCh = ch) => {
-    code += ch;
     masked += maskedCh;
   };
 
   const scanString = (quote) => {
-    code += quote;
     masked += quote;
     i++;
     let raw = "";
@@ -48,13 +50,11 @@ function scanSource(src) {
       if (ch === "\\") {
         const pair = ch + (src[i + 1] ?? "");
         raw += pair;
-        spaces += "  ";
-        code += pair;
+        spaces += maskPair(pair);
         i += 2;
         continue;
       }
       if (ch === quote) {
-        code += quote;
         masked += KEEP_STRING_VALUES.has(raw) ? raw : spaces;
         masked += quote;
         i++;
@@ -62,61 +62,69 @@ function scanSource(src) {
       }
       raw += ch;
       spaces += ch === "\n" ? "\n" : " ";
-      code += ch;
       i++;
     }
     masked += KEEP_STRING_VALUES.has(raw) ? raw : spaces;
   };
 
   const scanRegex = () => {
-    append("/");
+    masked += "/";
     i++;
     let inClass = false;
-    while (i < src.length) {
+    let steps = 0;
+    while (i < src.length && steps < 10000) {
+      steps++;
       const ch = src[i];
+      if (ch === "\n") {
+        masked += "\n";
+        i++;
+        return;
+      }
       if (ch === "\\") {
-        append(ch + (src[i + 1] ?? ""), "  ");
+        const pair = ch + (src[i + 1] ?? "");
+        masked += maskPair(pair);
         i += 2;
         continue;
       }
       if (ch === "[") inClass = true;
       if (ch === "]") inClass = false;
-      append(ch, " ");
+      masked += " ";
       i++;
       if (ch === "/" && !inClass) break;
     }
     while (i < src.length && /[a-z]/i.test(src[i])) {
-      append(src[i], " ");
+      masked += " ";
       i++;
     }
   };
 
   const scanTemplate = () => {
-    append("`");
+    masked += "`";
     i++;
     while (i < src.length) {
       const ch = src[i];
       if (ch === "\\") {
-        append(ch + (src[i + 1] ?? ""), "  ");
+        const pair = ch + (src[i + 1] ?? "");
+        masked += maskPair(pair);
         i += 2;
         continue;
       }
       if (ch === "`") {
-        append("`");
+        masked += "`";
         i++;
         return;
       }
       if (ch === "$" && src[i + 1] === "{") {
-        append("${");
+        masked += "${";
         i += 2;
         scanBlock("}");
         if (src[i] === "}") {
-          append("}");
+          masked += "}";
           i++;
         }
         continue;
       }
-      append(ch, ch === "\n" ? "\n" : " ");
+      masked += ch === "\n" ? "\n" : " ";
       i++;
     }
   };
@@ -129,21 +137,20 @@ function scanSource(src) {
       if (endChar === "}" && ch === "}" && depth === 0) return;
       if (ch === "/" && next === "/") {
         while (i < src.length && src[i] !== "\n") {
-          append(" ", " ");
+          masked += " ";
           i++;
         }
         continue;
       }
       if (ch === "/" && next === "*") {
-        append("  ", "  ");
+        masked += "  ";
         i += 2;
         while (i < src.length && !(src[i] === "*" && src[i + 1] === "/")) {
-          const inner = src[i];
-          append(inner === "\n" ? "\n" : " ", inner === "\n" ? "\n" : " ");
+          masked += src[i] === "\n" ? "\n" : " ";
           i++;
         }
         if (i < src.length) {
-          append("  ", "  ");
+          masked += "  ";
           i += 2;
         }
         continue;
@@ -170,7 +177,7 @@ function scanSource(src) {
         let word = "";
         while (i < src.length && /[\w$]/.test(src[i])) {
           word += src[i];
-          append(src[i]);
+          masked += src[i];
           i++;
         }
         lastWord = word;
@@ -189,11 +196,12 @@ function scanSource(src) {
   };
 
   scanBlock(null);
-  return { code, masked };
+  return masked;
 }
 
 function normalizeView(text) {
   return text
+    .replace(/\?\.?\s*\[/g, "[")
     .replace(/\?\./g, ".")
     .replace(/\b(?:globalThis|global)\s*(?:\.\s*process|\[\s*["']process["']\s*\])/g, "process")
     .replace(/process\s*\[\s*["']stdout["']\s*\]/g, "process.stdout");
@@ -217,18 +225,42 @@ export function checkBridgeStdoutTree(root, bridgeDir = "apps/mcp/src/bridge") {
   const violations = [];
   let writeSites = 0;
   const visitedDirs = new Set();
+  const visitedFiles = new Set();
   const relOf = (file) => path.relative(root, file).split(path.sep).join("/");
+  let rootReal = path.resolve(root);
+  try {
+    rootReal = fs.realpathSync(root);
+  } catch {
+    // Fall back to the resolved path when the root cannot be canonicalized.
+  }
+  const isInsideRoot = (real) => {
+    const rel = path.relative(rootReal, real);
+    return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+  };
 
   const scanFile = (file) => {
     const rel = relOf(file);
+    let real;
+    try {
+      real = fs.realpathSync(file);
+    } catch (error) {
+      violations.push(`${rel} — cannot resolve file: ${error.message}`);
+      return;
+    }
+    if (!isInsideRoot(real)) {
+      violations.push(`${rel} — symlink points outside the repository`);
+      return;
+    }
+    if (visitedFiles.has(real)) return;
+    visitedFiles.add(real);
     let src;
     try {
-      src = fs.readFileSync(file, "utf8");
+      src = fs.readFileSync(real, "utf8");
     } catch (error) {
       violations.push(`${rel} — cannot read file: ${error.message}`);
       return;
     }
-    const view = normalizeView(scanSource(src).masked);
+    const view = normalizeView(scanSource(src));
     for (const [pattern, label] of FORBIDDEN) {
       for (const match of view.matchAll(pattern)) {
         violations.push(`${rel}:${lineOf(view, match.index)} — ${label}: ${match[0].trim()}`);
@@ -238,8 +270,14 @@ export function checkBridgeStdoutTree(root, bridgeDir = "apps/mcp/src/bridge") {
     const allowedWrites = [...view.matchAll(FRAME_WRITE)];
     writeSites += allowedWrites.length;
     if (allWriteCalls.length !== allowedWrites.length) {
-      const line = allWriteCalls.length > 0 ? lineOf(view, allWriteCalls[0].index) : 1;
-      violations.push(`${rel}:${line} — stdout write is not a JSON-RPC frame`);
+      const allowedStarts = new Set(allowedWrites.map((match) => match.index));
+      const unmatched = allWriteCalls.filter((match) => !allowedStarts.has(match.index));
+      for (const match of unmatched) {
+        violations.push(`${rel}:${lineOf(view, match.index)} — stdout write is not a JSON-RPC frame`);
+      }
+      if (unmatched.length === 0) {
+        violations.push(`${rel} — stdout write is not a JSON-RPC frame`);
+      }
     }
   };
 
@@ -249,6 +287,10 @@ export function checkBridgeStdoutTree(root, bridgeDir = "apps/mcp/src/bridge") {
       real = fs.realpathSync(dir);
     } catch (error) {
       violations.push(`${relOf(dir)} — cannot resolve directory: ${error.message}`);
+      return;
+    }
+    if (!isInsideRoot(real)) {
+      violations.push(`${relOf(dir)} — symlink points outside the repository`);
       return;
     }
     if (visitedDirs.has(real)) return;
