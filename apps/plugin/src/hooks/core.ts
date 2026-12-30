@@ -67,7 +67,7 @@ export async function callServer(
     signal?: AbortSignal;
     /** Called with the HTTP status when the response is not 2xx (still returns null). */
     onHttpStatus?: (status: number) => void;
-    /** Called when a 2xx response body is not valid JSON (still returns null). */
+    /** Called when a 2xx response body is not a JSON object (still returns null). */
     onMalformedBody?: () => void;
   },
 ): Promise<Record<string, unknown> | null> {

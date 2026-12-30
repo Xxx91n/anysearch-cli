@@ -206,7 +206,7 @@ interface ChannelSlot {
   waiters: number;
   controller: AbortController;
 }
-/** One MCP initialize/initialized handshake per (base,token); cleared on failure. */
+/** One MCP initialize/initialized handshake per (base,token); failures are not cached. */
 const channels = new Map<string, ChannelSlot>();
 const MAX_CHANNELS = 8;
 
@@ -277,13 +277,14 @@ function mcpChannel(base: string, token: string): ChannelSlot {
       throw error;
     },
   );
+  slot.promise.catch(() => {});
   channels.set(key, slot);
   if (channels.size > MAX_CHANNELS) {
     for (const settled of [true, false]) {
       for (const [staleKey, staleSlot] of channels) {
         if (staleKey === key || staleSlot.settled !== settled) continue;
         channels.delete(staleKey);
-        if (!staleSlot.settled && staleSlot.waiters === 0) staleSlot.controller.abort();
+        if (staleSlot.waiters === 0) staleSlot.controller.abort();
         if (channels.size <= MAX_CHANNELS) break;
       }
       if (channels.size <= MAX_CHANNELS) break;

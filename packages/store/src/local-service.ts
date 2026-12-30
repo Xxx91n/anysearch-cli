@@ -144,7 +144,7 @@ export function readMcpBearer(env: NodeJS.ProcessEnv = process.env): string | nu
   return explicitMcpBearer(env) ?? readServerToken(env);
 }
 
-/** True when ANS_MCP_KEY or ANS_SERVER_TOKEN provides the bearer (not the token file). */
+/** Whether ANS_MCP_KEY or ANS_SERVER_TOKEN explicitly provides the bearer. */
 export function hasExplicitMcpBearer(env: NodeJS.ProcessEnv = process.env): boolean {
   return explicitMcpBearer(env) !== null;
 }
