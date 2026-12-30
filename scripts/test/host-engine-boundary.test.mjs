@@ -13,7 +13,6 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { stripComments } from "../../scripts/strip-comments.mjs";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const HOST_ROOTS = ["apps/cli/src", "apps/mcp/src"];
@@ -204,11 +203,11 @@ test("the scan really sees both host trees and their allowed imports", () => {
     "the CLI engine shell wraps createEngineForActiveDomain",
   );
   assert.match(
-    stripComments(readFileSync(join(repoRoot, "apps/mcp/src/entry-server.ts"), "utf8")),
-    /export\s+async\s+function\s+runServer[\s\S]*?try\s*\{[^}]*registerExitDrain\s*\(\s*\{[^}]*getRecord\s*:\s*\(\)\s*=>\s*processRecord/,
+    readFileSync(join(repoRoot, "apps/mcp/src/entry-server.ts"), "utf8"),
+    /export\s+async\s+function\s+runServer\b[\s\S]*?try\s*\{[\s\S]*?registerExitDrain\s*\(\s*\{[\s\S]*?getRecord\s*:\s*\(\)\s*=>\s*processRecord\b[\s\S]*?reRaise\s*:\s*\(signal\)\s*=>\s*\{[\s\S]*?process\.kill\(process\.pid,\s*signal\)[\s\S]*?\}\s*,\s*\}\);[\s\S]*?await\s+main\(options\)/,
     "runServer registers exit drain inside try with getRecord bound to this process record",
   );
-  const entryText = stripComments(readFileSync(join(repoRoot, "apps/mcp/src/index.ts"), "utf8"));
+  const entryText = readFileSync(join(repoRoot, "apps/mcp/src/index.ts"), "utf8");
   assert.match(
     entryText,
     /if\s*\(\s*options\.bridge\s*\)\s*\{[\s\S]*?import\s*\(\s*["']\.\/bridge\/index\.js["']\s*\)[\s\S]*?return\s*;/,

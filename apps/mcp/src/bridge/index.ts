@@ -25,7 +25,7 @@ import { anchorDaemonPathEnv } from "../daemon-env.js";
 // transport rejects a 2026-07-28 header with 400 before dispatch.
 const LEGACY_PROTOCOL_VERSION = "2025-11-25";
 const MODERN_PROTOCOL_VERSION = "2026-07-28";
-const KNOWN_PROTOCOL_VERSIONS = new Set(["2024-11-05", "2025-03-26", "2025-06-18", LEGACY_PROTOCOL_VERSION]);
+const KNOWN_PROTOCOL_VERSIONS = new Set(["2024-10-07", "2024-11-05", "2025-03-26", "2025-06-18", LEGACY_PROTOCOL_VERSION]);
 const METHOD_INITIALIZE = "initialize";
 const METHOD_CANCELLED = "notifications/cancelled";
 const RPC_PARSE_ERROR = -32700;
@@ -94,8 +94,9 @@ function trimTrailingSlashes(url: string): string {
 function mcpEntryScript(): string {
   const here = fileURLToPath(import.meta.url);
   if (here.endsWith(".ts")) return join(dirname(here), "..", "index.ts");
-  // Built bundle: find dist/index.js from the package root, not from the
-  // chunk's directory, so bundler chunk placement cannot break the spawn.
+  // Built bundle: entry is dist/index.js at the package root.
+  const beside = join(dirname(here), "index.js");
+  if (existsSync(beside)) return beside;
   let dir = dirname(here);
   for (;;) {
     if (existsSync(join(dir, "package.json"))) {
@@ -107,13 +108,15 @@ function mcpEntryScript(): string {
     if (parent === dir) break;
     dir = parent;
   }
-  return join(dirname(here), "index.js");
+  return beside;
 }
 
 function trustedDaemonBaseUrl(raw: string): string | null {
   try {
     const url = new URL(raw);
-    if (url.protocol !== "http:" || url.hostname !== "127.0.0.1") return null;
+    if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || !url.port) return null;
+    if (url.username || url.password || url.search || url.hash) return null;
+    if (url.pathname !== "/") return null;
     return url.origin;
   } catch {
     return null;
@@ -122,9 +125,9 @@ function trustedDaemonBaseUrl(raw: string): string | null {
 
 type HealthProbeOutcome = "healthy" | "unauthorized" | "unhealthy";
 
-async function probeHealth(entry: McpServerRegistryEntry, token: string): Promise<HealthProbeOutcome> {
+async function probeHealth(baseUrl: string, entry: McpServerRegistryEntry, token: string): Promise<HealthProbeOutcome> {
   try {
-    const response = await fetch(trimTrailingSlashes(entry.url) + "/health", {
+    const response = await fetch(baseUrl + "/health", {
       headers: { Authorization: "Bearer " + token },
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
@@ -219,10 +222,10 @@ async function inspectEntry(
   domain: string,
 ): Promise<EntryCheck> {
   const baseUrl = trustedDaemonBaseUrl(entry.url);
-  if (!baseUrl) return { kind: "unhealthy" };
+  if (!baseUrl || baseUrl !== trimTrailingSlashes(entry.url)) return { kind: "unhealthy" };
   const token = readMcpDaemonToken(env);
   if (!token) return { kind: "unhealthy" };
-  const outcome = await probeHealth(entry, token);
+  const outcome = await probeHealth(baseUrl, entry, token);
   if (outcome === "healthy") {
     return { kind: "healthy", conn: { baseUrl, token } };
   }
@@ -279,7 +282,7 @@ function extractDaemonError(status: number, parsed: unknown): { code: number; me
   if (parsed && typeof parsed === "object" && "error" in parsed) {
     const error = parsed.error;
     if (error && typeof error === "object") {
-      const code = "code" in error && typeof error.code === "number" && Number.isInteger(error.code) && error.code < 0
+      const code = "code" in error && typeof error.code === "number" && Number.isInteger(error.code)
         ? error.code
         : RPC_INTERNAL_ERROR;
       const message = "message" in error && typeof error.message === "string" && error.message
@@ -309,6 +312,7 @@ export async function runBridge(): Promise<void> {
   const inFlight = new Map<string, AbortController>();
   let pendingTasks = 0;
   let pendingStdoutWrites = 0;
+  let stdoutBackpressured = false;
   let stdinClosed = false;
   let leaving = false;
 
@@ -316,16 +320,16 @@ export async function runBridge(): Promise<void> {
   // beyond stdin EOF and SIGINT/SIGTERM.
   process.stdout.on("error", (error: NodeJS.ErrnoException) => {
     if (error.code !== "EPIPE") warn("stdout error: " + errorText(error));
-    leaveNow(error.code === "EPIPE" ? 0 : 1);
+    leaveNow(error.code === "EPIPE" ? 0 : 1, true);
   });
 
-  function leaveNow(code: number): void {
+  function leaveNow(code: number, capDrain: boolean = false): void {
     if (leaving) return;
     leaving = true;
     const exit = (): void => process.exit(code);
     if (process.stdout.writableLength > 0) {
-      // A peer that stopped reading would never send drain; cap the wait.
-      const timer = setTimeout(() => process.exit(code), 1000);
+      // Broken stdout may never emit drain; cap that wait.
+      const timer = capDrain ? setTimeout(() => process.exit(code), 1000) : undefined;
       process.stdout.once("drain", () => {
         clearTimeout(timer);
         exit();
@@ -334,11 +338,11 @@ export async function runBridge(): Promise<void> {
   }
 
   function leaveWhenDrained(): void {
-    if (!stdinClosed || pendingTasks > 0 || pendingStdoutWrites > 0) return;
+    if (!stdinClosed || pendingTasks > 0 || pendingStdoutWrites > 0 || stdoutBackpressured) return;
     // Wait for every frame's write callback, then leave even if an idle HTTP
     // keep-alive socket still holds the loop. The daemon is not touched.
     setImmediate(() => {
-      if (!stdinClosed || pendingTasks > 0 || pendingStdoutWrites > 0) return;
+      if (!stdinClosed || pendingTasks > 0 || pendingStdoutWrites > 0 || stdoutBackpressured) return;
       leaveNow(0);
     });
   }
@@ -352,9 +356,12 @@ export async function runBridge(): Promise<void> {
     pendingStdoutWrites += 1;
     const flushed = process.stdout.write(JSON.stringify(frame) + "\n", onFrameWritten);
     if (!flushed) {
+      stdoutBackpressured = true;
       process.stdin.pause();
       process.stdout.once("drain", () => {
+        stdoutBackpressured = false;
         if (!stdinClosed) process.stdin.resume();
+        leaveWhenDrained();
       });
     }
   }
@@ -423,10 +430,15 @@ export async function runBridge(): Promise<void> {
       }
       return 0;
     }
+    if (typeof message.method === "string") {
+      // Forward server notifications, but only a response settles the request.
+      writeFrame(message);
+      return 0;
+    }
+    if (message.id !== expectedId) return 0;
     if (isInitialize && message.result && typeof message.result === "object" && "protocolVersion" in message.result) {
-      // The HTTP transport rejects a modern header with 400 before dispatch,
-      // so clamp the negotiated value to a supported one and tell the client
-      // the same version the bridge will send on subsequent requests.
+      // Use a supported version so later headers are accepted; 2026-07-28 is
+      // rejected with 400.
       const result = message.result as Record<string, unknown>;
       negotiatedVersion = negotiateProtocolVersion(result.protocolVersion) ?? LEGACY_PROTOCOL_VERSION;
       result.protocolVersion = negotiatedVersion;
@@ -471,7 +483,7 @@ export async function runBridge(): Promise<void> {
       }
       if (final) {
         if (buffer.length > 0) consumeLine(buffer);
-        // Some daemons omit the trailing blank line; dispatch what is left.
+        // Dispatch leftover data when the stream ends without a blank line.
         dispatchEvent();
         buffer = "";
       }
@@ -617,12 +629,8 @@ export async function runBridge(): Promise<void> {
           await postNoReply(conn, message);
         } catch (error) {
           const name = error instanceof Error ? error.name : "";
-          if (name === "TimeoutError" || name === "AbortError") {
-            warn("message timed out: " + errorText(error));
-          } else {
-            if (conn) invalidateConnection(conn);
-            warn("message failed: " + errorText(error));
-          }
+          if (conn) invalidateConnection(conn);
+          warn((name === "TimeoutError" || name === "AbortError" ? "message timed out: " : "message failed: ") + errorText(error));
         }
       }
     } finally {

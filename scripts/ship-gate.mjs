@@ -38,7 +38,8 @@ import { evalIntegrityCheck, SHIP_OVERRIDE_REASON_CODES } from "./eval-integrity
 import { GOLDEN_FILE, goldenShapeProblems, isLiveScope } from "./golden-shape.mjs";
 import { checkQuarantineRatchet } from "./quarantine-ratchet.mjs";
 import { discoverAllLocalActions, classifyLocalUsesRef, resolveYaml } from "./check-workflows.mjs";
-// stripComments is a lightweight comment stripper, not a full tokenizer.
+// stripComments is not a full tokenizer: a regex literal after a keyword
+// (return /x/) can be read as division.
 import { stripComments } from "./strip-comments.mjs";
 import { checkBridgeStdoutTree } from "./bridge-stdout-check.mjs";
 import { dshPlaneMissing } from "./dsh-plane-anchors.mjs";
@@ -264,23 +265,22 @@ function stepStaticAssertions() {
   }
   report("pass", `tool registry wires ${tools.length} ans_* tools`);
 
-  // 1d.: stdout purity — apps/mcp/src (except apps/mcp/src/bridge) and
+  // 1d: stdout purity — apps/mcp/src (except apps/mcp/src/bridge) and
   // packages/kernel/src must not write stdout. Plugin hooks write stdout by
   // contract; status.ts prints its report once. The bridge is checked below.
   const stdoutAllowed = new Map([["apps/mcp/src/status.ts", "process.stdout.write(text)"]]);
   const BRIDGE_DIR = "apps/mcp/src/bridge";
   const SOURCE_EXTS = /\.(ts|mts|cts)$/;
   const relPath = (p) => path.relative(ROOT, p).split(path.sep).join("/");
-  const walkSourceFiles = (abs, exts = SOURCE_EXTS) => {
+  const walkSourceFiles = (abs) => {
     const files = [];
     const stack = [abs];
     while (stack.length) {
       const cur = stack.pop();
       for (const e of fs.readdirSync(cur, { withFileTypes: true })) {
-        if (e.isSymbolicLink()) continue;
         const p = path.join(cur, e.name);
         if (e.isDirectory()) stack.push(p);
-        else if (exts.test(e.name)) files.push(p);
+        else if (SOURCE_EXTS.test(e.name)) files.push(p);
       }
     }
     return files;
