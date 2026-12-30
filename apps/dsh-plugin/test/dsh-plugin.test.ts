@@ -922,3 +922,32 @@ test('native execute (#1131): an aborted call reports abort and does not re-hand
     delete process.env.ANS_MCP_URL;
   }
 });
+
+test('native execute (#1131): abort during the handshake stops waiting', async () => {
+  const controller = new AbortController();
+  const { url, srv, reqs } = await fakeAnsServer(({ url, body }) => {
+    if (url !== '/mcp') return { status: 404 };
+    const rpc = JSON.parse(body) as { method?: string };
+    if (rpc.method === 'initialize') {
+      controller.abort();
+      return null;
+    }
+    return { status: 400 };
+  });
+  process.env.ANS_MCP_URL = url;
+  try {
+    const ctx = mockCtx();
+    apply(ctx as unknown as Context);
+    const def = ctx.tools.get('ans_search_web') as { execute(a: unknown, e: unknown): Promise<unknown> } | undefined;
+    assert.ok(def, 'ans_search_web not registered');
+    await assert.rejects(
+      () => def!.execute({ query: 'q' }, { agent: undefined, signal: controller.signal }),
+      /aborted/,
+    );
+    assert.equal(reqs.filter((r) => r.body.includes('"initialize"')).length, 1);
+    assert.equal(reqs.filter((r) => r.body.includes('"tools/call"')).length, 0);
+  } finally {
+    srv.close();
+    delete process.env.ANS_MCP_URL;
+  }
+});

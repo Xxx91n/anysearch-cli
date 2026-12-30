@@ -10,6 +10,7 @@ export {
   projectIndexDbPath,
   resolveServerToken,
   readServerToken,
+  readMcpBearer,
   readPublishedServerUrl,
   readServerRegistry,
   writeServerRegistry,

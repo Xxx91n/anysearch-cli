@@ -18,7 +18,7 @@ import {
   type McpServerLockRecord,
   type McpServerRegistryEntry,
 } from "../src/mcp-server-registry.js";
-import { resolveMcpDaemonToken, serverTokenPath } from "../src/local-service.js";
+import { readMcpBearer, resolveMcpDaemonToken, serverTokenPath } from "../src/local-service.js";
 
 function tempHome(tag: string): { home: string; env: NodeJS.ProcessEnv } {
   const home = mkdtempSync(join(tmpdir(), "ans-mcp-registry-" + tag + "-"));
@@ -265,6 +265,21 @@ test("daemon token priority: ANS_MCP_KEY strict override, blanks fall back, neve
     const again = resolveMcpDaemonToken(env);
     assert.equal(again.token, fileToken.token);
     assert.equal(again.generated, false);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("readMcpBearer: client priority is read-only and never creates the token file", () => {
+  const { home, env } = tempHome("client-bearer");
+  try {
+    assert.equal(readMcpBearer({ ...env, ANS_MCP_KEY: "  mcp-key  ", ANS_SERVER_TOKEN: "server-key" }), "mcp-key");
+    assert.equal(readMcpBearer({ ...env, ANS_MCP_KEY: "   ", ANS_SERVER_TOKEN: "  server-key  " }), "server-key");
+    assert.equal(readMcpBearer({ ...env, ANS_MCP_KEY: "", ANS_SERVER_TOKEN: "   " }), null);
+    assert.equal(existsSync(serverTokenPath(env)), false, "readMcpBearer does not create the token file");
+    mkdirSync(join(home, ".ans"), { recursive: true });
+    writeFileSync(serverTokenPath(env), "file-token\n");
+    assert.equal(readMcpBearer(env), "file-token");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

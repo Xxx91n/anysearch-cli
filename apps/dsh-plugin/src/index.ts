@@ -45,8 +45,8 @@ import { makePreToolUseDecision } from '@anysearch-cli/plugin/hooks/preheat';
 import { makePostToolUseDecision } from '@anysearch-cli/plugin/hooks/distill';
 import { DEFAULT_ROUTING_CARD } from '@anysearch-cli/plugin/hooks/routing-card';
 import {
+  readMcpBearer,
   readMcpServerRegistry,
-  readServerToken,
   resolveActiveDomain,
 } from '@anysearch-cli/plugin/hooks/server-token';
 import { resolveHookProject } from '@anysearch-cli/plugin/hooks/project-identity';
@@ -171,23 +171,25 @@ export function resolveMcpBaseUrl(env: NodeJS.ProcessEnv = process.env): string 
 
 /**
  * Design: read-only Bearer resolution — `ANS_MCP_KEY` > `ANS_SERVER_TOKEN` >
- * `~/.ans/server-token`; never create the token file, and a non-empty
- * `ANS_MCP_KEY` strictly overrides the shared install token (blank is unset).
+ * `~/.ans/server-token`; the plugin only reads the token file, and a non-empty
+ * `ANS_MCP_KEY` takes precedence over the shared install token (blank is unset).
  */
 export function resolveMcpBearer(env: NodeJS.ProcessEnv = process.env): string {
-  const key = env.ANS_MCP_KEY?.trim();
-  if (key) return key;
-  return readServerToken(env) ?? '';
+  return readMcpBearer(env) ?? '';
 }
 
 let rpcSeq = 0;
 interface McpChannel { version: string }
+interface ChannelSlot {
+  promise: Promise<McpChannel | null>;
+  settled: boolean;
+}
 /** One MCP initialize/initialized handshake per (base,token); cleared on failure. */
-const channels = new Map<string, Promise<McpChannel | null>>();
+const channels = new Map<string, ChannelSlot>();
 const MAX_CHANNELS = 8;
 
 function channelKey(base: string, token: string): string {
-  return base + '|' + token;
+  return JSON.stringify([base, token]);
 }
 
 async function mcpHandshake(base: string, token: string): Promise<McpChannel | null> {
@@ -206,29 +208,36 @@ async function mcpHandshake(base: string, token: string): Promise<McpChannel | n
 
 function mcpChannel(base: string, token: string): Promise<McpChannel | null> {
   const key = channelKey(base, token);
-  let p = channels.get(key);
-  if (!p) {
-    // Design: never cache a failed handshake — caching null would wedge every
-    // later tool call for the process lifetime; the next call retries instead.
-    let pending: Promise<McpChannel | null>;
-    pending = mcpHandshake(base, token).then(
-      (ch) => {
-        if (!ch && channels.get(key) === pending) channels.delete(key);
-        return ch;
-      },
-      (error) => {
-        if (channels.get(key) === pending) channels.delete(key);
-        throw error;
-      },
-    );
-    channels.set(key, pending);
-    if (channels.size > MAX_CHANNELS) {
-      const oldest = channels.keys().next().value;
-      if (oldest !== undefined) channels.delete(oldest);
-    }
-    p = pending;
+  const existing = channels.get(key);
+  if (existing) {
+    channels.delete(key);
+    channels.set(key, existing);
+    return existing.promise;
   }
-  return p;
+  // Design: a failed handshake is not cached — null would block later calls;
+  // the next call retries instead.
+  const slot = { settled: false } as ChannelSlot;
+  slot.promise = mcpHandshake(base, token).then(
+    (ch) => {
+      slot.settled = true;
+      if (!ch && channels.get(key) === slot) channels.delete(key);
+      return ch;
+    },
+    (error) => {
+      slot.settled = true;
+      if (channels.get(key) === slot) channels.delete(key);
+      throw error;
+    },
+  );
+  channels.set(key, slot);
+  if (channels.size > MAX_CHANNELS) {
+    for (const [staleKey, staleSlot] of channels) {
+      if (staleKey === key || !staleSlot.settled) continue;
+      channels.delete(staleKey);
+      if (channels.size <= MAX_CHANNELS) break;
+    }
+  }
+  return slot.promise;
 }
 
 /** Design: after a transport failure, re-read discovery and refresh the handshake once in the background for the next call. */
@@ -238,6 +247,23 @@ function rehandshakeAfterTransportFailure(): void {
   channels.delete(channelKey(base, token)); // force a fresh initialize
   void mcpChannel(base, token).catch(() => {
     /* a failed handshake cleared its own cache entry; the next call retries */
+  });
+}
+
+function abortError(wire: KernelToolName): Error {
+  return new Error('ans-mcp tools/call ' + wire + ' aborted');
+}
+
+// ES2022 libs: no Promise.withResolvers in this package.
+function waitWithAbort<T>(promise: Promise<T>, signal: AbortSignal, wire: KernelToolName): Promise<T> {
+  if (signal.aborted) return Promise.reject(abortError(wire));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortError(wire));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => { signal.removeEventListener('abort', onAbort); resolve(value); },
+      (error) => { signal.removeEventListener('abort', onAbort); reject(error); },
+    );
   });
 }
 
@@ -261,12 +287,13 @@ async function callAnsTool(wire: KernelToolName, args: Record<string, unknown>, 
   // the project root is unknown (null) no header is sent. A projectPaths the
   // model chose itself is sent through untouched.
   const root = projectRoot();
-  let allowSessionRetry = true;
-  for (;;) {
+  for (let attempt = 0; ; attempt++) {
+    if (exec.signal.aborted) throw abortError(wire);
     const base = resolveMcpBaseUrl();
     const token = resolveMcpBearer();
     const key = channelKey(base, token);
-    const ch = await mcpChannel(base, token);
+    const ch = await waitWithAbort(mcpChannel(base, token), exec.signal, wire);
+    if (exec.signal.aborted) throw abortError(wire);
     if (!ch) {
       throw new Error('ans-mcp unavailable at ' + base + ': MCP initialize handshake failed (endpoint down or auth rejected)');
     }
@@ -285,12 +312,11 @@ async function callAnsTool(wire: KernelToolName, args: Record<string, unknown>, 
       timeoutMs,
       signal: exec.signal,
     });
+    if (exec.signal.aborted) throw abortError(wire);
     if (resp === null) {
-      if (exec.signal.aborted) throw new Error('ans-mcp tools/call ' + wire + ' aborted');
-      // Design: a transport failure re-reads discovery and refreshes the
-      // handshake once in the background, but never replays the request —
-      // ans_chat and other tools can have side effects, so this call fails
-      // clearly and only the next call retries against the refreshed endpoint.
+      // Design: after a transport failure, refresh discovery and the handshake
+      // once in the background without replaying the request — ans_chat can
+      // have side effects, so only the next call retries.
       channels.delete(key);
       rehandshakeAfterTransportFailure();
       throw new Error('ans-mcp tools/call ' + wire + ' failed at ' + base + ': transport error');
@@ -298,8 +324,7 @@ async function callAnsTool(wire: KernelToolName, args: Record<string, unknown>, 
     const rpcError = resp.error as { code?: number; message?: string } | undefined;
     if (rpcError) {
       // session/not-initialized errors re-handshake once; other RPC errors surface.
-      if ((rpcError.code === -32001 || rpcError.code === -32600) && allowSessionRetry) {
-        allowSessionRetry = false;
+      if ((rpcError.code === -32001 || rpcError.code === -32600) && attempt === 0) {
         channels.delete(key);
         continue;
       }
@@ -310,6 +335,7 @@ async function callAnsTool(wire: KernelToolName, args: Record<string, unknown>, 
       const text = (result.content ?? []).map((b) => (b as { text?: string }).text ?? '').filter(Boolean).join('\n');
       throw new Error(text || 'ans tool ' + wire + ' failed upstream');
     }
+    if (exec.signal.aborted) throw abortError(wire);
     // #307: keep the MCP task id for the post-work attribution. It rides the
     // tool value, so the model-facing content is unchanged.
     const taskId = (result?.structuredContent?.closeout as { taskId?: unknown } | undefined)?.taskId;

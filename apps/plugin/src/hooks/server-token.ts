@@ -2,7 +2,7 @@
 // need them outside the server entry (e.g. the dsh in-process adapter).
 export {
   resolveServerToken,
-  readServerToken,
+  readMcpBearer,
   resolveServerEndpoint,
   resolveActiveDomain,
   readServerRegistry,
