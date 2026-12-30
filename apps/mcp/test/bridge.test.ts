@@ -720,6 +720,15 @@ test("two concurrent bridges share one daemon", { timeout: 150000 }, async (t) =
     daemonPid = discovery.pid;
     assert.notEqual(discovery.pid, bridgeA.child.pid);
     assert.notEqual(discovery.pid, bridgeB.child.pid);
+    // The losing daemon registers before it loses the lock and ends its row on
+    // exit; wait for that exit instead of racing it against the DB read.
+    await waitFor(() => {
+      try {
+        return processRows(dbPath).filter((row) => row.endedAt === null && row.entry === "mcp").length === 1;
+      } catch {
+        return false;
+      }
+    }, 15000, "the losing daemon ends its process row");
     const rows = processRows(dbPath);
     const openRows = rows.filter((row) => row.endedAt === null && row.entry === "mcp");
     assert.equal(openRows.length, 1, "one shared daemon process row: " + JSON.stringify(rows));
@@ -744,12 +753,14 @@ test("bridge reuses an already-running healthy daemon instead of starting anothe
   const port = await freePort();
   const daemon = spawnDaemon(["--port", String(port)], env);
   t.after(() => stopDaemon(daemon.child));
-  const bridge = spawnBridge(env, project);
-  t.after(() => bridge.kill());
+  let bridge: BridgeHarness | undefined;
   try {
     const readyPort = await waitDaemonReady(daemon.child, daemon.stderr);
     assert.equal(readyPort, port, daemon.stderr());
 
+    // Start the bridge only after the daemon published its discovery: an eager
+    // bridge started earlier would spawn a second daemon and race this one.
+    bridge = spawnBridge(env, project);
     const list = await handshake(bridge, LEGACY);
     assertToolList(list.result?.tools, "reused daemon bridge");
 
@@ -760,7 +771,7 @@ test("bridge reuses an already-running healthy daemon instead of starting anothe
     assert.equal(rows[0]!.pid, daemon.child.pid);
     assert.equal(processRows(dbPath).some((row) => row.pid === bridge.child.pid), false, "the bridge registers no process row");
   } finally {
-    bridge.kill();
+    bridge?.kill();
     await stopDaemon(daemon.child);
   }
 });
