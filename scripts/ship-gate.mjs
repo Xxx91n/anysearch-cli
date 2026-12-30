@@ -267,10 +267,9 @@ function stepStaticAssertions() {
   // 1d.: stdout purity — apps/mcp/src + packages/kernel/src must
   // not call console.* / process.stdout.* (server stdio purity contract).
   // Plugin hooks legitimately write stdout (host contract); they are out of scope.
-  // `ans mcp status` prints its report to stdout in status mode; allow exactly
-  // that known literal in status.ts, so any other stdout/console write there
-  // (or in its imported helpers) still fails this scan.
-  const stdoutAllowed = new Map([["apps/mcp/src/status.ts", ["process.stdout.write(text)"]]]);
+  // `ans mcp status` prints its report to stdout in status mode; allow that
+  // one literal exactly once in status.ts, so any extra write still fails.
+  const stdoutAllowed = new Map([["apps/mcp/src/status.ts", "process.stdout.write(text)"]]);
   const dirty = [];
   for (const dir of ["apps/mcp/src", "packages/kernel/src"]) {
     const abs = path.join(ROOT, dir);
@@ -284,7 +283,12 @@ function stepStaticAssertions() {
         else if (/\.(ts|mts|cts)$/.test(e.name)) {
           const rel = path.relative(ROOT, p).split(path.sep).join("/");
           let src = fs.readFileSync(p, "utf8");
-          for (const literal of stdoutAllowed.get(rel) ?? []) src = src.split(literal).join("");
+          const allowed = stdoutAllowed.get(rel);
+          if (allowed) {
+            const parts = src.split(allowed);
+            if (parts.length > 2) dirty.push(`${rel} — allowed stdout literal repeated`);
+            src = parts.join("");
+          }
           const re = /(console\.(log|info|warn|error)|process\.stdout\.(write|dir))\b/g;
           let m;
           while ((m = re.exec(src))) {

@@ -15,10 +15,9 @@
 // The first three need the browser; the fourth is headless by necessity, because
 // a headless profile composes no answerer.
 //
-// All ANS state stays in one temporary directory: DSH_HOME, HOME/USERPROFILE,
-// the workspace, both local servers, their stores and ANS_SERVER_REGISTRY. The
-// policy server must not write the real ~/.ans/server.json. The directory is
-// deleted on exit unless --keep is passed.
+// Everything lives in one temporary directory: DSH_HOME, the workspace, both
+// local servers and their ANS stores; the directory is deleted on exit unless
+// --keep is passed.
 //
 // Prerequisites:
 //   Node 22.15+ for built-in zstd decompression of dsh session logs
@@ -58,11 +57,11 @@ const results = [];
 const children = [];
 let temp = "";
 
-// Strip the host's ANS_* overrides from every child; only ANS_LLM_* is inherited.
-// Processes that need sandbox paths get ansHomeEnv from the caller.
+// Strip the host's ANS_* overrides from spawned children; only ANS_LLM_* is
+// inherited (the script itself reads ANS_ACCEPTANCE_* from process.env).
 const BASE_ENV = Object.fromEntries(
-  Object.entries(process.env).filter(([key]) =>
-    !key.startsWith("ANS_") || key.startsWith("ANS_LLM_")),
+  Object.entries(process.env).filter(([key, value]) =>
+    value !== undefined && (!key.startsWith("ANS_") || key.startsWith("ANS_LLM_"))),
 );
 
 function recordPass(name, detail) {
@@ -461,11 +460,11 @@ async function main() {
     HOME: ansHome,
     USERPROFILE: ansHome,
     ANS_SERVER_REGISTRY: join(ansHome, "server.json"),
-    ANS_SERVER_TOKEN: token,
   };
   const dshEnv = {
     DSH_HOME: dshHome,
     ...ansHomeEnv,
+    ANS_SERVER_TOKEN: token,
     ANS_SERVER_URL: "",
     ANS_MCP_URL: "",
     ANS_DOMAINS_DIR: domains,
@@ -521,6 +520,7 @@ async function main() {
     cwd: temp,
     env: {
       ...ansHomeEnv,
+      ANS_SERVER_TOKEN: token,
       ANS_SERVER_PORT: String(policyPort),
       ANS_PROJECT_DB: join(ansHome, "project-index.db"),
       ANS_DB_PATH: join(ansHome, DB_FILENAME),

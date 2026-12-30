@@ -125,6 +125,13 @@ export function readServerToken(env: NodeJS.ProcessEnv = process.env): string | 
   }
 }
 
+/** Read-only daemon client token: ANS_MCP_KEY > ANS_SERVER_TOKEN > token file; never mints one. */
+export function readMcpDaemonToken(env: NodeJS.ProcessEnv = process.env): string | null {
+  const mcpKey = env.ANS_MCP_KEY?.trim();
+  if (mcpKey) return mcpKey;
+  return readServerToken(env);
+}
+
 /** Read the published address without creating anything or contacting the server. */
 export function readPublishedServerUrl(env: NodeJS.ProcessEnv = process.env): string {
   const fromEnv = env.ANS_SERVER_URL?.trim();
@@ -373,15 +380,16 @@ export type LocalHealthProbe =
   | { kind: "network"; message: string }
   | { kind: "invalid"; message: string };
 
-/** 带 Bearer 探本机 /health，默认 2 秒超时，不抛异常。 */
+/** Probe a loopback service's /health with a Bearer token; defaults to 2 seconds. */
 export async function probeLocalHealth(url: string, token: string, timeoutMs = 2000): Promise<LocalHealthProbe> {
   const origin = loopbackUrl(url);
   if (!origin) return { kind: "network", message: "不是 loopback 地址，没探" };
+  const effectiveTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 2000;
   let response: Response;
   try {
     response = await fetch(origin + "/health", {
       headers: { Authorization: "Bearer " + token },
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(effectiveTimeout),
     });
   } catch (error) {
     return { kind: "network", message: errorText(error) };
@@ -407,6 +415,7 @@ export async function probeLocalHealth(url: string, token: string, timeoutMs = 2
   try {
     parsed = await response.json();
   } catch (error) {
+    await discard();
     const errorName = error && typeof error === "object" && "name" in error && typeof error.name === "string"
       ? error.name
       : "";

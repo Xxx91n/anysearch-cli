@@ -745,7 +745,7 @@ export class TaskRegistry {
   /** The owner probe both open-lists share: alive / dead / unknown, no guess. */
   private probeOwnerState(host: string, pid: number): "alive" | "dead" | "unknown" {
     const self = this.owner.host;
-    // 空 host 是旧数据的兼容口径；Windows 机器名大小写不敏感。
+    // Empty host keeps legacy rows local; Windows hostnames compare case-insensitively.
     const sameHost = host.length === 0 || host === self ||
       (process.platform === "win32" && host.toLowerCase() === self.toLowerCase());
     if (!sameHost) return "unknown";
@@ -844,7 +844,12 @@ export function openTaskRegistryReadonly(dbPath: string, opts: TaskRegistryOptio
       ["upgrade_gate", ["gate_id", "opened_at", "opened_by_pid", "opened_by_host", "note"]],
     ];
     for (const [table, columns] of required) {
-      if (!tableHasColumns(db, table, columns)) throw new Error("old registry schema: missing " + table + " columns");
+      if (tableHasColumns(db, table, columns)) continue;
+      const present = new Set(
+        (db.prepare("PRAGMA table_info(" + table + ")").all() as Array<{ name: string }>).map((row) => row.name),
+      );
+      const missing = columns.filter((column) => !present.has(column));
+      throw new Error("old registry schema: " + table + " missing " + (missing.length ? missing.join(", ") : "table"));
     }
     return new TaskRegistry(db, { ...opts, ownsConnection: true });
   } catch (error) {

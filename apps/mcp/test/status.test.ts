@@ -361,6 +361,28 @@ test("ans mcp status classifies unhealthy /health replies", async () => {
   }
 });
 
+test("formatMcpStatus strips control chars and line separators from report fields", async () => {
+  const { home, cleanup } = tempHome("control");
+  try {
+    const report = await collectMcpStatus(sandboxEnv(home));
+    report.gate = {
+      gateId: "gate\nfake",
+      openedAt: "now",
+      openedByPid: 1,
+      openedByHost: "host\u2028evil",
+      note: "\x1b[31mred\r\nnext",
+      ownerState: "alive",
+    };
+    const text = formatMcpStatus(report);
+    assert.equal(text.includes("\x1b"), false);
+    assert.equal(text.includes("\u2028"), false);
+    assert.equal(text.includes("gate\nfake"), false);
+    assert.equal(text.split("\n").filter((line) => line.startsWith("升级准入：")).length, 1);
+  } finally {
+    cleanup();
+  }
+});
+
 test("ans mcp status reports a corrupt discovery file and a 401 /health without creating anything", { timeout: 60000 }, async () => {
   const { home, cleanup } = tempHome("corrupt");
   const dbPath = join(home, "ans.db");

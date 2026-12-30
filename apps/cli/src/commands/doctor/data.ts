@@ -1,5 +1,6 @@
 // 数据层：库路径、库布局、迁移前备份、正文块与记忆向量的积压、用户根的访问保护、常驻插件服务。
 // 库路径和迁移状态各包一个 try，抛了只让对应那一行记未检查；这一层只读，不跑子进程、不迁移、不写文件。
+// 权限记录来自 repair.ts 并随 ctx 传进来；常驻插件服务行 --live 才探 /health。
 
 import { existsSync, accessSync, constants } from "node:fs";
 import path from "node:path";
@@ -338,6 +339,7 @@ async function pluginServiceRow(ctx: DataContext): Promise<DiagEntry> {
       detail: "没找到安装令牌；需要项目索引回退时手动启动 ans-plugin-server",
     };
   }
+  // 只认 loopback origin；拒掉时不回显原始 URL（可能带凭据）。
   let explicitUrl: string | null = null;
   let explicitInvalid = false;
   const explicitRaw = ctx.env.ANS_SERVER_URL?.trim();
@@ -352,7 +354,7 @@ async function pluginServiceRow(ctx: DataContext): Promise<DiagEntry> {
       name: "常驻插件服务",
       state: "unchecked",
       mode: "offline",
-      detail: "ANS_SERVER_URL 不是 loopback 地址，没探",
+      detail: "ANS_SERVER_URL 不是 loopback 地址（只探本机已发布地址），没探",
     };
   }
   const publishedUrl = explicitUrl ?? readServerRegistry(ctx.env)?.url ?? null;
@@ -362,7 +364,7 @@ async function pluginServiceRow(ctx: DataContext): Promise<DiagEntry> {
       name: "常驻插件服务",
       state: "unconfigured",
       mode: "offline",
-      detail: "有安装令牌，但没有已发布地址（注册表里没有有效记录）；需要时手动启动 ans-plugin-server",
+      detail: "有安装令牌，但没有已发布地址（注册表里没有可用记录：地址不是本机或进程已不在）；需要时手动启动 ans-plugin-server",
     };
   }
   if (!ctx.live) {
@@ -376,7 +378,9 @@ async function pluginServiceRow(ctx: DataContext): Promise<DiagEntry> {
     };
   }
   const url = publishedUrl;
+  // /health 默认 2 秒超时。
   const probe = await probeLocalHealth(url, token);
+  const sourceNote = explicitUrl ? "（地址来自 ANS_SERVER_URL）" : "";
   if (probe.kind !== "ok") {
     let detail: string;
     switch (probe.kind) {
@@ -384,7 +388,7 @@ async function pluginServiceRow(ctx: DataContext): Promise<DiagEntry> {
         detail = `连不上 ${url}/health：${probe.message.slice(0, 160)}`;
         break;
       case "unauthorized":
-        detail = `插件服务 ${url}/health 返回 HTTP ${probe.status}：令牌被拒`;
+        detail = `插件服务 ${url}/health 返回 HTTP ${probe.status}：令牌被拒（确认驱动插件的令牌和插件服务启动时一致：ANS_SERVER_TOKEN 或 ~/.ans/server-token，必要时重启插件服务）`;
         break;
       case "http":
         detail = `插件服务 ${url}/health 返回 HTTP ${probe.status}`;
@@ -396,7 +400,7 @@ async function pluginServiceRow(ctx: DataContext): Promise<DiagEntry> {
         detail = `插件服务 ${url}/health 回包不是 status: ok`;
         break;
     }
-    return { layer: "data", name: "常驻插件服务", state: "failed", mode: "live", detail };
+    return { layer: "data", name: "常驻插件服务", state: "failed", mode: "live", detail: detail + sourceNote };
   }
   const timestampValue: unknown = "timestamp" in probe.body ? probe.body.timestamp : undefined;
   if (typeof timestampValue !== "number" || !Number.isFinite(timestampValue)) {
@@ -405,7 +409,7 @@ async function pluginServiceRow(ctx: DataContext): Promise<DiagEntry> {
       name: "常驻插件服务",
       state: "failed",
       mode: "live",
-      detail: `插件服务 ${url}/health 回包缺少 timestamp（不像 ans-plugin-server${explicitUrl ? "；地址来自 ANS_SERVER_URL" : ""}）`,
+      detail: `插件服务 ${url}/health 回包缺少 timestamp（不像 ans-plugin-server）` + sourceNote,
     };
   }
   return {

@@ -1,5 +1,4 @@
-// `ans mcp status`：只读打印当前领域的发现文件、daemon /health、进程/任务登记、升级准入和暂停记录。
-// 缺文件就报缺，不新建；只有找到只读令牌才探 /health。
+// ans mcp status：打印当前领域的发现文件、daemon /health、进程/任务登记、升级准入和暂停记录。
 import { existsSync } from "node:fs";
 import {
   errorText,
@@ -12,7 +11,7 @@ import {
   readMcpServerRegistry,
   type McpServerRegistryEntry,
 } from "@anysearch-cli/store/mcp-server-registry";
-import { probeLocalHealth, readServerToken, resolveActiveDomain } from "@anysearch-cli/store/local-service";
+import { probeLocalHealth, readMcpDaemonToken, resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import { readUpgradePauseRecord, type PauseRecord } from "@anysearch-cli/store/upgrade-pause";
 
 type OwnerState = "alive" | "dead" | "unknown";
@@ -66,29 +65,22 @@ export interface McpStatusReport {
   dbPath: string;
   dbPresent: boolean;
   dbError: string | null;
+  dbUnread: boolean;
   processes: StatusProcessRow[];
   tasks: StatusTaskRow[];
   gate: StatusGate | null;
   pause: PauseRecord | undefined;
 }
 
-function probeToken(env: NodeJS.ProcessEnv): string | null {
-  // 按 daemon 的优先级只读拿令牌，不新建：ANS_MCP_KEY > ANS_SERVER_TOKEN > 令牌文件。
-  const key = env.ANS_MCP_KEY?.trim();
-  if (key) return key;
-  return readServerToken(env);
-}
-
 async function probeHealth(entry: McpServerRegistryEntry, env: NodeJS.ProcessEnv): Promise<StatusHealth> {
-  const token = probeToken(env);
+  const token = readMcpDaemonToken(env);
   if (!token) return { ok: false, reason: "没有可用的令牌，未探测" };
   const probe = await probeLocalHealth(entry.url, token);
   if (probe.kind === "network") {
     return { ok: false, reason: "连不上：" + probe.message.slice(0, 160) };
   }
   if (probe.kind === "unauthorized") {
-    const hint = env.ANS_MCP_KEY?.trim() ? "（客户端用了 ANS_MCP_KEY，确认和 daemon 一致）" : "";
-    return { ok: false, reason: "HTTP 401：令牌被拒" + hint };
+    return { ok: false, reason: "HTTP 401：令牌被拒（确认和 daemon 的 ANS_MCP_KEY / 安装令牌一致）" };
   }
   if (probe.kind === "http") {
     return { ok: false, reason: "HTTP " + probe.status };
@@ -188,7 +180,7 @@ function readRegistryRows(dbPath: string): RegistryReadResult {
 export async function collectMcpStatus(env: NodeJS.ProcessEnv = process.env): Promise<McpStatusReport> {
   const active = resolveActiveDomain(env);
   const domain = tryDomainName(active.name);
-  const domainError = domain === null ? "领域名不合法（不能是 . 或 ..，也不能带 / 或 \\）" : null;
+  const domainError = domain === null ? "领域名不合法（不能为空、. 或 ..，也不能带 /、\\ 或空字符）" : null;
   const discoveryPath = domain === null ? null : ansMcpServerRegistryPath(env, domain);
   const discoveryPresent = discoveryPath !== null && existsSync(discoveryPath);
   const discovery = domain === null ? null : readMcpServerRegistry(env, domain);
@@ -207,6 +199,7 @@ export async function collectMcpStatus(env: NodeJS.ProcessEnv = process.env): Pr
     dbPath,
     dbPresent: dbPath !== ":memory:" && existsSync(dbPath),
     dbError: registry.error,
+    dbUnread: domain === null,
     processes: registry.processes,
     tasks: registry.tasks,
     gate: registry.gate,
@@ -257,10 +250,10 @@ export function formatMcpStatus(report: McpStatusReport): string {
       lines.push("/health：" + (health ? health.reason : "没探"));
     }
   }
-  if (report.domainError) {
+  if (report.dbUnread) {
     lines.push("进程登记库：没读（领域名不合法）");
   } else if (report.dbError) {
-    lines.push("进程登记库读不了：" + report.dbError);
+    lines.push("进程登记库读不了：" + report.dbError + "（" + report.dbPath + "）");
     lines.push("entry=mcp 进程行：没读（库读不了）");
     lines.push("未收尾的 mcp.* 任务：没读（库读不了）");
     lines.push("升级准入：没读（库读不了）");
@@ -298,13 +291,13 @@ export function formatMcpStatus(report: McpStatusReport): string {
   }
   if (report.pause) {
     lines.push(
-      "暂停记录：有（gate " + report.pause.gateId + "，排空于 " + report.pause.drainedAt +
+      "暂停记录：有（全局记录；gate " + report.pause.gateId + "，排空于 " + report.pause.drainedAt +
       "，当时 build " + (report.pause.from.buildId ?? "没有构建记录") + "）",
     );
   } else {
     lines.push("暂停记录：无");
   }
-  return lines.map((line) => line.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ")).join("\n") + "\n";
+  return lines.map((line) => line.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, " ")).join("\n") + "\n";
 }
 
 export async function runMcpStatus(
