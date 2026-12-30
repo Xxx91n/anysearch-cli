@@ -17,7 +17,6 @@ import {
   buildId,
   ensureOwnerOnlyDb,
   openTaskRegistry,
-  readBuildInfo,
   type BuildInfo,
   type RegisteredProcess,
   type TaskRegistry,
@@ -45,19 +44,13 @@ export function mcpBuildInfo(file: string = mcpBuildInfoFile()): BuildInfo | nul
   return readBuildInfo(file);
 }
 
-/**
- * 磁盘上出现了和本进程执行版本不同的有效构建时返回它的标识；任一侧是
- * null（没打标、文件缺失或损坏）或两者相同都返回 null。
- *
- * 未知绝不当成 stale：只有两份都读得出来、确实不同才说明文件换了。
- */
-// Design: 任一侧读不出来都返回 null（未知），不当 stale — 文件可能正被半装或损坏，只有两份都有效且不同才说明换版。
+/** 读不到本进程或磁盘的戳就返回 null；只有两份都读得出且不同才返回磁盘上的新 id。 */
 export function changedDiskBuildId(
   executingBuildId: string | null,
   file: string = mcpBuildInfoFile(),
 ): string | null {
   if (executingBuildId === null) return null;
-  const disk = readBuildInfo(file);
+  const disk = mcpBuildInfo(file);
   if (disk === null) return null;
   const diskId = buildId(disk);
   return diskId === executingBuildId ? null : diskId;

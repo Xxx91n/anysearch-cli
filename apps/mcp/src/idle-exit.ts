@@ -144,14 +144,14 @@ export function startIdleExit(opts: IdleExitOptions): IdleExitWatch {
       hold();
       return;
     }
-    // Design: 连续两次读到同一个新 buildId 才退 — 单次看到可能撞上换文件的半装窗口，未知/变回旧版都不算确认。
+    // Design: 连续两次读到同一个新 buildId 才按换版退 — 单次看到可能撞上换文件的半装窗口。
+    // 读到旧版、坏文件或没打标时不按换版算，空闲窗口到了仍走普通空闲退出。
     const changed = safe(() => opts.changedBuildId?.() ?? null, null);
     if (changed !== null && changed !== pendingBuildId) {
       pendingBuildId = changed;
       schedule();
       return;
     }
-    pendingBuildId = null;
     shuttingDown = true;
     clear();
     try {
