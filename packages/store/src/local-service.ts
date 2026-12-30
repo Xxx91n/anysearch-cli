@@ -132,6 +132,23 @@ export function readMcpDaemonToken(env: NodeJS.ProcessEnv = process.env): string
   return readServerToken(env);
 }
 
+function explicitMcpBearer(env: NodeJS.ProcessEnv): string | null {
+  const mcpKey = env.ANS_MCP_KEY?.trim();
+  if (mcpKey) return mcpKey;
+  const serverToken = env.ANS_SERVER_TOKEN?.trim();
+  return serverToken || null;
+}
+
+/** Read-only MCP Bearer: `ANS_MCP_KEY` > `ANS_SERVER_TOKEN` > `~/.ans/server-token`; does not create the token file. */
+export function readMcpBearer(env: NodeJS.ProcessEnv = process.env): string | null {
+  return explicitMcpBearer(env) ?? readServerToken(env);
+}
+
+/** Whether ANS_MCP_KEY or ANS_SERVER_TOKEN explicitly provides the bearer. */
+export function hasExplicitMcpBearer(env: NodeJS.ProcessEnv = process.env): boolean {
+  return explicitMcpBearer(env) !== null;
+}
+
 /** Read the published address without creating anything or contacting the server. */
 export function readPublishedServerUrl(env: NodeJS.ProcessEnv = process.env): string {
   const fromEnv = env.ANS_SERVER_URL?.trim();
@@ -309,10 +326,8 @@ export interface McpDaemonToken {
  * unset. Otherwise `ANS_SERVER_TOKEN` (trimmed), then `resolveServerToken`.
  */
 export function resolveMcpDaemonToken(env: NodeJS.ProcessEnv = process.env): McpDaemonToken {
-  const mcpKey = env.ANS_MCP_KEY?.trim();
-  if (mcpKey) return { token: mcpKey, generated: false, path: null };
-  const fromEnv = env.ANS_SERVER_TOKEN?.trim();
-  if (fromEnv) return { token: fromEnv, generated: false, path: null };
+  const explicit = explicitMcpBearer(env);
+  if (explicit) return { token: explicit, generated: false, path: null };
   const resolved = resolveServerToken(env);
   return { token: resolved.token, generated: resolved.generated, path: resolved.path };
 }

@@ -4,9 +4,10 @@
  * Thin Cordis bundle: hooks layer + native tool plane . Zero
  * runtime deps; @deepseek-ai/* packages are devDep TYPE-ONLY imports (the
  * compile-time churn alarm — an upstream contract change breaks this build,
- * which is the point). All business logic stays in the anysearch server at
- * 127.0.0.1 over HTTP IPC (fail-open by contract); anysearch capability is
- * re-used from @anysearch-cli/plugin hook modules bundled into lib/index.js
+ * which is the point). All business logic stays in the anysearch server over
+ * HTTP IPC; hooks fail open except the URL policy, and the native tool plane
+ * reports an unavailable MCP endpoint as a clear error. anysearch capability
+ * is re-used from @anysearch-cli/plugin hook modules bundled into lib/index.js
  * at build time.
  *
  * Five hook surfaces:
@@ -19,8 +20,9 @@
  * tools/result → unused (a non-awaited notification is no place for a write)
  * Tool plane:
  * ctx.tools.register → five native ans_* tools; execute = MCP tools/call
- * over the ans-mcp HTTP endpoint (zero business logic); the MCP task id is
- * carried into the tool value so the index write can name its parent (#307)
+ * over the ans-mcp HTTP endpoint (endpoint and bearer resolved per call);
+ * the MCP task id is carried into the tool value so the index write can name
+ * its parent (#307)
  */
 import type { Context } from '@deepseek-ai/cordis';
 import type { Agent, SessionStartSource } from '@deepseek-ai/dsh-agent';
@@ -42,7 +44,13 @@ import { isAnsTool, callServer, unwrapToolResponse, type HookDecision, type Hook
 import { makePreToolUseDecision } from '@anysearch-cli/plugin/hooks/preheat';
 import { makePostToolUseDecision } from '@anysearch-cli/plugin/hooks/distill';
 import { DEFAULT_ROUTING_CARD } from '@anysearch-cli/plugin/hooks/routing-card';
-import { resolveServerToken } from '@anysearch-cli/plugin/hooks/server-token';
+import {
+  hasExplicitMcpBearer,
+  loopbackUrl,
+  readMcpBearer,
+  readMcpServerRegistry,
+  resolveActiveDomain,
+} from '@anysearch-cli/plugin/hooks/server-token';
 import { resolveHookProject } from '@anysearch-cli/plugin/hooks/project-identity';
 import { indexToProject } from '@anysearch-cli/plugin/hooks/index-entries';
 import { ANS_TOOL_TIMEOUTS } from './tool-timeouts.js';
@@ -145,101 +153,278 @@ const ANS_NATIVE_TOOLS: readonly AnsNativeTool[] = KERNEL_TOOL_NAMES.map((wire) 
   timeoutMs: ANS_TOOL_TIMEOUTS[wire],
 }));
 
-/** ans-mcp HTTP transport base (POST {base}/mcp); `ans mcp --transport http` serves it. */
-const mcpBaseUrl = (): string => process.env.ANS_MCP_URL || 'http://127.0.0.1:3001';
-/** Bearer for the MCP endpoint: ANS_MCP_KEY when the server enforces auth, else the server token. */
-const mcpBearer = (): string => process.env.ANS_MCP_KEY || resolveServerToken().token;
+/** Default ans-mcp HTTP transport base (POST {base}/mcp); `ans-mcp --transport http` serves it. */
+const DEFAULT_MCP_BASE_URL = 'http://127.0.0.1:3001';
 const MCP_ACCEPT = 'application/json, text/event-stream';
+
+function validatedMcpBaseUrl(raw: string, label: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error(label + ' is not a valid URL');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(label + ' must be an http(s) URL');
+  }
+  if (loopbackUrl(raw) === null && parsed.protocol !== 'https:') {
+    throw new Error(label + ' must use https for non-loopback endpoints');
+  }
+  if (parsed.search || parsed.hash || parsed.username || parsed.password) {
+    throw new Error(label + ' must not contain query, fragment or credentials');
+  }
+  return parsed.origin + parsed.pathname.replace(/\/+$/, '');
+}
+
+/** Resolve the endpoint per call: ANS_MCP_URL > active domain discovery > 3001. */
+export function resolveMcpBaseUrl(env: NodeJS.ProcessEnv = process.env): string {
+  const explicit = env.ANS_MCP_URL?.trim();
+  if (explicit) return validatedMcpBaseUrl(explicit, 'ANS_MCP_URL');
+  const domain = resolveActiveDomain(env).name;
+  const record = readMcpServerRegistry(env, domain);
+  if (record) return validatedMcpBaseUrl(record.url, 'MCP discovery URL');
+  return DEFAULT_MCP_BASE_URL;
+}
+
+/** Read-only bearer: ANS_MCP_KEY > ANS_SERVER_TOKEN > ~/.ans/server-token. */
+export function resolveMcpBearer(env: NodeJS.ProcessEnv = process.env): string {
+  return readMcpBearer(env) ?? '';
+}
+
+function assertRemoteEndpointAllowed(base: string, env: NodeJS.ProcessEnv = process.env): void {
+  if (loopbackUrl(base) !== null) return;
+  if (!hasExplicitMcpBearer(env)) {
+    throw new Error('ANS_MCP_KEY or ANS_SERVER_TOKEN is required for a non-loopback MCP endpoint: ' + base);
+  }
+}
 
 let rpcSeq = 0;
 interface McpChannel { version: string }
-/** One MCP initialize/initialized handshake per (base,token); cleared on failure. */
-const channels = new Map<string, Promise<McpChannel | null>>();
+interface ChannelSlot {
+  promise: Promise<McpChannel>;
+  settled: boolean;
+  waiters: number;
+  controller: AbortController;
+}
+/** One MCP initialize/initialized handshake per (base,token); failures are not cached. */
+const channels = new Map<string, ChannelSlot>();
+const MAX_CHANNELS = 8;
 
-async function mcpHandshake(base: string, token: string): Promise<McpChannel | null> {
+function channelKey(base: string, token: string): string {
+  return JSON.stringify([base, token]);
+}
+
+function handshakeUnavailable(base: string, status: number | undefined, malformed: boolean): Error {
+  let reason = 'endpoint down';
+  if (malformed) reason = 'malformed response';
+  else if (status !== undefined) reason = 'HTTP ' + status;
+  return new Error('ans-mcp unavailable at ' + base + ': MCP initialize handshake failed (' + reason + ')');
+}
+
+async function mcpHandshake(base: string, token: string, signal: AbortSignal): Promise<McpChannel> {
+  if (signal.aborted) throw new Error('ans-mcp handshake aborted');
+  let status: number | undefined;
+  let malformed = false;
   const init = await callServer(base + '/mcp', token, {
     jsonrpc: '2.0', id: ++rpcSeq, method: 'initialize',
     params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'anysearch-dsh-plugin', version: PKG_VERSION } },
-  }, { headers: { Accept: MCP_ACCEPT }, timeoutMs: 15_000 });
+  }, {
+    headers: { Accept: MCP_ACCEPT },
+    timeoutMs: 15_000,
+    signal,
+    onHttpStatus: (code) => { status = code; },
+    onMalformedBody: () => { malformed = true; },
+  });
+  if (signal.aborted) throw new Error('ans-mcp handshake aborted');
+  if (status === 401 || status === 403) throw new Error('ans-mcp auth rejected at ' + base + ' (HTTP ' + status + ')');
   const negotiated = (init?.result as { protocolVersion?: unknown } | undefined)?.protocolVersion;
-  if (typeof negotiated !== 'string' || negotiated.length === 0) return null;
+  if (typeof negotiated !== 'string' || negotiated.length === 0) throw handshakeUnavailable(base, status, malformed);
+  status = undefined;
+  malformed = false;
   const ack = await callServer(base + '/mcp', token, {
     jsonrpc: '2.0', method: 'notifications/initialized',
-  }, { headers: { Accept: MCP_ACCEPT, 'MCP-Protocol-Version': negotiated }, timeoutMs: 15_000 });
-  if (ack === null) return null;
+  }, {
+    headers: { Accept: MCP_ACCEPT, 'MCP-Protocol-Version': negotiated },
+    timeoutMs: 15_000,
+    signal,
+    onHttpStatus: (code) => { status = code; },
+    onMalformedBody: () => { malformed = true; },
+  });
+  if (signal.aborted) throw new Error('ans-mcp handshake aborted');
+  if (status === 401 || status === 403) throw new Error('ans-mcp auth rejected at ' + base + ' (HTTP ' + status + ')');
+  if (ack === null) throw handshakeUnavailable(base, status, malformed);
   return { version: negotiated };
 }
 
-function mcpChannel(base: string, token: string): Promise<McpChannel | null> {
-  const key = base + '|' + token;
-  let p = channels.get(key);
-  if (!p) { p = mcpHandshake(base, token); channels.set(key, p); }
-  return p;
+function mcpChannel(base: string, token: string): ChannelSlot {
+  const key = channelKey(base, token);
+  const existing = channels.get(key);
+  if (existing) {
+    channels.delete(key);
+    channels.set(key, existing);
+    return existing;
+  }
+  // Failed handshakes are not cached so the next call retries.
+  const slot = { settled: false, waiters: 0, controller: new AbortController() } as ChannelSlot;
+  slot.promise = mcpHandshake(base, token, slot.controller.signal).then(
+    (ch) => {
+      slot.settled = true;
+      return ch;
+    },
+    (error) => {
+      slot.settled = true;
+      if (channels.get(key) === slot) channels.delete(key);
+      throw error;
+    },
+  );
+  channels.set(key, slot);
+  if (channels.size > MAX_CHANNELS) {
+    for (const settled of [true, false]) {
+      for (const [staleKey, staleSlot] of channels) {
+        if (staleKey === key || staleSlot.settled !== settled) continue;
+        channels.delete(staleKey);
+        if (!staleSlot.settled && staleSlot.waiters === 0) staleSlot.controller.abort();
+        if (channels.size <= MAX_CHANNELS) break;
+      }
+      if (channels.size <= MAX_CHANNELS) break;
+    }
+  }
+  return slot;
 }
 
+async function awaitMcpChannel(base: string, token: string, signal: AbortSignal, wire: KernelToolName): Promise<McpChannel> {
+  const key = channelKey(base, token);
+  const slot = mcpChannel(base, token);
+  slot.waiters++;
+  try {
+    return await waitWithAbort(slot.promise, signal, wire);
+  } finally {
+    slot.waiters--;
+    if (signal.aborted && slot.waiters === 0 && !slot.settled) {
+      slot.controller.abort();
+      if (channels.get(key) === slot) channels.delete(key);
+    }
+  }
+}
+
+/** Refresh discovery and the handshake in the background for the next call; the failed request is not replayed. */
+function rehandshakeAfterTransportFailure(): void {
+  try {
+    const base = resolveMcpBaseUrl();
+    assertRemoteEndpointAllowed(base);
+    const token = resolveMcpBearer();
+    channels.delete(channelKey(base, token));
+    void mcpChannel(base, token).promise.catch(() => {});
+  } catch {
+    /* reported by the next call */
+  }
+}
+
+function abortError(wire: KernelToolName): Error {
+  return new Error('ans-mcp tools/call ' + wire + ' aborted');
+}
+
+// ES2022 libs: no Promise.withResolvers in this package.
+function waitWithAbort<T>(promise: Promise<T>, signal: AbortSignal, wire: KernelToolName): Promise<T> {
+  if (signal.aborted) return Promise.reject(abortError(wire));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortError(wire));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => { signal.removeEventListener('abort', onAbort); resolve(value); },
+      (error) => { signal.removeEventListener('abort', onAbort); reject(error); },
+    );
+  });
+}
+
+interface AnsToolResult { content: ContentBlock[]; taskId?: string }
+
 /**
- * execute body: MCP tools/call through the shared callServer contract
- * (Bearer + propagation trio + fail-open). Reachable-but-erroring calls
- * materialize as thrown tool errors; transport failure degrades to the
- * canonical empty value (the AGENTS.md "empty results" contract).
+ * Run one MCP tools/call. Upstream errors throw; an unavailable endpoint or
+ * transport failure throws a clear error instead of an empty result. Transport
+ * failures refresh the handshake for the next call without replaying the failed
+ * request (ans_chat has side effects).
  *
- * #307: the MCP side reports its per-call task in `structuredContent.closeout`.
- * It is carried into the tool VALUE (not the model-facing content) so the
- * awaited post-execute can name the task this call ran as when it sends the
- * project-index write. A host that does not know the id simply forwards none;
- * the service records "no link" instead of inventing one.
+ * The MCP task id from `structuredContent.closeout` rides the tool value so
+ * the post-execute index write can name its parent without changing the
+ * model-facing content.
  */
-async function callAnsTool(wire: KernelToolName, args: Record<string, unknown>, exec: ToolRunContext, timeoutMs: number): Promise<{ content: ContentBlock[]; taskId?: string }> {
-  const base = mcpBaseUrl();
-  const token = mcpBearer();
+async function callAnsToolOnce(wire: KernelToolName, args: Record<string, unknown>, root: string | null, exec: ToolRunContext, timeoutMs: number, allowSessionRetry: true): Promise<AnsToolResult | null>;
+async function callAnsToolOnce(wire: KernelToolName, args: Record<string, unknown>, root: string | null, exec: ToolRunContext, timeoutMs: number, allowSessionRetry: false): Promise<AnsToolResult>;
+async function callAnsToolOnce(wire: KernelToolName, args: Record<string, unknown>, root: string | null, exec: ToolRunContext, timeoutMs: number, allowSessionRetry: boolean): Promise<AnsToolResult | null> {
+  if (exec.signal.aborted) throw abortError(wire);
+  const base = resolveMcpBaseUrl();
+  assertRemoteEndpointAllowed(base);
+  const token = resolveMcpBearer();
+  const key = channelKey(base, token);
+  const ch = await awaitMcpChannel(base, token, exec.signal, wire);
+  if (exec.signal.aborted) throw abortError(wire);
+  let httpStatus: number | undefined;
+  let malformed = false;
+  const resp = await callServer(base + '/mcp', token, {
+    jsonrpc: '2.0', id: ++rpcSeq, method: 'tools/call',
+    params: { name: wire, arguments: args },
+  }, {
+    sessionId: sessionIdOf(exec.agent),
+    headers: {
+      Accept: MCP_ACCEPT,
+      'MCP-Protocol-Version': ch.version,
+      // Percent-encode: HTTP header values are ByteString-only, so a raw
+      // non-ASCII project root would make fetch throw and collapse the call.
+      ...(root === null ? {} : { [ANS_PROJECT_HEADER]: encodeProjectHeader(root) }),
+    },
+    timeoutMs,
+    signal: exec.signal,
+    onHttpStatus: (status) => { httpStatus = status; },
+    onMalformedBody: () => { malformed = true; },
+  });
+  if (exec.signal.aborted) throw abortError(wire);
+  if (resp === null) {
+    if (httpStatus === 401 || httpStatus === 403) {
+      channels.delete(key);
+      throw new Error('ans-mcp tools/call ' + wire + ' failed at ' + base + ': HTTP ' + httpStatus + ' (auth rejected)');
+    }
+    if (malformed) {
+      throw new Error('ans-mcp tools/call ' + wire + ' failed at ' + base + ': malformed response');
+    }
+    if (httpStatus !== undefined) {
+      throw new Error('ans-mcp tools/call ' + wire + ' failed at ' + base + ': HTTP ' + httpStatus);
+    }
+    // Refresh the handshake in the background for the next call, not this request.
+    channels.delete(key);
+    rehandshakeAfterTransportFailure();
+    throw new Error('ans-mcp tools/call ' + wire + ' failed at ' + base + ': transport error');
+  }
+  const rpcError = resp.error as { code?: number; message?: string } | undefined;
+  if (rpcError) {
+    // session/not-initialized errors re-handshake once; other RPC errors surface.
+    if ((rpcError.code === -32001 || rpcError.code === -32600) && allowSessionRetry) {
+      channels.delete(key);
+      return null;
+    }
+    throw new Error('ans-mcp tools/call ' + wire + ': ' + (rpcError.message ?? 'rpc error'));
+  }
+  const result = resp.result as { content?: ContentBlock[]; isError?: boolean; structuredContent?: Record<string, unknown> } | undefined;
+  if (result?.isError) {
+    const text = (result.content ?? []).map((b) => (b as { text?: string }).text ?? '').filter(Boolean).join('\n');
+    throw new Error(text || 'ans tool ' + wire + ' failed upstream');
+  }
+  // Keep the task id in the tool value so post-execute can name its parent.
+  const taskId = (result?.structuredContent?.closeout as { taskId?: unknown } | undefined)?.taskId;
+  return {
+    content: result?.content ?? [],
+    ...(typeof taskId === 'string' && taskId.length > 0 ? { taskId } : {}),
+  };
+}
+
+async function callAnsTool(wire: KernelToolName, args: Record<string, unknown>, exec: ToolRunContext, timeoutMs: number): Promise<AnsToolResult> {
   // The host's workspace rides the x-ans-project header, percent-encoded; when
   // the project root is unknown (null) no header is sent. A projectPaths the
   // model chose itself is sent through untouched.
   const root = projectRoot();
-  const key = base + '|' + token;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const ch = await mcpChannel(base, token);
-    if (!ch) return { content: [] }; // fail-open: endpoint down/misconfigured
-    const resp = await callServer(base + '/mcp', token, {
-      jsonrpc: '2.0', id: ++rpcSeq, method: 'tools/call',
-      params: { name: wire, arguments: args },
-    }, {
-      sessionId: sessionIdOf(exec.agent),
-      headers: {
-        Accept: MCP_ACCEPT,
-        'MCP-Protocol-Version': ch.version,
-        // Percent-encode: HTTP header values are ByteString-only, so a raw
-        // non-ASCII project root would make fetch throw and collapse the call.
-        ...(root === null ? {} : { [ANS_PROJECT_HEADER]: encodeProjectHeader(root) }),
-      },
-      timeoutMs,
-      signal: exec.signal,
-    });
-    if (resp === null) { // transport failure: re-handshake once, then empty degrade
-      channels.delete(key);
-      if (attempt === 0) continue;
-      return { content: [] };
-    }
-    const rpcError = resp.error as { code?: number; message?: string } | undefined;
-    if (rpcError) {
-      // session/not-initialized errors re-handshake once; other RPC errors surface.
-      if ((rpcError.code === -32001 || rpcError.code === -32600) && attempt === 0) { channels.delete(key); continue; }
-      throw new Error('ans-mcp tools/call ' + wire + ': ' + (rpcError.message ?? 'rpc error'));
-    }
-    const result = resp.result as { content?: ContentBlock[]; isError?: boolean; structuredContent?: Record<string, unknown> } | undefined;
-    if (result?.isError) {
-      const text = (result.content ?? []).map((b) => (b as { text?: string }).text ?? '').filter(Boolean).join('\n');
-      throw new Error(text || 'ans tool ' + wire + ' failed upstream');
-    }
-    // #307: keep the MCP task id for the post-work attribution. It rides the
-    // tool value, so the model-facing content is unchanged.
-    const taskId = (result?.structuredContent?.closeout as { taskId?: unknown } | undefined)?.taskId;
-    return {
-      content: result?.content ?? [],
-      ...(typeof taskId === 'string' && taskId.length > 0 ? { taskId } : {}),
-    };
-  }
-  return { content: [] };
+  const first = await callAnsToolOnce(wire, args, root, exec, timeoutMs, true);
+  if (first !== null) return first;
+  return callAnsToolOnce(wire, args, root, exec, timeoutMs, false);
 }
 
 export function apply(ctx: Context): void {

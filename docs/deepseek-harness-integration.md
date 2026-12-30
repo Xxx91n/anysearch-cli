@@ -6,9 +6,11 @@ host process. It also registers the five `ans_*` tools natively on
 `ctx.tools` (R90: the Phase-1 MCP-client bridge row is retired; see the
 legacy section). All business logic stays on the server. Hooks reach the
 anysearch server at the address it publishes (`127.0.0.1:33333` by default).
-Tool calls reach `ans-mcp` over its HTTP transport (default
-`127.0.0.1:3001/mcp`). The dsh process holds no retrieval logic, no secrets
-beyond the shared IPC credentials, and no database access.
+Tool calls reach `ans-mcp` over its HTTP transport (the endpoint is resolved
+per call: `ANS_MCP_URL`, else the active domain's live discovery record
+`~/.ans/mcp/<domain>.json`, else `127.0.0.1:3001/mcp`). The dsh process holds
+no retrieval logic, no secrets beyond the shared IPC credentials, and no
+database access.
 
 Tried with `@deepseek-ai/dsh@0.2.2-rc.1`. The web profile loaded the plugin
 unchanged, a browser chat turn ran, the routing card showed up, preheat recall
@@ -115,13 +117,27 @@ default is `http://127.0.0.1:33333`). They use the shared
 `ANS_SERVER_TOKEN` / `~/.ans/server-token` credential and pass
 `traceparent` plus `x-anysearch-session-id`. Every project-scoped request
 names the project (a Git root or `.ans/config.toml`); without one the
-hook reports the capability as unavailable. Tool execution posts MCP
-JSON-RPC to `POST {ANS_MCP_URL}/mcp` (default `http://127.0.0.1:3001`; serve
-it with `ans-mcp --transport http` or `ans mcp --transport http`, which routes
-to the same MCP entry in-process). When set, `ANS_MCP_KEY` supplies the
-Bearer token; otherwise the server token is sent. The bundle caches a
-stateless initialize handshake per endpoint. Session errors re-handshake
-once. A transport failure degrades fail-open to empty results. An upstream
+hook reports the capability as unavailable. Tool execution posts MCP JSON-RPC
+to `POST {base}/mcp`, where `{base}` is resolved on every call: `ANS_MCP_URL`
+when set, otherwise the active domain's live discovery record
+`~/.ans/mcp/<domain>.json` (`pid` alive), otherwise `http://127.0.0.1:3001`.
+Serve it with `ans-mcp --transport http` (standalone) or
+`ans-mcp --transport http --daemon` (shared daemon for the Active Domain).
+`ANS_MCP_URL` must be an `http(s)` URL. A non-loopback endpoint must use
+`https://` and an explicit `ANS_MCP_KEY` or `ANS_SERVER_TOKEN`; the shared
+token file is only sent to loopback endpoints. Loopback endpoints may keep
+plain `http://`.
+The Bearer token is resolved on every call as `ANS_MCP_KEY > ANS_SERVER_TOKEN >
+~/.ans/server-token`; the token file is read-only (the bundle never creates
+one), and a non-empty `ANS_MCP_KEY` strictly overrides the install token. The
+bundle caches a stateless initialize handshake per endpoint and bearer. A
+failed handshake is not cached: the call returns a clear error and the next
+call tries again. HTTP failures report their status; auth rejections drop the
+cached channel and do not trigger a background handshake. Session errors
+re-handshake once. A transport failure re-reads discovery and re-handshakes
+once for the next call, never replays the failed request (`ans_chat` can have
+side effects), and returns a clear error instead of an empty `{content:[]}`
+result. The plugin does not spawn or ensure a daemon in v1. An upstream
 `isError` becomes a tool error.
 
 ## Layering rules (verified on the real loader)

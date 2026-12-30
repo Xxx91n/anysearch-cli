@@ -6,10 +6,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { apply, name, inject, contextMessage, readPkgVersion } from '../src/index.js';
+import {
+  apply,
+  contextMessage,
+  inject,
+  name,
+  readPkgVersion,
+  resolveMcpBaseUrl,
+  resolveMcpBearer,
+} from '../src/index.js';
 import { ANS_TOOL_TIMEOUTS } from '../src/tool-timeouts.js';
 import type { Context } from '@deepseek-ai/cordis';
 import type { PostToolDecision, PreToolDecision } from '@deepseek-ai/dsh-tools';
@@ -77,16 +85,20 @@ const allow: () => Promise<PreToolDecision> = async () => ({ kind: 'allow' });
 const accept: () => Promise<PostToolDecision> = async () => ({ kind: 'accept' });
 
 /** Spin a localhost stand-in for the anysearch server; returns its URL + the captured request log. */
-async function fakeAnsServer(handler: (req: { url: string; body: string; headers: Record<string, string | string[] | undefined> }) => { status: number; body?: unknown }): Promise<{ url: string; srv: Server; reqs: Array<{ url: string; body: string; headers: Record<string, string | string[] | undefined> }> }> {
+async function fakeAnsServer(handler: (req: { url: string; body: string; headers: Record<string, string | string[] | undefined> }) => { status: number; body?: unknown; rawBody?: string } | null | Promise<{ status: number; body?: unknown; rawBody?: string } | null>): Promise<{ url: string; srv: Server; reqs: Array<{ url: string; body: string; headers: Record<string, string | string[] | undefined> }> }> {
   const reqs: Array<{ url: string; body: string; headers: Record<string, string | string[] | undefined> }> = [];
   const srv = createServer((req, res) => {
     let body = '';
     req.on('data', (c) => (body += c));
-    req.on('end', () => {
+    req.on('end', async () => {
       reqs.push({ url: req.url ?? '', body, headers: req.headers });
-      const out = handler({ url: req.url ?? '', body, headers: req.headers });
+      const out = await handler({ url: req.url ?? '', body, headers: req.headers });
+      if (out === null) {
+        req.socket.destroy();
+        return;
+      }
       res.writeHead(out.status, { 'content-type': 'application/json' });
-      res.end(JSON.stringify(out.body ?? {}));
+      res.end(out.rawBody ?? JSON.stringify(out.body ?? {}));
     });
   });
   await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
@@ -488,15 +500,17 @@ test('native execute: MCP tools/call to /mcp carries kernel tool name + propagat
   } finally { srv.close(); delete process.env.ANS_MCP_URL; }
 });
 
-test('native execute: server unreachable fails open to empty content (no throw)', async () => {
+test('native execute (#1131): server unreachable returns a clear error, not empty content', async () => {
   process.env.ANS_MCP_URL = 'http://127.0.0.1:1';
   try {
     const ctx = mockCtx();
     apply(ctx as unknown as Context);
-    const def = ctx.tools.get('ans_recall_memory') as { execute(a: unknown, e: unknown): Promise<{ content: unknown[] }> } | undefined;
+    const def = ctx.tools.get('ans_recall_memory') as { execute(a: unknown, e: unknown): Promise<unknown> } | undefined;
     assert.ok(def, 'ans_recall_memory not registered');
-    const value = await def!.execute({ query: 'x' }, execCtx());
-    assert.deepEqual(value, { content: [] });
+    await assert.rejects(
+      () => def!.execute({ query: 'x' }, execCtx()),
+      /ans-mcp unavailable at http:\/\/127\.0\.0\.1:1: MCP initialize handshake failed \(endpoint down\)/,
+    );
   } finally { delete process.env.ANS_MCP_URL; }
 });
 
@@ -658,5 +672,473 @@ test('native execute (#728): an unknown project root sends no header', async () 
     mcp.srv.close();
     delete process.env.ANS_MCP_URL;
     rmSync(plain, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// #1131: dsh discovery, token priority, and reconnect behaviour.
+// ---------------------------------------------------------------------------
+
+function discoveryRecord(url: string, overrides: Record<string, unknown> = {}): string {
+  return JSON.stringify({
+    version: 1,
+    url,
+    pid: process.pid,
+    startedAt: new Date().toISOString(),
+    buildId: null,
+    domain: 'default',
+    host: hostname(),
+    instanceId: 'test-instance',
+    ...overrides,
+  }) + '\n';
+}
+
+function saveEnv(keys: string[]): Record<string, string | undefined> {
+  return Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+}
+
+function restoreEnv(saved: Record<string, string | undefined>): void {
+  for (const [key, value] of Object.entries(saved)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+}
+
+test('resolveMcpBaseUrl (#1131): ANS_MCP_URL > active-domain discovery > default 3001', () => {
+  const discovery = join(tmp, 'discovery-base.json');
+  const baseEnv = { USERPROFILE: tmp, HOME: tmp, ANS_DOMAIN: 'default', ANS_MCP_SERVER_REGISTRY: discovery };
+  writeFileSync(discovery, discoveryRecord('http://127.0.0.1:4567'));
+  assert.equal(resolveMcpBaseUrl(baseEnv), 'http://127.0.0.1:4567');
+  assert.equal(
+    resolveMcpBaseUrl({ ...baseEnv, ANS_MCP_URL: ' http://127.0.0.1:9999/ ' }),
+    'http://127.0.0.1:9999',
+    'ANS_MCP_URL wins over the discovery file (trimmed, no trailing slash)',
+  );
+
+  const home = mkdtempSync(join(tmpdir(), 'ans-dsh-domain-'));
+  try {
+    mkdirSync(join(home, '.ans'), { recursive: true });
+    writeFileSync(join(home, '.ans', 'config.env'), 'ANS_DOMAIN=docs\n');
+    writeFileSync(discovery, discoveryRecord('http://127.0.0.1:4568', { domain: 'docs', instanceId: 'docs-live' }));
+    const persistedEnv = { USERPROFILE: home, HOME: home, ANS_MCP_SERVER_REGISTRY: discovery };
+    assert.equal(resolveMcpBaseUrl(persistedEnv), 'http://127.0.0.1:4568', 'the persisted active domain picks <domain>.json');
+    writeFileSync(discovery, discoveryRecord('http://127.0.0.1:4569', { domain: 'default', instanceId: 'default-live' }));
+    assert.equal(resolveMcpBaseUrl(persistedEnv), 'http://127.0.0.1:3001', 'a record for another domain is ignored');
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+
+  writeFileSync(discovery, discoveryRecord('http://127.0.0.1:4570', { pid: 2147483646 }));
+  assert.equal(resolveMcpBaseUrl(baseEnv), 'http://127.0.0.1:3001', 'a dead pid is ignored');
+  writeFileSync(discovery, '{not json');
+  assert.equal(resolveMcpBaseUrl(baseEnv), 'http://127.0.0.1:3001', 'corrupt discovery falls back to default');
+  rmSync(discovery, { force: true });
+
+  assert.throws(() => resolveMcpBaseUrl({ ANS_MCP_URL: 'not a url' }), /not a valid URL/);
+  assert.throws(() => resolveMcpBaseUrl({ ANS_MCP_URL: 'ftp://example.com' }), /http\(s\) URL/);
+  assert.throws(() => resolveMcpBaseUrl({ ANS_MCP_URL: 'http://example.com' }), /https for non-loopback/);
+  assert.throws(() => resolveMcpBaseUrl({ ANS_MCP_URL: 'https://example.com/?a=1' }), /query, fragment or credentials/);
+  assert.throws(() => resolveMcpBaseUrl({ ANS_MCP_URL: 'https://user:pass@example.com' }), /query, fragment or credentials/);
+  assert.equal(resolveMcpBaseUrl({ ANS_MCP_URL: 'https://example.com/' }), 'https://example.com');
+  assert.equal(resolveMcpBaseUrl({ ANS_MCP_URL: 'http://127.0.0.1:9999/base/' }), 'http://127.0.0.1:9999/base');
+});
+
+test('resolveMcpBearer (#1131): ANS_MCP_KEY > ANS_SERVER_TOKEN > token file, read-only', () => {
+  const home = mkdtempSync(join(tmpdir(), 'ans-dsh-token-'));
+  const envBase = { USERPROFILE: home, HOME: home };
+  const tokenPath = join(home, '.ans', 'server-token');
+  try {
+    assert.equal(resolveMcpBearer({ ...envBase, ANS_MCP_KEY: '  mcp-key  ', ANS_SERVER_TOKEN: 'server-token' }), 'mcp-key');
+    assert.equal(resolveMcpBearer({ ...envBase, ANS_MCP_KEY: '   ', ANS_SERVER_TOKEN: '  server-token  ' }), 'server-token');
+    assert.equal(resolveMcpBearer({ ...envBase, ANS_MCP_KEY: '', ANS_SERVER_TOKEN: '   ' }), '');
+    assert.equal(existsSync(tokenPath), false, 'resolving the bearer never creates the token file');
+
+    mkdirSync(join(home, '.ans'), { recursive: true });
+    writeFileSync(tokenPath, 'file-token\n', 'utf8');
+    assert.equal(resolveMcpBearer(envBase), 'file-token');
+    assert.equal(resolveMcpBearer({ ...envBase, ANS_SERVER_TOKEN: 'env-token' }), 'env-token');
+    assert.equal(resolveMcpBearer({ ...envBase, ANS_MCP_KEY: 'key-token' }), 'key-token');
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('native execute (#1131): a failed handshake is not cached as null', async () => {
+  let healthy = false;
+  const { url, srv, reqs } = await fakeAnsServer(({ url, body }) => {
+    if (url !== '/mcp') return { status: 404 };
+    if (!healthy) return { status: 503, body: { error: 'down' } };
+    const rpc = JSON.parse(body) as { method?: string; id?: unknown };
+    if (rpc.method === 'initialize') return { status: 200, body: { jsonrpc: '2.0', id: rpc.id, result: { protocolVersion: '2025-11-25', capabilities: {}, serverInfo: { name: 'fake', version: '0' } } } };
+    if (rpc.method === 'notifications/initialized') return { status: 202, body: {} };
+    if (rpc.method === 'tools/call') return { status: 200, body: { jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text: 'recovered' }], isError: false } } };
+    return { status: 400 };
+  });
+  process.env.ANS_MCP_URL = url;
+  try {
+    const ctx = mockCtx();
+    apply(ctx as unknown as Context);
+    const def = ctx.tools.get('ans_query_knowledge') as { execute(a: unknown, e: unknown): Promise<{ content: Array<{ text?: string }> }> } | undefined;
+    assert.ok(def, 'ans_query_knowledge not registered');
+    await assert.rejects(() => def!.execute({ query: 'kb' }, execCtx()), /MCP initialize handshake failed \(HTTP 503\)/);
+    assert.equal(reqs.filter((r) => r.body.includes('"initialize"')).length, 1);
+    healthy = true;
+    const value = await def!.execute({ query: 'kb' }, execCtx());
+    assert.equal(value.content[0]?.text, 'recovered');
+    assert.equal(reqs.filter((r) => r.body.includes('"initialize"')).length, 2, 'the second call retried the handshake');
+  } finally {
+    srv.close();
+    delete process.env.ANS_MCP_URL;
+  }
+});
+
+test('native execute (#1131): ANS_MCP_URL is read on every call, not at load time', async () => {
+  const a = await fakeMcpServer({ content: [{ type: 'text', text: 'from-a' }], isError: false });
+  const b = await fakeMcpServer({ content: [{ type: 'text', text: 'from-b' }], isError: false });
+  const saved = saveEnv(['ANS_MCP_URL']);
+  try {
+    const ctx = mockCtx();
+    apply(ctx as unknown as Context);
+    const def = ctx.tools.get('ans_search_web') as { execute(a: unknown, e: unknown): Promise<{ content: Array<{ text?: string }> }> } | undefined;
+    assert.ok(def, 'ans_search_web not registered');
+    process.env.ANS_MCP_URL = a.url;
+    assert.equal((await def!.execute({ query: 'q' }, execCtx())).content[0]?.text, 'from-a');
+    process.env.ANS_MCP_URL = b.url;
+    assert.equal((await def!.execute({ query: 'q' }, execCtx())).content[0]?.text, 'from-b');
+    assert.equal(a.reqs.filter((r) => r.body.includes('"tools/call"')).length, 1);
+    assert.equal(b.reqs.filter((r) => r.body.includes('"tools/call"')).length, 1);
+  } finally {
+    a.srv.close();
+    b.srv.close();
+    restoreEnv(saved);
+  }
+});
+
+test('native execute (#1131): unset ANS_MCP_URL uses the live discovery record', async () => {
+  const mcp = await fakeMcpServer({ content: [{ type: 'text', text: 'discovered' }], isError: false });
+  const discovery = join(tmp, 'discovery-live.json');
+  writeFileSync(discovery, discoveryRecord(mcp.url));
+  const saved = saveEnv(['ANS_MCP_URL', 'ANS_DOMAIN', 'ANS_MCP_SERVER_REGISTRY', 'ANS_MCP_KEY']);
+  delete process.env.ANS_MCP_URL;
+  delete process.env.ANS_MCP_KEY;
+  process.env.ANS_DOMAIN = 'default';
+  process.env.ANS_MCP_SERVER_REGISTRY = discovery;
+  try {
+    const ctx = mockCtx();
+    apply(ctx as unknown as Context);
+    const def = ctx.tools.get('ans_search_web') as { execute(a: unknown, e: unknown): Promise<{ content: Array<{ text?: string }> }> } | undefined;
+    assert.ok(def, 'ans_search_web not registered');
+    const value = await def!.execute({ query: 'q' }, execCtx());
+    assert.equal(value.content[0]?.text, 'discovered');
+    assert.equal(mcp.reqs.filter((r) => r.body.includes('"tools/call"')).length, 1);
+  } finally {
+    mcp.srv.close();
+    restoreEnv(saved);
+  }
+});
+
+test('native execute (#1131): transport failure re-reads discovery, re-handshakes once, and never replays the request', async () => {
+  // ES2022 libs: no Promise.withResolvers in this package.
+  let resolveBReady!: () => void;
+  const bReady = new Promise<void>((resolve) => { resolveBReady = resolve; });
+  const b = await fakeAnsServer(({ url, body }) => {
+    if (url !== '/mcp') return { status: 404 };
+    const rpc = JSON.parse(body) as { method?: string; id?: unknown };
+    if (rpc.method === 'initialize') return { status: 200, body: { jsonrpc: '2.0', id: rpc.id, result: { protocolVersion: '2025-11-25', capabilities: {}, serverInfo: { name: 'fake-b', version: '0' } } } };
+    if (rpc.method === 'notifications/initialized') {
+      resolveBReady();
+      return { status: 202, body: {} };
+    }
+    if (rpc.method === 'tools/call') return { status: 200, body: { jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text: 'from-b' }], isError: false } } };
+    return { status: 400 };
+  });
+  const discovery = join(tmp, 'discovery-transport.json');
+  const a = await fakeAnsServer(({ url, body }) => {
+    if (url !== '/mcp') return { status: 404 };
+    const rpc = JSON.parse(body) as { method?: string; id?: unknown };
+    if (rpc.method === 'initialize') return { status: 200, body: { jsonrpc: '2.0', id: rpc.id, result: { protocolVersion: '2025-11-25', capabilities: {}, serverInfo: { name: 'fake-a', version: '0' } } } };
+    if (rpc.method === 'notifications/initialized') return { status: 202, body: {} };
+    if (rpc.method === 'tools/call') {
+      writeFileSync(discovery, discoveryRecord(b.url));
+      return null; // transport failure: drop the connection without a response
+    }
+    return { status: 400 };
+  });
+  writeFileSync(discovery, discoveryRecord(a.url));
+  const saved = saveEnv(['ANS_MCP_URL', 'ANS_DOMAIN', 'ANS_MCP_SERVER_REGISTRY', 'ANS_MCP_KEY']);
+  delete process.env.ANS_MCP_URL;
+  delete process.env.ANS_MCP_KEY;
+  process.env.ANS_DOMAIN = 'default';
+  process.env.ANS_MCP_SERVER_REGISTRY = discovery;
+  try {
+    const ctx = mockCtx();
+    apply(ctx as unknown as Context);
+    const def = ctx.tools.get('ans_ans_chat') as { execute(a: unknown, e: unknown): Promise<{ content: Array<{ text?: string }> }> } | undefined;
+    assert.ok(def, 'ans_ans_chat not registered');
+    await assert.rejects(() => def!.execute({ message: 'do not replay' }, execCtx()), /transport error/);
+    assert.equal(a.reqs.filter((r) => r.body.includes('"tools/call"')).length, 1, 'the failed ans_chat request is never replayed');
+    await bReady;
+    assert.equal(b.reqs.filter((r) => r.body.includes('"initialize"')).length, 1, 'discovery was re-read and the new endpoint handshaken once in the background');
+    assert.equal(b.reqs.filter((r) => r.body.includes('"notifications/initialized"')).length, 1);
+    assert.equal(b.reqs.filter((r) => r.body.includes('"tools/call"')).length, 0, 'the recovery handshake must not replay the request');
+
+    const value = await def!.execute({ message: 'next call' }, execCtx());
+    assert.equal(value.content[0]?.text, 'from-b');
+    assert.equal(b.reqs.filter((r) => r.body.includes('"initialize"')).length, 1, 'the refreshed channel is reused');
+    assert.equal(b.reqs.filter((r) => r.body.includes('"tools/call"')).length, 1);
+  } finally {
+    a.srv.close();
+    b.srv.close();
+    restoreEnv(saved);
+  }
+});
+
+test('native execute (#1131): an aborted call reports abort and does not re-handshake', async () => {
+  const controller = new AbortController();
+  let toolCalls = 0;
+  const { url, srv, reqs } = await fakeAnsServer(({ url, body }) => {
+    if (url !== '/mcp') return { status: 404 };
+    const rpc = JSON.parse(body) as { method?: string; id?: unknown };
+    if (rpc.method === 'initialize') return { status: 200, body: { jsonrpc: '2.0', id: rpc.id, result: { protocolVersion: '2025-11-25', capabilities: {}, serverInfo: { name: 'fake', version: '0' } } } };
+    if (rpc.method === 'notifications/initialized') return { status: 202, body: {} };
+    if (rpc.method === 'tools/call') {
+      toolCalls++;
+      if (toolCalls === 1) {
+        controller.abort();
+        return null;
+      }
+      return { status: 200, body: { jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text: 'after-abort' }], isError: false } } };
+    }
+    return { status: 400 };
+  });
+  process.env.ANS_MCP_URL = url;
+  try {
+    const ctx = mockCtx();
+    apply(ctx as unknown as Context);
+    const def = ctx.tools.get('ans_search_web') as { execute(a: unknown, e: unknown): Promise<{ content: Array<{ text?: string }> }> } | undefined;
+    assert.ok(def, 'ans_search_web not registered');
+    await assert.rejects(
+      () => def!.execute({ query: 'q' }, { agent: undefined, signal: controller.signal }),
+      /aborted/,
+    );
+    const value = await def!.execute({ query: 'q' }, execCtx());
+    assert.equal(value.content[0]?.text, 'after-abort');
+    assert.equal(reqs.filter((r) => r.body.includes('"initialize"')).length, 1, 'an aborted call must not trigger a recovery handshake');
+    assert.equal(reqs.filter((r) => r.body.includes('"tools/call"')).length, 2);
+  } finally {
+    srv.close();
+    delete process.env.ANS_MCP_URL;
+  }
+});
+
+test('native execute (#1131): auth rejections are reported separately and drop the cached channel', async () => {
+  let mode: 'handshake' | 'tools' = 'handshake';
+  let toolsAuthorized = false;
+  const { url, srv, reqs } = await fakeAnsServer(({ url, body }) => {
+    if (url !== '/mcp') return { status: 404 };
+    if (mode === 'handshake') return { status: 401, body: { error: 'unauthorized' } };
+    const rpc = JSON.parse(body) as { method?: string; id?: unknown };
+    if (rpc.method === 'initialize') return { status: 200, body: { jsonrpc: '2.0', id: rpc.id, result: { protocolVersion: '2025-11-25', capabilities: {}, serverInfo: { name: 'fake', version: '0' } } } };
+    if (rpc.method === 'notifications/initialized') return { status: 202, body: {} };
+    if (rpc.method === 'tools/call') {
+      if (!toolsAuthorized) return { status: 403, body: { error: 'forbidden' } };
+      return { status: 200, body: { jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text: 'authorized' }], isError: false } } };
+    }
+    return { status: 400 };
+  });
+  process.env.ANS_MCP_URL = url;
+  try {
+    const ctx = mockCtx();
+    apply(ctx as unknown as Context);
+    const def = ctx.tools.get('ans_search_web') as { execute(a: unknown, e: unknown): Promise<{ content: Array<{ text?: string }> }> } | undefined;
+    assert.ok(def, 'ans_search_web not registered');
+    await assert.rejects(() => def!.execute({ query: 'q' }, execCtx()), /ans-mcp auth rejected at .*HTTP 401/);
+    assert.equal(reqs.filter((r) => r.body.includes('"initialize"')).length, 1);
+
+    mode = 'tools';
+    await assert.rejects(() => def!.execute({ query: 'q' }, execCtx()), /HTTP 403 \(auth rejected\)/);
+    assert.equal(reqs.filter((r) => r.body.includes('"initialize"')).length, 2, 'the failed handshake was retried by the next call');
+    toolsAuthorized = true;
+    const value = await def!.execute({ query: 'q' }, execCtx());
+    assert.equal(value.content[0]?.text, 'authorized');
+    assert.equal(reqs.filter((r) => r.body.includes('"initialize"')).length, 3, 'the 403 dropped the channel and the next call re-handshook');
+  } finally {
+    srv.close();
+    delete process.env.ANS_MCP_URL;
+  }
+});
+
+test('native execute (#1131): handshake cache keeps 8 LRU entries', async () => {
+  const { url, srv, reqs } = await fakeAnsServer(({ url, body }) => {
+    if (!url.endsWith('/mcp')) return { status: 404 };
+    const rpc = JSON.parse(body) as { method?: string; id?: unknown };
+    if (rpc.method === 'initialize') return { status: 200, body: { jsonrpc: '2.0', id: rpc.id, result: { protocolVersion: '2025-11-25', capabilities: {}, serverInfo: { name: 'fake', version: '0' } } } };
+    if (rpc.method === 'notifications/initialized') return { status: 202, body: {} };
+    if (rpc.method === 'tools/call') return { status: 200, body: { jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text: 'ok' }], isError: false } } };
+    return { status: 400 };
+  });
+  const saved = saveEnv(['ANS_MCP_URL']);
+  try {
+    const ctx = mockCtx();
+    apply(ctx as unknown as Context);
+    const def = ctx.tools.get('ans_search_web') as { execute(a: unknown, e: unknown): Promise<unknown> } | undefined;
+    assert.ok(def, 'ans_search_web not registered');
+    const call = async (path: string): Promise<void> => {
+      process.env.ANS_MCP_URL = url + path;
+      await def!.execute({ query: 'q' }, execCtx());
+    };
+    const initCount = (): number => reqs.filter((r) => r.body.includes('"initialize"')).length;
+
+    for (let i = 0; i < 8; i++) await call('/e' + i);
+    assert.equal(initCount(), 8);
+    await call('/e0');
+    assert.equal(initCount(), 8, 'a cached endpoint reuses its handshake and moves to the end');
+    await call('/e8');
+    assert.equal(initCount(), 9);
+    await call('/e0');
+    assert.equal(initCount(), 9, 'the touched endpoint survived the eviction');
+    await call('/e1');
+    assert.equal(initCount(), 10, 'the least recently used endpoint was evicted');
+  } finally {
+    srv.close();
+    restoreEnv(saved);
+  }
+});
+
+test('native execute (#1131): HTTP failures surface their status and keep healthy channels', async () => {
+  let initMode: 'ok' | 'malformed' = 'ok';
+  let ackStatus = 500;
+  let toolsMode: '500' | 'bad-json' | 'scalar-null' | 'scalar-number' | 'ok' = '500';
+  const { url, srv, reqs } = await fakeAnsServer(({ url, body }) => {
+    if (url !== '/mcp') return { status: 404 };
+    const rpc = JSON.parse(body) as { method?: string; id?: unknown };
+    if (rpc.method === 'initialize') {
+      if (initMode === 'malformed') return { status: 200, rawBody: 'not json' };
+      return { status: 200, body: { jsonrpc: '2.0', id: rpc.id, result: { protocolVersion: '2025-11-25', capabilities: {}, serverInfo: { name: 'fake', version: '0' } } } };
+    }
+    if (rpc.method === 'notifications/initialized') return { status: ackStatus, body: {} };
+    if (rpc.method === 'tools/call') {
+      if (toolsMode === '500') return { status: 500, body: {} };
+      if (toolsMode === 'bad-json') return { status: 200, rawBody: 'not json' };
+      if (toolsMode === 'scalar-null') return { status: 200, rawBody: 'null' };
+      if (toolsMode === 'scalar-number') return { status: 200, rawBody: '123' };
+      return { status: 200, body: { jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text: 'healthy' }], isError: false } } };
+    }
+    return { status: 400 };
+  });
+  process.env.ANS_MCP_URL = url;
+  try {
+    const ctx = mockCtx();
+    apply(ctx as unknown as Context);
+    const def = ctx.tools.get('ans_search_web') as { execute(a: unknown, e: unknown): Promise<{ content: Array<{ text?: string }> }> } | undefined;
+    assert.ok(def, 'ans_search_web not registered');
+    const initCount = (): number => reqs.filter((r) => r.body.includes('"initialize"')).length;
+
+    await assert.rejects(() => def!.execute({ query: 'q' }, execCtx()), /MCP initialize handshake failed \(HTTP 500\)/);
+    ackStatus = 202;
+    initMode = 'malformed';
+    await assert.rejects(() => def!.execute({ query: 'q' }, execCtx()), /MCP initialize handshake failed \(malformed response\)/);
+    initMode = 'ok';
+    await assert.rejects(() => def!.execute({ query: 'q' }, execCtx()), /tools\/call search_web failed at .*HTTP 500/);
+    toolsMode = 'bad-json';
+    await assert.rejects(() => def!.execute({ query: 'q' }, execCtx()), /tools\/call search_web failed at .*malformed response/);
+    toolsMode = 'scalar-null';
+    await assert.rejects(() => def!.execute({ query: 'q' }, execCtx()), /tools\/call search_web failed at .*malformed response/);
+    toolsMode = 'scalar-number';
+    await assert.rejects(() => def!.execute({ query: 'q' }, execCtx()), /tools\/call search_web failed at .*malformed response/);
+    toolsMode = 'ok';
+    assert.equal((await def!.execute({ query: 'q' }, execCtx())).content[0]?.text, 'healthy');
+    assert.equal(initCount(), 3, 'failed handshakes retried on the next call; HTTP tools/call errors kept the channel');
+  } finally {
+    srv.close();
+    delete process.env.ANS_MCP_URL;
+  }
+});
+
+test('native execute (#1131): non-loopback ANS_MCP_URL requires an explicit env bearer', async () => {
+  const saved = saveEnv(['ANS_MCP_URL', 'ANS_MCP_KEY', 'ANS_SERVER_TOKEN']);
+  try {
+    process.env.ANS_MCP_URL = 'https://example.invalid';
+    delete process.env.ANS_MCP_KEY;
+    delete process.env.ANS_SERVER_TOKEN;
+    const ctx = mockCtx();
+    apply(ctx as unknown as Context);
+    const def = ctx.tools.get('ans_search_web') as { execute(a: unknown, e: unknown): Promise<unknown> } | undefined;
+    assert.ok(def, 'ans_search_web not registered');
+    await assert.rejects(
+      () => def!.execute({ query: 'q' }, execCtx()),
+      /ANS_MCP_KEY or ANS_SERVER_TOKEN is required for a non-loopback MCP endpoint/,
+    );
+  } finally {
+    restoreEnv(saved);
+  }
+});
+
+test('native execute (#1131): pending handshakes stay bounded by the cache cap', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let initSeen = 0;
+  const { url, srv, reqs } = await fakeAnsServer(async ({ url, body }) => {
+    if (!url.endsWith('/mcp')) return { status: 404 };
+    const rpc = JSON.parse(body) as { method?: string; id?: unknown };
+    if (rpc.method === 'initialize') {
+      initSeen++;
+      if (initSeen >= 9) release();
+      await gate;
+      return { status: 200, body: { jsonrpc: '2.0', id: rpc.id, result: { protocolVersion: '2025-11-25', capabilities: {}, serverInfo: { name: 'fake', version: '0' } } } };
+    }
+    if (rpc.method === 'notifications/initialized') return { status: 202, body: {} };
+    if (rpc.method === 'tools/call') return { status: 200, body: { jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text: 'ok' }], isError: false } } };
+    return { status: 400 };
+  });
+  const saved = saveEnv(['ANS_MCP_URL']);
+  try {
+    const ctx = mockCtx();
+    apply(ctx as unknown as Context);
+    const def = ctx.tools.get('ans_search_web') as { execute(a: unknown, e: unknown): Promise<unknown> } | undefined;
+    assert.ok(def, 'ans_search_web not registered');
+    const initCount = (): number => reqs.filter((r) => r.body.includes('"initialize"')).length;
+    const calls: Array<Promise<unknown>> = [];
+    for (let i = 0; i < 9; i++) {
+      process.env.ANS_MCP_URL = url + '/p' + i;
+      calls.push(def!.execute({ query: 'q' }, execCtx()));
+    }
+    await Promise.all(calls);
+    assert.equal(initCount(), 9);
+    process.env.ANS_MCP_URL = url + '/p0';
+    await def!.execute({ query: 'q' }, execCtx());
+    assert.equal(initCount(), 10, 'the oldest pending slot was evicted instead of growing past the cap');
+  } finally {
+    srv.close();
+    restoreEnv(saved);
+  }
+});
+
+test('native execute (#1131): abort during the handshake stops waiting', async () => {
+  const controller = new AbortController();
+  const { url, srv, reqs } = await fakeAnsServer(({ url, body }) => {
+    if (url !== '/mcp') return { status: 404 };
+    const rpc = JSON.parse(body) as { method?: string };
+    if (rpc.method === 'initialize') {
+      controller.abort();
+      return null;
+    }
+    return { status: 400 };
+  });
+  process.env.ANS_MCP_URL = url;
+  try {
+    const ctx = mockCtx();
+    apply(ctx as unknown as Context);
+    const def = ctx.tools.get('ans_search_web') as { execute(a: unknown, e: unknown): Promise<unknown> } | undefined;
+    assert.ok(def, 'ans_search_web not registered');
+    await assert.rejects(
+      () => def!.execute({ query: 'q' }, { agent: undefined, signal: controller.signal }),
+      /aborted/,
+    );
+    assert.equal(reqs.filter((r) => r.body.includes('"initialize"')).length, 1);
+    assert.equal(reqs.filter((r) => r.body.includes('"tools/call"')).length, 0);
+  } finally {
+    srv.close();
+    delete process.env.ANS_MCP_URL;
   }
 });
