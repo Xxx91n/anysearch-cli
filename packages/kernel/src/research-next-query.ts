@@ -125,7 +125,13 @@ export async function askNextQuery(
   );
 
   const timeoutMs = options.timeoutMs ?? NEXT_QUERY_TIMEOUT_MS;
-  const timeout = AbortSignal.timeout(timeoutMs);
+  // Design: a ref'd timer, not AbortSignal.timeout — that API unrefs its timer,
+  // so when nothing else holds the event loop the process exits before the cap
+  // can fire (node:test then cancels the waiting test as cancelledByParent).
+  // The timer stays ref'd until the call settles; `finally` below clears it.
+  const timeoutController = new AbortController();
+  const timer = setTimeout(() => timeoutController.abort(), timeoutMs);
+  const timeout = timeoutController.signal;
   const signal = round.signal ? AbortSignal.any([round.signal, timeout]) : timeout;
   // The race is what makes the cap real: a provider that ignores the signal
   // leaves its stream open, and a hung question must not hang the research call.
@@ -164,5 +170,9 @@ export async function askNextQuery(
     return collected.text;
   })();
 
-  return parseNextQuery(await Promise.race([read, stopped]));
+  try {
+    return parseNextQuery(await Promise.race([read, stopped]));
+  } finally {
+    clearTimeout(timer);
+  }
 }
