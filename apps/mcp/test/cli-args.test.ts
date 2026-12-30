@@ -111,11 +111,11 @@ test("accepts --bridge as the thin stdio bridge mode", () => {
   assert.equal(options.bridge, true);
   assert.equal(options.transport, "stdio");
   assert.equal(options.daemon, false);
-  assert.equal(ok(["--bridge", "--port", "3001"]).bridge, true);
   assert.equal(ok(["--bridge", "--help"]).bridge, true);
 });
 
 test("rejects conflicting mode combinations", () => {
+  fails(["--bridge", "--port", "3001"], /--bridge does not take --port/);
   fails(["--bridge", "--transport", "http"], /--bridge cannot be combined/);
   fails(["--transport", "stdio", "--bridge"], /--bridge cannot be combined/);
   fails(["--bridge", "--daemon"], /--bridge cannot be combined/);

@@ -264,42 +264,45 @@ function stepStaticAssertions() {
   }
   report("pass", `tool registry wires ${tools.length} ans_* tools`);
 
-  // 1d.: stdout purity — apps/mcp/src + packages/kernel/src must
-  // not call console.* / process.stdout.* (server stdio purity contract).
+  // 1d.: stdout purity — apps/mcp/src (except the thin bridge) + packages/kernel/src
+  // must not call console.* / process.stdout.* (server stdio purity contract).
   // Plugin hooks legitimately write stdout (host contract); they are out of scope.
   // `ans mcp status` prints its report to stdout in status mode; allow that
   // one literal exactly once in status.ts, so any extra write still fails.
   const stdoutAllowed = new Map([["apps/mcp/src/status.ts", "process.stdout.write(text)"]]);
   // The thin bridge (apps/mcp/src/bridge) writes JSON-RPC frames on stdout; it gets its own check below.
   const BRIDGE_DIR = "apps/mcp/src/bridge";
-  const dirty = [];
-  for (const dir of ["apps/mcp/src", "packages/kernel/src"]) {
-    const abs = path.join(ROOT, dir);
-    if (!fs.existsSync(abs)) continue;
+  const walkSourceFiles = (abs) => {
+    const files = [];
     const stack = [abs];
     while (stack.length) {
       const cur = stack.pop();
       for (const e of fs.readdirSync(cur, { withFileTypes: true })) {
         const p = path.join(cur, e.name);
-        const rel = path.relative(ROOT, p).split(path.sep).join("/");
-        if (e.isDirectory()) {
-          if (rel !== BRIDGE_DIR) stack.push(p);
-          continue;
-        }
-        if (/\.(ts|mts|cts)$/.test(e.name)) {
-          let src = fs.readFileSync(p, "utf8");
-          const allowed = stdoutAllowed.get(rel);
-          if (allowed) {
-            const parts = src.split(allowed);
-            if (parts.length > 2) dirty.push(`${rel} — allowed stdout literal repeated`);
-            src = parts.join("");
-          }
-          const re = /(console\.(log|info|warn|error)|process\.stdout\.(write|dir))\b/g;
-          let m;
-          while ((m = re.exec(src))) {
-            dirty.push(`${rel} — ${m[0]}`);
-          }
-        }
+        if (e.isDirectory()) stack.push(p);
+        else if (/\.(ts|mts|cts)$/.test(e.name)) files.push(p);
+      }
+    }
+    return files;
+  };
+  const dirty = [];
+  for (const dir of ["apps/mcp/src", "packages/kernel/src"]) {
+    const abs = path.join(ROOT, dir);
+    if (!fs.existsSync(abs)) continue;
+    for (const p of walkSourceFiles(abs)) {
+      const rel = path.relative(ROOT, p).split(path.sep).join("/");
+      if (rel.startsWith(BRIDGE_DIR + "/")) continue;
+      let src = fs.readFileSync(p, "utf8");
+      const allowed = stdoutAllowed.get(rel);
+      if (allowed) {
+        const parts = src.split(allowed);
+        if (parts.length > 2) dirty.push(`${rel} — allowed stdout literal repeated`);
+        src = parts.join("");
+      }
+      const re = /(console\.(log|info|warn|error)|process\.stdout\.(write|dir))\b/g;
+      let m;
+      while ((m = re.exec(src))) {
+        dirty.push(`${rel} — ${m[0]}`);
       }
     }
   }
@@ -310,7 +313,7 @@ function stepStaticAssertions() {
       "Use process.stderr.write / console.error redirected to stderr."
     );
   }
-  report("pass", "no console.log | stdout.write in apps/mcp/src + packages/kernel/src");
+  report("pass", "no console.log | stdout.write in apps/mcp/src (excluding bridge) + packages/kernel/src");
 
   // 1d-bridge.: the bridge may write stdout only as JSON-RPC frames.
   {
@@ -320,27 +323,17 @@ function stepStaticAssertions() {
     if (!fs.existsSync(bridgeAbs)) {
       fail(`${BRIDGE_DIR} missing: the thin bridge owns the only stdout writer`);
     } else {
-      const stack = [bridgeAbs];
-      while (stack.length) {
-        const cur = stack.pop();
-        for (const e of fs.readdirSync(cur, { withFileTypes: true })) {
-          const p = path.join(cur, e.name);
-          if (e.isDirectory()) {
-            stack.push(p);
-            continue;
-          }
-          if (!/\.(ts|mts|cts)$/.test(e.name)) continue;
-          const src = fs.readFileSync(p, "utf8");
-          const rel = path.relative(ROOT, p);
-          const forbidden = /(console\.(log|info|warn|error)|process\.stdout\.dir)\b/.exec(src);
-          if (forbidden) bridgeDirty.push(`${rel} — ${forbidden[0]}`);
-          for (const line of src.split(/\r?\n/)) {
-            const m = /process\.stdout\.write\((.*)\)\s*;/.exec(line);
-            if (!m) continue;
-            writeSites++;
-            if (!/^JSON\.stringify\(.+\)\s*\+\s*"\\n"$/.test(m[1].trim())) {
-              bridgeDirty.push(`${rel} — stdout write is not a JSON-RPC frame: ${line.trim()}`);
-            }
+      for (const p of walkSourceFiles(bridgeAbs)) {
+        const src = fs.readFileSync(p, "utf8");
+        const rel = path.relative(ROOT, p);
+        const forbidden = /(console\.(log|info|warn|error)|process\.stdout\.dir)\b/.exec(src);
+        if (forbidden) bridgeDirty.push(`${rel} — ${forbidden[0]}`);
+        for (const line of src.split(/\r?\n/)) {
+          const m = /process\.stdout\.write\((.*)\)\s*;/.exec(line);
+          if (!m) continue;
+          writeSites++;
+          if (!/^JSON\.stringify\(.+\)\s*\+\s*"\\n"$/.test(m[1].trim())) {
+            bridgeDirty.push(`${rel} — stdout write is not a JSON-RPC frame: ${line.trim()}`);
           }
         }
       }

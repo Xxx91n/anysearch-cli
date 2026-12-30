@@ -14,7 +14,8 @@ import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import Database from "better-sqlite3";
 import { captureHostEnv } from "@anysearch-cli/kernel";
-import { anchorDaemonPathEnv, enterDaemonNeutralCwd } from "../src/daemon.js";
+import { enterDaemonNeutralCwd } from "../src/daemon.js";
+import { anchorDaemonPathEnv } from "../src/daemon-env.js";
 
 const MCP_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const ENTRY = join(MCP_DIR, "src", "index.ts");

@@ -79,9 +79,6 @@ export interface DaemonHandle {
   close(): Promise<void>;
 }
 
-// Re-exported: existing callers and tests import the anchor from here.
-export { anchorDaemonPathEnv } from "./daemon-env.js";
-
 // Design: 共享 daemon 待在 ~/.ans/mcp-neutral，目录没设成 0700/owner-only 就直接启动失败 —
 // 中性目录不能依赖启动项目的配置或权限。
 export function enterDaemonNeutralCwd(

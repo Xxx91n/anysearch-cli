@@ -1,11 +1,12 @@
 // Thin stdio bridge (#1127): newline-delimited JSON-RPC on stdin/stdout is
 // forwarded to the shared HTTP MCP daemon (`POST /mcp`).
 //
-// Dependency boundary (spec #1120 §3): only Node builtins and builtins-only
-// store/kernel subpaths are imported here — no engine, SQLite, MCP SDK, express,
-// kernel/store barrels, providers or pi-ai. The bridge never opens the database
-// or registers a process row; the daemon owns both. The daemon is spawned
-// detached on demand (neutral cwd), and never killed when the bridge exits.
+// Dependency boundary (issue #1120, "Phase 2b：薄 stdio 桥" section): the
+// bridge imports only Node builtins and builtins-only store/kernel subpaths —
+// no engine, SQLite, MCP SDK, express, kernel/store barrels, providers or
+// pi-ai. The bridge never opens the database or registers a process row; the
+// daemon owns both. The daemon is spawned detached on demand (neutral cwd), and
+// never killed when the bridge exits.
 import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -342,7 +343,9 @@ export async function runBridge(): Promise<void> {
     if (response.status === 202 || response.status === 204) {
       await cancelBody(response);
       if (aborter.signal.aborted) return;
-      if (isInitialize) writeFrame(errorResponse(id, RPC_INTERNAL_ERROR, "anysearch MCP daemon returned an empty response"));
+      if (id !== undefined && id !== null) {
+        writeFrame(errorResponse(id, RPC_INTERNAL_ERROR, "anysearch MCP daemon returned an empty response"));
+      }
       return;
     }
     if (!response.ok) {

@@ -423,6 +423,17 @@ async function startFakeDaemon(token: string): Promise<FakeDaemon> {
   };
 }
 
+async function handshake(bridge: BridgeHarness, protocolVersion = LEGACY): Promise<JsonRpcFrame> {
+  const init = await bridge.rpc("initialize", {
+    protocolVersion,
+    capabilities: {},
+    clientInfo: { name: "bridge-test", version: "0" },
+  });
+  assert.equal(init.result?.protocolVersion, LEGACY, "initialize negotiates to " + LEGACY);
+  bridge.notify("notifications/initialized");
+  return bridge.rpc("tools/list", {});
+}
+
 function assertToolList(tools: unknown, label: string): void {
   assert.equal(Array.isArray(tools), true, label + ": tools is an array");
   const list = tools as Array<{ name?: string }>;
@@ -446,20 +457,12 @@ test("bridge reuses a healthy daemon and forwards the JSON-RPC contract", { time
   const bridge = spawnBridge(env, project);
   t.after(() => bridge.kill());
   try {
-    const init = await bridge.rpc("initialize", {
-      protocolVersion: MODERN,
-      capabilities: {},
-      clientInfo: { name: "bridge-test", version: "0" },
-    });
-    assert.equal(init.result?.protocolVersion, LEGACY, "modern initialize negotiates down to " + LEGACY);
-    bridge.notify("notifications/initialized");
+    const list = await handshake(bridge, MODERN);
     await waitFor(
       () => fake.recorded.some((req) => req.body?.method === "notifications/initialized"),
       5000,
       "notifications/initialized forwarded",
     );
-
-    const list = await bridge.rpc("tools/list", {});
     assertToolList(list.result?.tools, "bridge");
 
     for (const name of TOOL_NAMES) {
@@ -649,15 +652,8 @@ test("bridge spawns a shared daemon on demand and EOF leaves the daemon running"
     if (daemonPid !== undefined) killPid(daemonPid);
   });
   try {
-    const init = await bridge.rpc("initialize", {
-      protocolVersion: MODERN,
-      capabilities: {},
-      clientInfo: { name: "bridge-test", version: "0" },
-    });
-    assert.equal(init.result?.protocolVersion, LEGACY, "cold daemon initialize negotiates down: " + bridge.stderr());
-    bridge.notify("notifications/initialized");
-    const list = await bridge.rpc("tools/list", {});
-    assertToolList(list.result?.tools, "cold bridge");
+    const list = await handshake(bridge, MODERN);
+    assertToolList(list.result?.tools, "cold bridge: " + bridge.stderr());
 
     const discovery = readDiscovery(home.dir);
     daemonPid = discovery.pid;
@@ -702,17 +698,7 @@ test("two concurrent bridges share one daemon", { timeout: 150000 }, async (t) =
     if (daemonPid !== undefined) killPid(daemonPid);
   });
   try {
-    const handshake = async (bridge: BridgeHarness): Promise<JsonRpcFrame> => {
-      const init = await bridge.rpc("initialize", {
-        protocolVersion: LEGACY,
-        capabilities: {},
-        clientInfo: { name: "bridge-shared", version: "0" },
-      });
-      assert.equal(init.result?.protocolVersion, LEGACY);
-      bridge.notify("notifications/initialized");
-      return bridge.rpc("tools/list", {});
-    };
-    const [listA, listB] = await Promise.all([handshake(bridgeA), handshake(bridgeB)]);
+    const [listA, listB] = await Promise.all([handshake(bridgeA, LEGACY), handshake(bridgeB, LEGACY)]);
     assertToolList(listA.result?.tools, "concurrent bridge A");
     assertToolList(listB.result?.tools, "concurrent bridge B");
 
@@ -750,14 +736,7 @@ test("bridge reuses an already-running healthy daemon instead of starting anothe
     const readyPort = await waitDaemonReady(daemon.child, daemon.stderr);
     assert.equal(readyPort, port, daemon.stderr());
 
-    const init = await bridge.rpc("initialize", {
-      protocolVersion: LEGACY,
-      capabilities: {},
-      clientInfo: { name: "bridge-reuse", version: "0" },
-    });
-    assert.equal(init.result?.protocolVersion, LEGACY);
-    bridge.notify("notifications/initialized");
-    const list = await bridge.rpc("tools/list", {});
+    const list = await handshake(bridge, LEGACY);
     assertToolList(list.result?.tools, "reused daemon bridge");
 
     const discovery = readDiscovery(home.dir);

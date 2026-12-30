@@ -98,6 +98,9 @@ export function parseMcpArgs(argv: readonly string[]): McpArgsResult {
   if (bridge && (transportSet || daemon)) {
     return { ok: false, error: "--bridge cannot be combined with --transport or --daemon" };
   }
+  if (bridge && portSpecified) {
+    return { ok: false, error: "--bridge does not take --port" };
+  }
   if (daemon && transportSet && transport !== "http") {
     return { ok: false, error: "--daemon implies --transport http; --transport stdio conflicts with it" };
   }

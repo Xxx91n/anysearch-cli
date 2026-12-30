@@ -6,7 +6,8 @@
 // `--bridge` loads only Node builtins and builtins-only store/kernel subpaths
 // (#1127), and `--help` loads no server code at all. Static imports cannot
 // work here: ESM loads them before the mode is known, which would pull the
-// engine/SQLite/HTTP modules into bridge and help runs (spec #1120 §5).
+// engine/SQLite/HTTP modules into bridge and help runs (issue #1120,
+// "Phase 3：入口装配拆分 + HTTP-only 依赖懒加载" section).
 import { MCP_USAGE, parseMcpArgs } from "./cli-args.js";
 
 async function entry(): Promise<void> {
