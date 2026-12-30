@@ -9,15 +9,18 @@
 // never killed when the bridge exits.
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
+import { hostname } from "node:os";
 import { createInterface } from "node:readline";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ANS_PROJECT_HEADER, encodeProjectHeader } from "@anysearch-cli/kernel/wire-headers";
 import { ansMcpNeutralDir } from "@anysearch-cli/store/paths";
 import { readMcpDaemonToken, resolveActiveDomain } from "@anysearch-cli/store/local-service";
-import { readMcpServerRegistry, type McpServerRegistryEntry } from "@anysearch-cli/store/mcp-server-registry";
+import { readMcpServerLock, readMcpServerRegistry, type McpServerRegistryEntry } from "@anysearch-cli/store/mcp-server-registry";
+import { pidIsAlive } from "@anysearch-cli/store/process-liveness";
 import { resolveProjectContext } from "@anysearch-cli/store/project-context";
 import { anchorDaemonPathEnv } from "../daemon-env.js";
+import { StartupBackoff, bridgeDaemonEnv, type StartupFailure } from "./startup-backoff.js";
 
 // Design: the latest legacy revision the stateless HTTP transport serves. A
 // modern (2026-07-28) initialize is negotiated down by the daemon; every
@@ -51,9 +54,13 @@ interface BridgeConnection {
   /** Daemon URL without a trailing slash. */
   baseUrl: string;
   token: string;
+  /** Discovery instanceId of the daemon this connection points at. */
+  instanceId: string;
 }
 
 interface SpawnedDaemon {
+  /** The spawned child's pid, when spawn returned one. */
+  pid: number | undefined;
   /** A spawn-level failure (missing cwd/binary) that stopped the child from running. */
   spawnError(): string | null;
   exit(): { code: number | null; signal: NodeJS.Signals | null } | null;
@@ -165,12 +172,12 @@ function loaderArgs(): string[] {
   return kept;
 }
 
-function spawnDaemon(env: NodeJS.ProcessEnv, warn: (line: string) => void): SpawnedDaemon {
+function spawnDaemon(env: NodeJS.ProcessEnv): SpawnedDaemon {
+  let pid: number | undefined;
   let spawnError: string | null = null;
   let exit: { code: number | null; signal: NodeJS.Signals | null } | null = null;
   const fail = (error: unknown): void => {
     spawnError = errorText(error);
-    warn("could not start shared daemon: " + spawnError);
   };
   try {
     const script = mcpEntryScript();
@@ -180,7 +187,9 @@ function spawnDaemon(env: NodeJS.ProcessEnv, warn: (line: string) => void): Spaw
     } catch {
       // The daemon reports its own neutral-dir failure; still try once from here.
     }
-    const childEnv: NodeJS.ProcessEnv = { ...env };
+    // Bridge-managed daemons idle-exit after 30 minutes unless ANS_MCP_IDLE_MS
+    // was set explicitly (including 0).
+    const childEnv = bridgeDaemonEnv(env);
     // The daemon starts in the neutral cwd, so relative path env is anchored to
     // the bridge's cwd (the caller's workspace) before spawning.
     anchorDaemonPathEnv(childEnv, process.cwd());
@@ -195,6 +204,7 @@ function spawnDaemon(env: NodeJS.ProcessEnv, warn: (line: string) => void): Spaw
       stdio: "ignore",
       windowsHide: true,
     });
+    pid = child.pid;
     child.on("error", fail);
     child.once("exit", (code, signal) => {
       exit = { code, signal };
@@ -203,7 +213,7 @@ function spawnDaemon(env: NodeJS.ProcessEnv, warn: (line: string) => void): Spaw
   } catch (error) {
     fail(error);
   }
-  return { spawnError: () => spawnError, exit: () => exit };
+  return { pid, spawnError: () => spawnError, exit: () => exit };
 }
 
 type EntryCheck =
@@ -222,7 +232,7 @@ async function inspectEntry(
   if (!token) return { kind: "unhealthy" };
   const outcome = await probeHealth(baseUrl, entry, token);
   if (outcome === "healthy") {
-    return { kind: "healthy", conn: { baseUrl, token } };
+    return { kind: "healthy", conn: { baseUrl, token, instanceId: entry.instanceId } };
   }
   if (outcome === "unauthorized") {
     return {
@@ -236,35 +246,93 @@ async function inspectEntry(
   return { kind: "unhealthy" };
 }
 
+function backoffNote(failure: StartupFailure): string {
+  return failure.circuitOpen
+    ? " (start circuit open for " + failure.delayMs + "ms after " + failure.attempt + " failed attempts)"
+    : " (attempt " + failure.attempt + ", next start in " + failure.delayMs + "ms)";
+}
+
+function anotherDaemonStarting(env: NodeJS.ProcessEnv, domain: string, ownPid: number | undefined): boolean {
+  const lock = readMcpServerLock(env, domain);
+  if (!lock || lock.host !== hostname() || lock.pid === ownPid) return false;
+  return pidIsAlive(lock.pid);
+}
+
+function startFailure(backoff: StartupBackoff, warn: (line: string) => void, message: string): Error {
+  const failure = backoff.failed(Date.now());
+  const full = message + backoffNote(failure);
+  warn("could not start shared daemon: " + full);
+  return new Error(full);
+}
+
 /** Reuse a healthy daemon from discovery; otherwise spawn one and wait for /health. */
-async function openConnection(env: NodeJS.ProcessEnv, warn: (line: string) => void): Promise<BridgeConnection> {
+async function openConnection(
+  env: NodeJS.ProcessEnv,
+  warn: (line: string) => void,
+  backoff: StartupBackoff,
+): Promise<BridgeConnection> {
   const domain = resolveActiveDomain(env).name;
   const existing = readMcpServerRegistry(env, domain);
   if (existing) {
     const checked = await inspectEntry(env, existing, domain);
-    if (checked.kind === "healthy") return checked.conn;
+    if (checked.kind === "healthy") {
+      backoff.connected(Date.now());
+      return checked.conn;
+    }
     if (checked.kind === "unauthorized") throw checked.error;
   }
-  const spawned = spawnDaemon(env, warn);
+  const permit = backoff.permit(Date.now());
+  if (!permit.allowed) {
+    const reason = permit.circuitOpen
+      ? "backing off after repeated start failures (circuit open)"
+      : "waiting before the next start attempt";
+    throw new Error(
+      "the shared MCP daemon for domain \"" + domain + "\" is " + reason +
+      "; retry in " + Math.max(1, Math.ceil(permit.waitMs)) + "ms",
+    );
+  }
+  const spawned = spawnDaemon(env);
   const deadline = Date.now() + DAEMON_READY_TIMEOUT_MS;
   for (;;) {
     const entry = readMcpServerRegistry(env, domain);
     if (entry) {
       const checked = await inspectEntry(env, entry, domain);
-      if (checked.kind === "healthy") return checked.conn;
+      if (checked.kind === "healthy") {
+        backoff.connected(Date.now());
+        return checked.conn;
+      }
       if (checked.kind === "unauthorized") throw checked.error;
     }
     const spawnFailure = spawned.spawnError();
     if (spawnFailure) {
-      throw new Error("could not start the shared MCP daemon for domain \"" + domain + "\": " + spawnFailure);
+      throw startFailure(
+        backoff,
+        warn,
+        "could not start the shared MCP daemon for domain \"" + domain + "\": " + spawnFailure,
+      );
+    }
+    const exited = spawned.exit();
+    if (exited) {
+      // A concurrent bridge may win the singleton lock and publish discovery
+      // after our daemon has already exited; keep waiting while its lock is live.
+      if (!anotherDaemonStarting(env, domain, spawned.pid)) {
+        const detail = "exited before ready (code " + String(exited.code) +
+          (exited.signal ? ", signal " + exited.signal : "") + ")";
+        throw startFailure(
+          backoff,
+          warn,
+          "shared MCP daemon for domain \"" + domain + "\" " + detail,
+        );
+      }
     }
     if (Date.now() >= deadline) {
-      const exited = spawned.exit();
       const detail = exited
         ? " (spawned daemon exited with code " + String(exited.code) +
           (exited.signal ? ", signal " + exited.signal : "") + ")"
         : "";
-      throw new Error(
+      throw startFailure(
+        backoff,
+        warn,
         "shared MCP daemon for domain \"" + domain + "\" did not become ready in time" + detail,
       );
     }
@@ -301,6 +369,7 @@ export async function runBridge(): Promise<void> {
   // The bridge speaks for the host project: resolve the root from this
   // process's cwd and send it as x-ans-project; the daemon runs elsewhere.
   const projectRoot = resolveProjectContext(process.cwd(), env).root;
+  const backoff = new StartupBackoff();
   let connection: BridgeConnection | null = null;
   let connecting: Promise<BridgeConnection> | null = null;
   let negotiatedVersion: string | null = null;
@@ -368,7 +437,7 @@ export async function runBridge(): Promise<void> {
   async function ensureConnection(): Promise<BridgeConnection> {
     if (connection) return connection;
     if (!connecting) {
-      connecting = openConnection(env, warn).then(
+      connecting = openConnection(env, warn, backoff).then(
         (conn) => {
           connecting = null;
           // A warm-up that lands after stdin closed must not stay cached.
@@ -382,6 +451,21 @@ export async function runBridge(): Promise<void> {
       );
     }
     return connecting;
+  }
+
+  // A cached connection is only valid while discovery still names the same
+  // daemon: an idle exit clears the record, and a hard crash leaves a dead pid,
+  // so the next request re-reads discovery and starts a fresh daemon.
+  async function connectionForRequest(): Promise<BridgeConnection> {
+    if (connection) {
+      const domain = resolveActiveDomain(env).name;
+      const entry = readMcpServerRegistry(env, domain);
+      if (entry && entry.url === connection.baseUrl && entry.instanceId === connection.instanceId) {
+        return connection;
+      }
+      connection = null;
+    }
+    return ensureConnection();
   }
 
   async function postToDaemon(
@@ -543,8 +627,17 @@ export async function runBridge(): Promise<void> {
     const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
     try {
       if (contentType.includes("text/event-stream")) {
-        const emitted = await readSse(response, isInitialize, id);
+        let emitted = 0;
+        try {
+          emitted = await readSse(response, isInitialize, id);
+        } catch (error) {
+          if (aborter.signal.aborted) return;
+          invalidateConnection(conn);
+          writeFrame(errorResponse(id, RPC_INTERNAL_ERROR, "anysearch MCP daemon response failed: " + errorText(error)));
+          return;
+        }
         if (emitted === 0 && !aborter.signal.aborted && id !== undefined && id !== null) {
+          invalidateConnection(conn);
           writeFrame(errorResponse(id, RPC_INTERNAL_ERROR, "anysearch MCP daemon closed the response stream without a result"));
         }
         return;
@@ -554,16 +647,19 @@ export async function runBridge(): Promise<void> {
         parsed = await response.json();
       } catch {
         if (!aborter.signal.aborted) {
+          invalidateConnection(conn);
           writeFrame(errorResponse(id, RPC_INTERNAL_ERROR, "anysearch MCP daemon returned invalid JSON"));
         }
         return;
       }
       if (aborter.signal.aborted) return;
       if (emitFrame(parsed, isInitialize, id) === 0 && id !== undefined && id !== null) {
+        invalidateConnection(conn);
         writeFrame(errorResponse(id, RPC_INTERNAL_ERROR, "anysearch MCP daemon returned no JSON-RPC response"));
       }
     } catch (error) {
       if (aborter.signal.aborted) return;
+      invalidateConnection(conn);
       writeFrame(errorResponse(id, RPC_INTERNAL_ERROR, "anysearch MCP daemon response failed: " + errorText(error)));
     }
   }
@@ -610,7 +706,7 @@ export async function runBridge(): Promise<void> {
         const aborter = new AbortController();
         if (key) inFlight.set(key, aborter);
         try {
-          const conn = await ensureConnection();
+          const conn = await connectionForRequest();
           await relayRequest(conn, message, aborter);
         } catch (error) {
           if (!aborter.signal.aborted) {
@@ -623,7 +719,7 @@ export async function runBridge(): Promise<void> {
         // Notification or client response: forward, expect 202 and no frame.
         let conn: BridgeConnection | undefined;
         try {
-          conn = await ensureConnection();
+          conn = await connectionForRequest();
           await postNoReply(conn, message);
         } catch (error) {
           const name = error instanceof Error ? error.name : "";
