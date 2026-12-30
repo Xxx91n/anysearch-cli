@@ -1,15 +1,16 @@
 // Bridge stdout must carry JSON-RPC frames only.
 // Comments, string contents and regex literals are masked before matching so
 // mentions in docs or log text do not trip the gate; string values `stdout`,
-// `process` and `\n` stay visible for bracket access and frame-write checks.
+// `process`, `jsonrpc` and `\n` stay visible for bracket access and frame-write checks.
 import fs from "node:fs";
 import path from "node:path";
+import { isWithinRoot } from "./repo-path.mjs";
 
 const SOURCE_EXTS = /\.(ts|mts|cts|js|mjs|cjs)$/;
 const WRITE_CALL = /process\s*\.\s*stdout\s*\.\s*write\s*\(/g;
 // The bridge writes one shape: JSON.stringify(frame) + "\n" with any callback.
 // Inline object literals must start with jsonrpc so debug JSON lines fail.
-const FRAME_WRITE = /process\s*\.\s*stdout\s*\.\s*write\s*\(\s*JSON\s*\.\s*stringify\s*\(\s*(?:(?!["'`{])|\{\s*["']?jsonrpc["']?\s*:)[\s\S]*?\)\s*\+\s*["'`]\\n["'`]\s*(?:,|\))/g;
+const FRAME_WRITE = /process\s*\.\s*stdout\s*\.\s*write\s*\(\s*JSON\s*\.\s*stringify\s*\(\s*(?:[^{}"'`]*?|\{\s*["']?jsonrpc["']?\s*:[^{}]*?\})\s*\)\s*\+\s*["'`]\\n["'`]\s*(?:,|\))/g;
 const FORBIDDEN = [
   [/\bconsole\s*\.[A-Za-z_$][\w$]*/g, "console write"],
   [/\bwriteSync\s*\(/g, "direct fd write"],
@@ -242,10 +243,7 @@ export function checkBridgeStdoutTree(root, bridgeDir = "apps/mcp/src/bridge") {
   } catch {
     // Fall back to the resolved path when the root cannot be canonicalized.
   }
-  const isInsideRoot = (real) => {
-    const rel = path.relative(rootReal, real);
-    return rel === "" || (rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel));
-  };
+  const isInsideRoot = (real) => isWithinRoot(rootReal, real);
 
   const scanFile = (file) => {
     const rel = relOf(file);

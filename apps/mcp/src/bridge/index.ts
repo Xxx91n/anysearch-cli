@@ -112,7 +112,6 @@ function trustedDaemonBaseUrl(raw: string): string | null {
     const url = new URL(raw);
     if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || !url.port) return null;
     if (url.username || url.password || url.search || url.hash) return null;
-    if (!/^\/+$/.test(url.pathname)) return null;
     return url.origin;
   } catch {
     return null;
@@ -316,7 +315,8 @@ export async function runBridge(): Promise<void> {
   // beyond stdin EOF and SIGINT/SIGTERM.
   process.stdout.on("error", (error: NodeJS.ErrnoException) => {
     if (error.code !== "EPIPE") warn("stdout error: " + errorText(error));
-    process.exit(error.code === "EPIPE" ? 0 : 1);
+    if (error.code === "EPIPE") leaveNow(0);
+    else process.exit(1);
   });
 
   function leaveNow(code: number): void {

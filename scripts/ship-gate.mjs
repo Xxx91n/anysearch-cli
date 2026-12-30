@@ -42,6 +42,7 @@ import { discoverAllLocalActions, classifyLocalUsesRef, resolveYaml } from "./ch
 // keyword regex literals but not every JS edge.
 import { stripComments } from "./strip-comments.mjs";
 import { checkBridgeStdoutTree } from "./bridge-stdout-check.mjs";
+import { isWithinRoot } from "./repo-path.mjs";
 import { dshPlaneMissing } from "./dsh-plane-anchors.mjs";
 import { LANES } from "./ci-changes.mjs";
 import { ansDbPath } from "./ans-home.mjs";
@@ -291,8 +292,7 @@ function stepStaticAssertions() {
         onError(`${relPath(cur)} — cannot resolve directory: ${error.message}`);
         continue;
       }
-      const relReal = path.relative(rootReal, real);
-      if (relReal === ".." || relReal.startsWith(".." + path.sep) || path.isAbsolute(relReal)) {
+      if (!isWithinRoot(rootReal, real)) {
         onError(`${relPath(cur)} — symlink points outside the repository`);
         continue;
       }
@@ -333,9 +333,20 @@ function stepStaticAssertions() {
     for (const p of walkSourceFiles(abs, (message) => walkErrors.push(message))) {
       const rel = relPath(p);
       if (rel.startsWith(BRIDGE_DIR + "/")) continue;
+      let realFile;
+      try {
+        realFile = fs.realpathSync(p);
+      } catch (error) {
+        dirty.push(`${rel} — cannot resolve file: ${error.message}`);
+        continue;
+      }
+      if (!isWithinRoot(rootReal, realFile)) {
+        dirty.push(`${rel} — symlink points outside the repository`);
+        continue;
+      }
       let src;
       try {
-        src = fs.readFileSync(p, "utf8");
+        src = fs.readFileSync(realFile, "utf8");
       } catch (error) {
         dirty.push(`${rel} — cannot read file: ${error.message}`);
         continue;
