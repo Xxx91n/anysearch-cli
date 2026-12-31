@@ -11,6 +11,7 @@
 // 2. domain schema validation
 // 3. turbo check / test / build (fails fast)
 // 4. pnpm pack into a temp dir
+// 4b. built MCP dist import graph — HTTP-only deps stay in the lazy HTTP chunk (#1130)
 // 5. Install produced tarballs into a fresh tmp prefix and verify the `ans`
 // bin lands on disk (napi-rs style "release verify install" pattern).
 // 6. T0 smoke probe
@@ -1982,7 +1983,7 @@ if (overrideIdx >= 0 && (!overrideReason || !SHIP_OVERRIDE_REASON_CODES.includes
   try {
     reportStep("step_3_pack");
     const tgzDir = await stepPack(tmpDir);
-    reportStep("step_3_5_mcp_dist_graph");
+    reportStep("step_4b_mcp_dist_graph");
     stepMcpDistGraph();
     if (!quick) { reportStep("step_4_install_verify"); await stepInstallVerify(tgzDir, tmpDir, { skipMatrix }); }
     reportStep("step_4_5_t0_smoke");

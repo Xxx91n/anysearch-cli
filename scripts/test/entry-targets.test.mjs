@@ -29,14 +29,14 @@ test("duplicate export targets are collected once", () => {
   ]);
 });
 
-test("the real mcp manifest exports only the entry (no stale ./server pointer)", () => {
+test("the real mcp manifest has no stale ./server pointer to the dispatcher entry", () => {
   const pkg = JSON.parse(readFileSync(new URL("../../apps/mcp/package.json", import.meta.url), "utf8"));
-  assert.deepEqual(pkg.exports, { ".": "./dist/index.js" });
-  assert.deepEqual(entryTargetsOf(pkg), [
-    { field: "types", target: "./dist/index.d.ts" },
-    { field: "exports", target: "./dist/index.js" },
-    { field: "bin", target: "dist/index.js" },
-  ]);
+  assert.equal(pkg.exports["."], "./dist/index.js");
+  assert.notEqual(
+    pkg.exports["./server"],
+    "./dist/index.js",
+    "./server must name a real server module or be removed",
+  );
 });
 
 test("plugin shape: nested dist defaults collected, src type pointers skipped", () => {

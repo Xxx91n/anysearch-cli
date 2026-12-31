@@ -26,8 +26,8 @@ export const DIST_DIRS = ["apps/mcp/dist", "apps/cli/mcp/dist"];
 
 const HTTP_ONLY_PACKAGES = new Set(["express", "@modelcontextprotocol/node"]);
 const STDIO_IMPORT = "@modelcontextprotocol/server/stdio";
-// A stable string only the bridge chunk carries; used to find that chunk when
-// esbuild names chunks by hash.
+// The bridge's stderr prefix (asserted by apps/mcp/test/bridge.test.ts) is the
+// one stable string only the bridge chunk carries; esbuild names chunks by hash.
 const BRIDGE_MARKER = "[ans-mcp bridge]";
 const BUILTINS = new Set(builtinModules.map((name) => name.replace(/^node:/, "")));
 const REGEX_KEYWORDS = new Set([
@@ -448,13 +448,12 @@ function checkDistDir(root, relDir, violations) {
 /**
  * Check every built MCP dist tree under `root`.
  * @param {string} root repository root
- * @param {string[]} distDirs dist directories relative to root
  * @returns {{ violations: string[], dists: Array<{dir: string, files: string[], stdio: string[], bridge: string[], http: string[]}> }}
  */
-export function checkMcpDistGraph(root, distDirs = DIST_DIRS) {
+export function checkMcpDistGraph(root) {
   const violations = [];
   const dists = [];
-  for (const relDir of distDirs) {
+  for (const relDir of DIST_DIRS) {
     dists.push(checkDistDir(root, relDir, violations));
   }
   return { violations, dists };
