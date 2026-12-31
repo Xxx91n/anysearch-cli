@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -140,6 +140,29 @@ test("published address: a probe that cannot classify the pid keeps the record",
     assert.equal(resolveServerEndpoint(env).source, "registry");
   } finally {
     process.kill = realKill;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("published address: writes via a unique temp file without touching a fixed .tmp sibling", () => {
+  const { home, env } = homeEnv("registry-unique-tmp");
+  try {
+    const target = serverRegistryPath(env);
+    const fixedTmp = target + ".tmp";
+    writeServerRegistry("http://127.0.0.1:45684", env);
+    writeFileSync(fixedTmp, "sentinel", "utf8");
+
+    writeServerRegistry("http://127.0.0.1:45685", env);
+
+    assert.equal(readServerRegistry(env)?.url, "http://127.0.0.1:45685");
+    assert.equal(existsSync(fixedTmp), true, "a pre-existing fixed .tmp file must not be overwritten or renamed");
+    assert.equal(readFileSync(fixedTmp, "utf8"), "sentinel");
+    assert.deepEqual(
+      readdirSync(join(home, ".ans")).sort(),
+      ["server.json", "server.json.tmp"],
+      "no stray unique temp files remain after writeServerRegistry",
+    );
+  } finally {
     rmSync(home, { recursive: true, force: true });
   }
 });

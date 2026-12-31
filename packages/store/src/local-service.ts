@@ -17,7 +17,7 @@
 // ANS_SERVER_URL and ANS_SERVER_TOKEN stay the explicit override channel.
 import { randomBytes } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import {
   ansConfigEnvPath,
   ansHomeDir,
@@ -362,9 +362,13 @@ export function writeServerRegistry(url: string, env: NodeJS.ProcessEnv = proces
   const path = serverRegistryPath(env);
   const entry: ServerRegistryEntry = { url: origin, pid: process.pid, startedAt: new Date().toISOString() };
   mkdirSync(dirname(path), { recursive: true });
-  const tmp = path + ".tmp";
-  writeFileSync(tmp, JSON.stringify(entry) + "\n", { encoding: "utf8", mode: 0o600 });
-  renameSync(tmp, path);
+  const tmp = join(dirname(path), "." + basename(path) + "." + process.pid + "." + randomBytes(6).toString("hex") + ".tmp");
+  try {
+    writeFileSync(tmp, JSON.stringify(entry) + "\n", { encoding: "utf8", mode: 0o600, flag: "wx" });
+    renameSync(tmp, path);
+  } finally {
+    try { unlinkSync(tmp); } catch { /* renamed or never created */ }
+  }
   return path;
 }
 
