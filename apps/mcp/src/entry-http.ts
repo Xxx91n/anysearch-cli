@@ -32,7 +32,9 @@ async function main(options: McpServeOptions) {
   const exitOnce = (error: unknown): void => {
     if (exiting) return;
     exiting = true;
-    void exitOnStartupFailure(() => processRecord, error);
+    const record = processRecord;
+    processRecord = undefined;
+    void exitOnStartupFailure(() => record, error);
   };
   if (daemon) {
     // 共享 daemon 固定服务当前 Active Domain，负责发现文件、鉴权、Host/Origin、1 MiB 请求上限和 /health。

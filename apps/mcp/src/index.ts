@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // anysearch MCP server entry.
 // ans mcp 在同进程路由到这里；先解析参数、处理快路径，再按模式加载对应模块。
-import { MCP_USAGE, parseMcpArgs, type McpOptions, type McpServeOptions } from "./cli-args.js";
+import { MCP_USAGE, parseMcpArgs, type McpServeOptions } from "./cli-args.js";
 import { entryErrorText, writeEntryStderr } from "./entry-error.js";
 import { loadRequired } from "./loader.js";
 import { PKG_VERSION } from "./version.js";
@@ -65,7 +65,7 @@ async function entry(): Promise<void> {
     await runServer(options);
   } catch (error) {
     const lines = ["anysearch MCP server error: " + entryErrorText(error) + "\n"];
-    if (options?.command === "serve" && !options.bridge) {
+    if (options.command === "serve" && !options.bridge) {
       let exitOnStartupFailure: ((getRecord: () => undefined, error: unknown) => Promise<never>) | undefined;
       try {
         ({ exitOnStartupFailure } = await import("./exit-drain.js"));
