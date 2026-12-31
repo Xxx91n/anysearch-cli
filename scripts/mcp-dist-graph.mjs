@@ -25,15 +25,13 @@ const STDIO_IMPORT = "@modelcontextprotocol/server/stdio";
 // Design: bridge chunk carries this stderr marker — esbuild chunk names are hashes.
 const BRIDGE_MARKER = "[ans-mcp bridge]";
 const BUILTINS = new Set(builtinModules.map((name) => name.replace(/^node:/, "")));
-const REGEX_KEYWORDS = new Set([
+const EXPRESSION_KEYWORDS = [
   "return", "case", "throw", "typeof", "instanceof", "in", "of", "new",
-  "delete", "void", "else", "do", "yield", "await",
-]);
+  "delete", "void", "yield", "await",
+];
+const REGEX_KEYWORDS = new Set([...EXPRESSION_KEYWORDS, "else", "do"]);
 const CONTROL_KEYWORDS = new Set(["if", "while", "for", "with"]);
-const OBJECT_KEYWORDS = new Set([
-  "return", "case", "throw", "typeof", "instanceof", "in", "of", "new",
-  "delete", "void", "yield", "await", "default",
-]);
+const OBJECT_KEYWORDS = new Set([...EXPRESSION_KEYWORDS, "default"]);
 
 function isFileSpecifier(specifier) {
   return specifier.startsWith(".") || specifier.startsWith("/") ||
@@ -414,14 +412,23 @@ function checkDistDir(root, relDir, violations) {
 
   const edges = new Map();
   const resolveEdge = (from, specifier, kind) => {
-    if (!specifier.startsWith(".")) {
+    if (!specifier.startsWith("./") && !specifier.startsWith("../")) {
       violations.push(
         relDir + ": " + from.rel + " " + kind + " import " + JSON.stringify(specifier) +
         " must be relative to the dist directory",
       );
       return null;
     }
-    const target = path.resolve(path.dirname(from.abs), specifier);
+    let target;
+    try {
+      target = path.resolve(path.dirname(from.abs), specifier);
+    } catch (error) {
+      violations.push(
+        relDir + ": " + from.rel + " " + kind + " import " + JSON.stringify(specifier) +
+        " cannot be resolved: " + error.message,
+      );
+      return null;
+    }
     let stat;
     try {
       stat = fs.statSync(target);

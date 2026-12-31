@@ -465,11 +465,31 @@ test("parseModuleImports treats regex literals after control parentheses as rege
 test("parseModuleImports treats regex literals after a block as regexes", () => {
   const code = [
     "function f() {} /import(\"express\")/.test(s);",
+    "class C {} /import(\"zod\")/.test(s);",
     "const real = () => import(\"./real.js\");",
   ].join("\n");
   const imports = parseModuleImports(code);
   assert.deepEqual(imports.static, []);
   assert.deepEqual(imports.dynamic, ["./real.js"]);
+});
+
+test("parseModuleImports decodes control and invalid escapes without throwing", () => {
+  const code = [
+    "const a = import(\"./a\\0b.js\");",
+    "const b = import(\"./line\\\r\ncont.js\");",
+    "const c = import(\"./bad\\xzz.js\");",
+    "const d = import(\"./bad\\u12.js\");",
+    "const real = () => import(\"./real.js\");",
+  ].join("\n");
+  const imports = parseModuleImports(code);
+  assert.deepEqual(imports.dynamic.sort(), [
+    "./a\0b.js",
+    "./badu12.js",
+    "./badxzz.js",
+    "./linecont.js",
+    "./real.js",
+  ]);
+  assert.equal(imports.dynamicNonLiteral, 0);
 });
 
 test("parseModuleImports keeps static imports after division following an object literal", () => {

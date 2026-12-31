@@ -78,9 +78,8 @@ export default defineConfig([
     clean: true,
     dts: false,
     noExternal: cli.noExternal,
-    // Design: keep the MCP third-party runtime deps external so the dist graph
-    // guard sees their real imports; express and @modelcontextprotocol/node are
-    // HTTP-only and load from the lazy HTTP chunk.
+    // Design: keep the MCP third-party runtime deps external — HTTP-only deps
+    // must stay real imports so they load only from the lazy HTTP chunk.
     external: [...cliExternal, ...MCP_EXTERNAL_DEPS],
   },
   {
