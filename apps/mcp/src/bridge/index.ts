@@ -54,8 +54,9 @@ interface BridgeConnection {
   /** Daemon URL without a trailing slash. */
   baseUrl: string;
   token: string;
-  /** Discovery instanceId of the daemon this connection points at. */
+  /** Discovery instanceId and pid of the daemon this connection points at. */
   instanceId: string;
+  pid: number;
 }
 
 interface SpawnedDaemon {
@@ -127,11 +128,16 @@ function trustedDaemonBaseUrl(raw: string): string | null {
 
 type HealthProbeOutcome = "healthy" | "unauthorized" | "unhealthy";
 
-async function probeHealth(baseUrl: string, entry: McpServerRegistryEntry, token: string): Promise<HealthProbeOutcome> {
+async function probeHealth(
+  baseUrl: string,
+  entry: McpServerRegistryEntry,
+  token: string,
+  timeoutMs = PROBE_TIMEOUT_MS,
+): Promise<HealthProbeOutcome> {
   try {
     const response = await fetch(baseUrl + "/health", {
       headers: { Authorization: "Bearer " + token },
-      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (response.status === 401 || response.status === 403) {
       try { await response.body?.cancel(); } catch { /* already closed */ }
@@ -172,7 +178,7 @@ function loaderArgs(): string[] {
   return kept;
 }
 
-function spawnDaemon(env: NodeJS.ProcessEnv): SpawnedDaemon {
+function spawnDaemon(env: NodeJS.ProcessEnv, warn: (line: string) => void): SpawnedDaemon {
   let pid: number | undefined;
   let spawnError: string | null = null;
   let exit: { code: number | null; signal: NodeJS.Signals | null } | null = null;
@@ -187,9 +193,8 @@ function spawnDaemon(env: NodeJS.ProcessEnv): SpawnedDaemon {
     } catch {
       // The daemon reports its own neutral-dir failure; still try once from here.
     }
-    // Bridge-managed daemons idle-exit after 30 minutes unless ANS_MCP_IDLE_MS
-    // was set explicitly (including 0).
-    const childEnv = bridgeDaemonEnv(env);
+    // 桥托管的 daemon 默认 30 分钟空闲退出，显式合法值（含 0）优先。
+    const childEnv = bridgeDaemonEnv(env, warn);
     // The daemon starts in the neutral cwd, so relative path env is anchored to
     // the bridge's cwd (the caller's workspace) before spawning.
     anchorDaemonPathEnv(childEnv, process.cwd());
@@ -225,14 +230,15 @@ async function inspectEntry(
   env: NodeJS.ProcessEnv,
   entry: McpServerRegistryEntry,
   domain: string,
+  timeoutMs = PROBE_TIMEOUT_MS,
 ): Promise<EntryCheck> {
   const baseUrl = trustedDaemonBaseUrl(entry.url);
   if (!baseUrl) return { kind: "unhealthy" };
   const token = readMcpDaemonToken(env);
   if (!token) return { kind: "unhealthy" };
-  const outcome = await probeHealth(baseUrl, entry, token);
+  const outcome = await probeHealth(baseUrl, entry, token, timeoutMs);
   if (outcome === "healthy") {
-    return { kind: "healthy", conn: { baseUrl, token, instanceId: entry.instanceId } };
+    return { kind: "healthy", conn: { baseUrl, token, instanceId: entry.instanceId, pid: entry.pid } };
   }
   if (outcome === "unauthorized") {
     return {
@@ -255,13 +261,17 @@ function backoffNote(failure: StartupFailure): string {
 function anotherDaemonStarting(env: NodeJS.ProcessEnv, domain: string, ownPid: number | undefined): boolean {
   const lock = readMcpServerLock(env, domain);
   if (!lock || lock.host !== hostname() || lock.pid === ownPid) return false;
+  // A reused pid on an old lock record is not a starting daemon.
+  const started = Date.parse(lock.startedAt);
+  const age = Date.now() - started;
+  if (!Number.isFinite(started) || age < -5000 || age > DAEMON_READY_TIMEOUT_MS + 5000) return false;
   return pidIsAlive(lock.pid);
 }
 
 function startFailure(backoff: StartupBackoff, warn: (line: string) => void, message: string): Error {
   const failure = backoff.failed(Date.now());
-  const full = message + backoffNote(failure);
-  warn("could not start shared daemon: " + full);
+  const full = "could not start shared daemon: " + message + backoffNote(failure);
+  warn(full);
   return new Error(full);
 }
 
@@ -269,9 +279,10 @@ function startFailure(backoff: StartupBackoff, warn: (line: string) => void, mes
 async function openConnection(
   env: NodeJS.ProcessEnv,
   warn: (line: string) => void,
-  backoff: StartupBackoff,
+  backoffFor: (domain: string) => StartupBackoff,
 ): Promise<BridgeConnection> {
   const domain = resolveActiveDomain(env).name;
+  const backoff = backoffFor(domain);
   const existing = readMcpServerRegistry(env, domain);
   if (existing) {
     const checked = await inspectEntry(env, existing, domain);
@@ -291,52 +302,47 @@ async function openConnection(
       "; retry in " + Math.max(1, Math.ceil(permit.waitMs)) + "ms",
     );
   }
-  const spawned = spawnDaemon(env);
+  const spawned = spawnDaemon(env, warn);
   const deadline = Date.now() + DAEMON_READY_TIMEOUT_MS;
   for (;;) {
-    const entry = readMcpServerRegistry(env, domain);
-    if (entry) {
-      const checked = await inspectEntry(env, entry, domain);
-      if (checked.kind === "healthy") {
-        backoff.connected(Date.now());
-        return checked.conn;
+    const remaining = deadline - Date.now();
+    if (remaining > 0) {
+      const entry = readMcpServerRegistry(env, domain);
+      if (entry) {
+        const checked = await inspectEntry(env, entry, domain, Math.max(1, Math.min(PROBE_TIMEOUT_MS, remaining)));
+        if (checked.kind === "healthy") {
+          backoff.connected(Date.now());
+          return checked.conn;
+        }
+        if (checked.kind === "unauthorized") throw checked.error;
       }
-      if (checked.kind === "unauthorized") throw checked.error;
     }
     const spawnFailure = spawned.spawnError();
     if (spawnFailure) {
-      throw startFailure(
-        backoff,
-        warn,
-        "could not start the shared MCP daemon for domain \"" + domain + "\": " + spawnFailure,
-      );
+      throw startFailure(backoff, warn, "for domain \"" + domain + "\": " + spawnFailure);
     }
     const exited = spawned.exit();
-    if (exited) {
-      // A concurrent bridge may win the singleton lock and publish discovery
-      // after our daemon has already exited; keep waiting while its lock is live.
-      if (!anotherDaemonStarting(env, domain, spawned.pid)) {
-        const detail = "exited before ready (code " + String(exited.code) +
-          (exited.signal ? ", signal " + exited.signal : "") + ")";
-        throw startFailure(
-          backoff,
-          warn,
-          "shared MCP daemon for domain \"" + domain + "\" " + detail,
-        );
-      }
+    if (exited && !anotherDaemonStarting(env, domain, spawned.pid)) {
+      // 另一个桥可能已经抢到锁并发布发现，子进程退出时先别急着判失败。
+      const detail = "exited before ready (code " + String(exited.code) +
+        (exited.signal ? ", signal " + exited.signal : "") + ")";
+      throw startFailure(backoff, warn, "for domain \"" + domain + "\" " + detail);
     }
     if (Date.now() >= deadline) {
+      if (exited && anotherDaemonStarting(env, domain, spawned.pid)) {
+        // 别的桥还在启动，不算本桥的启动失败，以免误拉长退避。
+        const message = "could not start shared daemon: another daemon is still starting for domain \"" +
+          domain + "\"; retry shortly";
+        warn(message);
+        throw new Error(message);
+      }
       const detail = exited
         ? " (spawned daemon exited with code " + String(exited.code) +
           (exited.signal ? ", signal " + exited.signal : "") + ")"
         : "";
-      throw startFailure(
-        backoff,
-        warn,
-        "shared MCP daemon for domain \"" + domain + "\" did not become ready in time" + detail,
-      );
+      throw startFailure(backoff, warn, "for domain \"" + domain + "\" did not become ready in time" + detail);
     }
-    await delay(DAEMON_READY_POLL_MS);
+    await delay(Math.max(1, Math.min(DAEMON_READY_POLL_MS, deadline - Date.now())));
   }
 }
 
@@ -369,7 +375,15 @@ export async function runBridge(): Promise<void> {
   // The bridge speaks for the host project: resolve the root from this
   // process's cwd and send it as x-ans-project; the daemon runs elsewhere.
   const projectRoot = resolveProjectContext(process.cwd(), env).root;
-  const backoff = new StartupBackoff();
+  const backoffs = new Map<string, StartupBackoff>();
+  const backoffFor = (domain: string): StartupBackoff => {
+    let existing = backoffs.get(domain);
+    if (!existing) {
+      existing = new StartupBackoff();
+      backoffs.set(domain, existing);
+    }
+    return existing;
+  };
   let connection: BridgeConnection | null = null;
   let connecting: Promise<BridgeConnection> | null = null;
   let negotiatedVersion: string | null = null;
@@ -442,7 +456,7 @@ export async function runBridge(): Promise<void> {
   async function ensureConnection(): Promise<BridgeConnection> {
     if (connection) return connection;
     if (!connecting) {
-      connecting = openConnection(env, warn, backoff).then(
+      connecting = openConnection(env, warn, backoffFor).then(
         (conn) => {
           connecting = null;
           // A warm-up that lands after stdin closed must not stay cached.
@@ -458,14 +472,17 @@ export async function runBridge(): Promise<void> {
     return connecting;
   }
 
-  // A cached connection is only valid while discovery still names the same
-  // daemon: an idle exit clears the record, and a hard crash leaves a dead pid,
-  // so the next request re-reads discovery and starts a fresh daemon.
+  // 缓存连接要跟发现记录对上，daemon 退出后下次请求重拉。
   async function connectionForRequest(): Promise<BridgeConnection> {
     if (connection) {
       const domain = resolveActiveDomain(env).name;
       const entry = readMcpServerRegistry(env, domain);
-      if (entry && entry.url === connection.baseUrl && entry.instanceId === connection.instanceId) {
+      if (
+        entry &&
+        entry.url === connection.baseUrl &&
+        entry.instanceId === connection.instanceId &&
+        entry.pid === connection.pid
+      ) {
         return connection;
       }
       connection = null;
@@ -591,6 +608,7 @@ export async function runBridge(): Promise<void> {
       consumeBuffer(true);
     } catch (error) {
       failure = error;
+      try { await reader.cancel(); } catch { /* already failed */ }
     } finally {
       try { reader.releaseLock(); } catch { /* already released */ }
     }

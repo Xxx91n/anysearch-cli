@@ -12,6 +12,7 @@ import { hostIsLoopback, loopbackUrl, originIsLoopback } from "../src/loopback.j
 import {
   acquireMcpServerLock,
   clearMcpServerRegistry,
+  readMcpServerLock,
   readMcpServerRegistry,
   releaseMcpServerLock,
   writeMcpServerRegistry,
@@ -283,6 +284,34 @@ test("readMcpBearer: client priority is read-only and never creates the token fi
     mkdirSync(join(home, ".ans"), { recursive: true });
     writeFileSync(serverTokenPath(env), "file-token\n");
     assert.equal(readMcpBearer(env), "file-token");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("readMcpServerLock: reads the held lock and returns null without touching missing, corrupt or illegal input", () => {
+  const { home, env } = tempHome("read-lock");
+  try {
+    const mcpDir = join(home, ".ans", "mcp");
+    const lockPath = ansMcpServerRegistryPath(env, "docs") + ".lock";
+    assert.equal(readMcpServerLock(env, "docs"), null, "missing lock reads as null");
+    assert.equal(existsSync(mcpDir), false, "reading does not create the discovery directory");
+    assert.equal(readMcpServerLock(env, "../escape"), null, "illegal domain reads as null");
+    assert.equal(existsSync(mcpDir), false, "illegal domain creates nothing");
+
+    mkdirSync(mcpDir, { recursive: true });
+    const record: McpServerLockRecord = {
+      pid: process.pid,
+      host: hostname(),
+      startedAt: new Date().toISOString(),
+      instanceId: randomUUID(),
+    };
+    writeFileSync(lockPath, JSON.stringify(record) + "\n", "utf8");
+    assert.deepEqual(readMcpServerLock(env, "docs"), record, "the held lock comes back unchanged");
+
+    writeFileSync(lockPath, "{ broken", "utf8");
+    assert.equal(readMcpServerLock(env, "docs"), null, "corrupt JSON reads as null");
+    assert.equal(readFileSync(lockPath, "utf8"), "{ broken", "corrupt lock content is left alone");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

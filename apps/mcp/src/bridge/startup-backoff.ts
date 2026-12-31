@@ -1,26 +1,28 @@
-// #1128 — bridge-side resilience policy: the idle default for a bridge-managed
-// daemon, and the exponential backoff / circuit breaker for failed starts.
-// Builtins only, so the bridge dependency boundary stays intact.
-//
-// Design: a request never sleeps through the retry delay. The first failure
-// arms `nextAttemptAt`; requests arriving before it fail fast with a clear
-// "retry in Nms" error, and the next request after it becomes the probe.
-// Eight consecutive failed starts open a 30s circuit; after a successful start
-// the failure history is cleared only once the daemon has stayed up for the
-// stable window, so a start-then-crash loop still backs off.
+// 桥托管的 daemon 默认 30 分钟空闲退出；启动失败按 500ms 起翻倍退避，
+// 连败 8 次停 30s。退避期间请求直接报错，不 sleep 等重试；
+// daemon 稳定跑满 60s 才清失败记录，避免起完就崩的循环一直重试。
 
 /** Bridge-managed daemons exit after 30 minutes idle unless ANS_MCP_IDLE_MS says otherwise. */
 export const BRIDGE_DAEMON_IDLE_MS = 1_800_000;
 
 /**
- * Copy the environment for a spawned daemon, defaulting ANS_MCP_IDLE_MS to 30
- * minutes only when it is unset or blank; any explicit value (including 0)
- * wins.
+ * Copy the environment for a spawned daemon. Unset, blank or invalid
+ * ANS_MCP_IDLE_MS becomes the bridge default (30 minutes); a valid explicit
+ * value, including 0, wins.
  */
-export function bridgeDaemonEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function bridgeDaemonEnv(
+  env: NodeJS.ProcessEnv,
+  warn?: (line: string) => void,
+): NodeJS.ProcessEnv {
   const childEnv: NodeJS.ProcessEnv = { ...env };
   const raw = childEnv.ANS_MCP_IDLE_MS;
   if (raw === undefined || raw.trim() === "") {
+    childEnv.ANS_MCP_IDLE_MS = String(BRIDGE_DAEMON_IDLE_MS);
+    return childEnv;
+  }
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 2_147_483_647) {
+    warn?.("ANS_MCP_IDLE_MS=" + raw + " is not a non-negative integer; using " + BRIDGE_DAEMON_IDLE_MS + "ms");
     childEnv.ANS_MCP_IDLE_MS = String(BRIDGE_DAEMON_IDLE_MS);
   }
   return childEnv;
@@ -66,8 +68,8 @@ export class StartupBackoff {
 
   /** Gate one start attempt; a connection stable for long enough resets the history. */
   permit(now: number): StartupPermit {
-    if (this.connectedAt !== null) {
-      if (now - this.connectedAt >= this.opts.stableMs) this.reset();
+    if (this.connectedAt !== null && now - this.connectedAt >= this.opts.stableMs) {
+      this.reset();
       this.connectedAt = null;
     }
     const until = Math.max(this.nextAttemptAt, this.circuitUntil);
@@ -79,7 +81,7 @@ export class StartupBackoff {
 
   /** A daemon became ready, or an already-healthy one was reused. */
   connected(now: number): void {
-    this.connectedAt = now;
+    if (this.connectedAt === null) this.connectedAt = now;
     this.nextAttemptAt = 0;
     this.circuitUntil = 0;
   }

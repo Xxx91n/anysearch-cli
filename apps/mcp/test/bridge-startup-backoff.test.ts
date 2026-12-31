@@ -21,6 +21,17 @@ test("bridge-managed daemon env defaults ANS_MCP_IDLE_MS to 30 minutes unless se
   assert.equal(bridgeDaemonEnv({ ANS_MCP_IDLE_MS: "0" }).ANS_MCP_IDLE_MS, "0", "explicit 0 wins");
   assert.equal(bridgeDaemonEnv({ ANS_MCP_IDLE_MS: "600" }).ANS_MCP_IDLE_MS, "600", "explicit value wins");
   assert.equal(bridgeDaemonEnv({ ANS_MCP_IDLE_MS: "  " }).ANS_MCP_IDLE_MS, "1800000", "blank counts as unset");
+
+  const warnings: string[] = [];
+  const invalid = bridgeDaemonEnv({ ANS_MCP_IDLE_MS: "abc" }, (line) => warnings.push(line));
+  assert.equal(invalid.ANS_MCP_IDLE_MS, "1800000", "an invalid explicit value falls back to the bridge default");
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0]!, /ANS_MCP_IDLE_MS=abc/);
+  assert.equal(bridgeDaemonEnv({ ANS_MCP_IDLE_MS: "-5" }, (line) => warnings.push(line)).ANS_MCP_IDLE_MS, "1800000");
+  assert.equal(
+    bridgeDaemonEnv({ ANS_MCP_IDLE_MS: "2147483648" }, (line) => warnings.push(line)).ANS_MCP_IDLE_MS,
+    "1800000",
+  );
 });
 
 test("failed starts back off 500ms to 30s and open a circuit after max attempts", () => {
@@ -55,6 +66,18 @@ test("failed starts back off 500ms to 30s and open a circuit after max attempts"
   const reopened = backoff.failed(now);
   assert.equal(reopened.circuitOpen, true, "a failed probe reopens the circuit");
   assert.equal(reopened.delayMs, 30_000);
+});
+
+test("repeated connected calls keep the first timestamp so the stable window can complete", () => {
+  const backoff = new StartupBackoff({ ...BRIDGE_STARTUP_BACKOFF, stableMs: 1000 });
+  backoff.failed(0);
+  assert.equal(backoff.permit(500).allowed, true);
+  backoff.connected(500);
+  backoff.connected(900);
+  assert.equal(backoff.permit(1500).allowed, true);
+  const fresh = backoff.failed(1500);
+  assert.equal(fresh.attempt, 1, "1000ms since the first connect resets the failure history");
+  assert.equal(fresh.delayMs, 500);
 });
 
 test("backoff resets only after the daemon has stayed up for the stable window", () => {
