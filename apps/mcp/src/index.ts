@@ -11,14 +11,14 @@ async function entry(): Promise<void> {
   try {
     const parsed = parseMcpArgs(process.argv.slice(2));
     if (!parsed.ok) {
-      writeEntryStderr("ans-mcp: " + parsed.error + "\n" + MCP_USAGE);
+      await writeEntryStderr("ans-mcp: " + parsed.error + "\n" + MCP_USAGE);
       process.exitCode = 2;
       return;
     }
     options = parsed.options;
     if (options.command === "status") {
       if (options.help) {
-        writeEntryStderr(MCP_USAGE);
+        await writeEntryStderr(MCP_USAGE);
         process.exitCode = 0;
         return;
       }
@@ -36,7 +36,7 @@ async function entry(): Promise<void> {
       return;
     }
     if (options.help) {
-      writeEntryStderr(MCP_USAGE);
+      await writeEntryStderr(MCP_USAGE);
       process.exitCode = 0;
       return;
     }
@@ -75,10 +75,9 @@ async function entry(): Promise<void> {
         lines.push("anysearch MCP server error: drain failed: " + entryErrorText(drainError) + "\n");
       }
       if (exitOnStartupFailure) {
-        await exitOnStartupFailure(() => undefined, error).catch(() => process.exit(1));
+        await exitOnStartupFailure(() => undefined, error);
       }
     }
-    process.exitCode = 1;
     await writeEntryStderr(lines.join(""));
     process.exit(1);
   }
