@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import { checkMcpDistGraph, DIST_DIRS, parseModuleImports } from "../mcp-dist-graph.mjs";
 
 function makeRepo(t, overrides = {}) {
@@ -75,12 +76,11 @@ test("index.js statically importing express or the HTTP SDK fails", (t) => {
     const root = makeRepo(t, {
       files: {
         "index.js": [
-          "import express from \"express\";",
-          "import { NodeStreamableHTTPServerTransport } from \"@modelcontextprotocol/node\";",
+          "import httpOnly from " + JSON.stringify(specifier) + ";",
           "export const loadHttp = () => import(\"./chunk-http.js\");",
           "export const loadStdio = () => import(\"./chunk-stdio.js\");",
           "export const loadBridge = () => import(\"./chunk-bridge.js\");",
-          "export const both = [express, NodeStreamableHTTPServerTransport];",
+          "export const value = httpOnly;",
         ].join("\n"),
       },
     });
@@ -197,22 +197,32 @@ test("only the HTTP mode chunk may reach the HTTP-only dependencies", (t) => {
 });
 
 test("index.js static graph must not pull in non-builtin modules for the --help fast path", (t) => {
-  const root = makeRepo(t, {
-    files: {
-      "index.js": [
-        "import \"./index-shared.js\";",
-        "export const loadStdio = () => import(\"./chunk-stdio.js\");",
-        "export const loadHttp = () => import(\"./chunk-http.js\");",
-        "export const loadBridge = () => import(\"./chunk-bridge.js\");",
-      ].join("\n"),
-      "index-shared.js": "import Database from \"better-sqlite3\";\nexport const db = Database;\n",
-    },
-  });
-  const result = checkMcpDistGraph(root);
-  assert.match(
-    result.violations.join("\n"),
-    /index\.js static graph imports non-builtin better-sqlite3 \(index-shared\.js\)/,
-  );
+  for (const [label, content, pattern] of [
+    [
+      "static",
+      "import Database from \"better-sqlite3\";\nexport const db = Database;\n",
+      /index\.js static graph imports non-builtin better-sqlite3 \(index-shared\.js\)/,
+    ],
+    [
+      "dynamic",
+      "export const load = () => import(\"@tavily/core\");\n",
+      /index\.js static graph dynamically imports non-builtin @tavily\/core \(index-shared\.js\)/,
+    ],
+  ]) {
+    const root = makeRepo(t, {
+      files: {
+        "index.js": [
+          "import \"./index-shared.js\";",
+          "export const loadStdio = () => import(\"./chunk-stdio.js\");",
+          "export const loadHttp = () => import(\"./chunk-http.js\");",
+          "export const loadBridge = () => import(\"./chunk-bridge.js\");",
+        ].join("\n"),
+        "index-shared.js": content,
+      },
+    });
+    const result = checkMcpDistGraph(root);
+    assert.match(result.violations.join("\n"), pattern, label);
+  }
 });
 
 test("a non-literal dynamic import in the entry or a mode chunk fails", (t) => {
@@ -322,6 +332,14 @@ test("unresolved, escaping and non-adjacent chunk imports are rejected", (t) => 
   writeFileSync(join(escaping, "outside.js"), "export const x = 1;\n", "utf8");
   assert.match(checkMcpDistGraph(escaping).violations.join("\n"), /static import "\.\.\/\.\.\/\.\.\/outside\.js" escapes the dist directory/);
 
+  const absOutside = join(escaping, "outside.js");
+  for (const specifier of [absOutside, pathToFileURL(absOutside).href]) {
+    for (const dir of DIST_DIRS) {
+      writeFileSync(join(escaping, dir, "index.js"), "import " + JSON.stringify(specifier) + ";\n", "utf8");
+    }
+    assert.match(checkMcpDistGraph(escaping).violations.join("\n"), /escapes the dist directory/, specifier);
+  }
+
   const nested = makeRepo(t, {
     files: {
       "sub/chunk.js": "export const x = 1;\n",
@@ -396,6 +414,32 @@ test("parseModuleImports sees dynamic imports inside template expressions", () =
   assert.equal(imports.dynamicNonLiteral, 1);
 });
 
+test("parseModuleImports treats a no-substitution template dynamic import as literal", () => {
+  const code = [
+    "const a = import(`./ok.js`);",
+    "const b = import(/* webpackChunkName */ \"./commented.js\");",
+    "const c = import(",
+    "  \"./multiline.js\"",
+    ");",
+    "const d = import(`./x/${n}.js`);",
+  ].join("\n");
+  const imports = parseModuleImports(code);
+  assert.deepEqual(imports.dynamic.sort(), ["./commented.js", "./multiline.js", "./ok.js"]);
+  assert.equal(imports.dynamicNonLiteral, 1);
+});
+
+test("parseModuleImports treats regex literals after control parentheses as regexes", () => {
+  const code = [
+    "if (s) /import(\"express\")/.test(s);",
+    "while (s) /import x from \"express\"/.test(s);",
+    "const real = () => import(\"./real.js\");",
+  ].join("\n");
+  const imports = parseModuleImports(code);
+  assert.deepEqual(imports.static, []);
+  assert.deepEqual(imports.dynamic, ["./real.js"]);
+  assert.equal(imports.dynamicNonLiteral, 0);
+});
+
 test("parseModuleImports ignores import-looking text in comments, strings, templates and regexes", () => {
   const code = [
     "// import express from \"express\";",
@@ -443,6 +487,7 @@ test("the checker scans a real build layout with a shared chunk and hash-named f
       "chunk-stdio.js": null,
       "chunk-http.js": null,
       "chunk-bridge.js": null,
+      "shared.js": null,
     },
   });
   const result = checkMcpDistGraph(root);

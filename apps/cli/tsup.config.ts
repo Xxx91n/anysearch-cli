@@ -2,6 +2,7 @@ import { defineConfig, type Options } from "tsup";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pluginBuildOptions } from "../plugin/tsup.config";
+import { MCP_EXTERNAL_DEPS } from "../../scripts/mcp-runtime-deps.mjs";
 
 const pkg = JSON.parse(readFileSync("./package.json", "utf8"));
 
@@ -77,10 +78,10 @@ export default defineConfig([
     clean: true,
     dts: false,
     noExternal: cli.noExternal,
-    // Design: list the HTTP-only dependencies as explicit externals (#1130) —
-    // skipNodeModulesBundle's implicit externalization is not a contract, and
-    // the built MCP entry loads them only from the lazy HTTP chunk.
-    external: [...cliExternal, "express", "@modelcontextprotocol/node", "@modelcontextprotocol/server", "zod"],
+    // Design: list the MCP third-party runtime deps as explicit externals —
+    // skipNodeModulesBundle's implicit externalization is not a contract;
+    // express and @modelcontextprotocol/node load only from the lazy HTTP chunk.
+    external: [...cliExternal, ...MCP_EXTERNAL_DEPS],
   },
   {
     ...pluginBuildOptions,

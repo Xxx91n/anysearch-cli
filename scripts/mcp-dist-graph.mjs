@@ -1,12 +1,7 @@
 #!/usr/bin/env node
-// Built MCP dist import-graph gate (#1130).
-//
-// The MCP entry parses arguments before loading a mode's module. In the built
-// dist, index.js must keep express and @modelcontextprotocol/node out of its
-// static graph: the stdio and bridge chunks load only through dynamic import,
-// and the HTTP chunk owns the HTTP-only dependencies. Chunk files must stay
-// next to index.js so selfDir() / mcpBuildId() / hostDomainsDirs resolve in an
-// installed package.
+// Check the built MCP dist import graph: index.js keeps HTTP-only deps out of
+// its static graph, stdio/bridge chunks load only via dynamic import, and every
+// chunk stays next to index.js.
 //
 // Usage:
 //   node scripts/mcp-dist-graph.mjs
@@ -18,23 +13,30 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { isWithinRoot } from "./repo-path.mjs";
+import { MCP_HTTP_ONLY_DEPS } from "./mcp-runtime-deps.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 /** Both built MCP bundles: the standalone package and the product copy. */
 export const DIST_DIRS = ["apps/mcp/dist", "apps/cli/mcp/dist"];
 
-const HTTP_ONLY_PACKAGES = new Set(["express", "@modelcontextprotocol/node"]);
+const HTTP_ONLY_PACKAGES = new Set(MCP_HTTP_ONLY_DEPS);
 const STDIO_IMPORT = "@modelcontextprotocol/server/stdio";
 // Design: find the bridge chunk by its stderr prefix "[ans-mcp bridge]" —
-// esbuild names chunks by hash, and the prefix is the one stable string only
-// the bridge chunk carries (asserted by apps/mcp/test/bridge.test.ts).
+// esbuild names chunks by hash, and bridge.test.ts pins the same prefix.
 const BRIDGE_MARKER = "[ans-mcp bridge]";
 const BUILTINS = new Set(builtinModules.map((name) => name.replace(/^node:/, "")));
 const REGEX_KEYWORDS = new Set([
   "return", "case", "throw", "typeof", "instanceof", "in", "of", "new",
   "delete", "void", "else", "do", "yield", "await",
 ]);
+const CONTROL_KEYWORDS = new Set(["if", "while", "for", "with"]);
+
+function isFileSpecifier(specifier) {
+  return specifier.startsWith(".") || specifier.startsWith("/") ||
+    specifier.startsWith("\\") || specifier.startsWith("file:") ||
+    /^[A-Za-z]:[\\/]/.test(specifier);
+}
 
 function packageName(specifier) {
   if (specifier.startsWith("@")) {
@@ -120,6 +122,8 @@ function tokenize(code) {
   let prev = "";
   let lastWord = "";
   let lastWordAfterDot = false;
+  let regexAfterControlParen = false;
+  const controlParens = [];
   const push = (type, value) => tokens.push({ type, value });
   while (i < code.length) {
     const ch = code[i];
@@ -150,11 +154,13 @@ function tokenize(code) {
       prev = ch;
       lastWord = "";
       lastWordAfterDot = false;
+      regexAfterControlParen = false;
       continue;
     }
     if (ch === "`") {
       const template = readTemplate(code, i);
       push("template", template.value);
+      tokens[tokens.length - 1].static = template.expressions.length === 0;
       for (const expression of template.expressions) {
         for (const token of tokenize(expression)) tokens.push(token);
       }
@@ -162,12 +168,14 @@ function tokenize(code) {
       prev = "`";
       lastWord = "";
       lastWordAfterDot = false;
+      regexAfterControlParen = false;
       continue;
     }
     if (
       ch === "/" &&
       (prev === "" || "([{=,:;!&|?+-*%^~<>".includes(prev) ||
-        (!lastWordAfterDot && REGEX_KEYWORDS.has(lastWord)))
+        (!lastWordAfterDot && REGEX_KEYWORDS.has(lastWord)) ||
+        (prev === ")" && regexAfterControlParen) || prev === "}")
     ) {
       let inClass = false;
       i++;
@@ -185,6 +193,7 @@ function tokenize(code) {
       prev = "/";
       lastWord = "";
       lastWordAfterDot = false;
+      regexAfterControlParen = false;
       continue;
     }
     if (/[A-Za-z_$]/.test(ch)) {
@@ -198,7 +207,15 @@ function tokenize(code) {
       lastWord = word;
       lastWordAfterDot = afterDot;
       prev = word[word.length - 1];
+      regexAfterControlParen = false;
       continue;
+    }
+    if (ch === "(") {
+      controlParens.push(!lastWordAfterDot && CONTROL_KEYWORDS.has(lastWord));
+    } else if (ch === ")") {
+      regexAfterControlParen = controlParens.pop() === true;
+    } else {
+      regexAfterControlParen = false;
     }
     push("punct", ch);
     prev = ch;
@@ -213,6 +230,7 @@ function fromSpecifier(tokens, start, stopAtParen) {
   for (let j = start; j < tokens.length; j++) {
     const cur = tokens[j];
     if (cur.type === "punct" && (cur.value === ";" || (stopAtParen && cur.value === "("))) return null;
+    if (cur.type === "word" && (cur.value === "import" || cur.value === "export")) return null;
     if (cur.type === "word" && cur.value === "from" && tokens[j + 1]?.type === "string") {
       return tokens[j + 1].value;
     }
@@ -242,8 +260,9 @@ export function parseModuleImports(code) {
       if (next.type === "punct" && next.value === "(") {
         const arg = tokens[i + 2];
         const after = tokens[i + 3];
-        const literal = arg && arg.type === "string" && after && after.type === "punct" &&
-          (after.value === ")" || after.value === ",");
+        const literal = arg && after && after.type === "punct" &&
+          (after.value === ")" || after.value === ",") &&
+          (arg.type === "string" || (arg.type === "template" && arg.static === true));
         if (literal) dynamicImports.add(arg.value);
         else dynamicNonLiteral++;
         continue;
@@ -283,7 +302,7 @@ function closure(starts, edges, includeDynamic) {
 }
 
 function checkDistDir(root, relDir, violations) {
-  const dirAbs = path.join(root, relDir);
+  const dirAbs = path.resolve(root, relDir);
   const summary = { dir: relDir, files: [], stdio: [], bridge: [], http: [] };
   let dirStat;
   try {
@@ -324,7 +343,16 @@ function checkDistDir(root, relDir, violations) {
 
   const edges = new Map();
   const resolveEdge = (from, specifier, kind) => {
-    const target = path.resolve(path.dirname(from.abs), specifier);
+    let target;
+    try {
+      if (specifier.startsWith("file:")) target = fileURLToPath(specifier);
+      else if (specifier.startsWith("/") || specifier.startsWith("\\") || /^[A-Za-z]:[\\/]/.test(specifier)) {
+        target = path.resolve(specifier);
+      } else target = path.resolve(path.dirname(from.abs), specifier);
+    } catch (error) {
+      violations.push(relDir + ": " + from.rel + " " + kind + " import " + JSON.stringify(specifier) + " cannot be resolved: " + error.message);
+      return null;
+    }
     let stat;
     try {
       stat = fs.statSync(target);
@@ -358,7 +386,7 @@ function checkDistDir(root, relDir, violations) {
   for (const file of files) {
     const edge = { staticFiles: new Set(), dynamicFiles: new Set(), staticBare: new Set(), dynamicBare: new Set() };
     for (const specifier of file.imports.static) {
-      if (specifier.startsWith(".")) {
+      if (isFileSpecifier(specifier)) {
         const target = resolveEdge(file, specifier, "static");
         if (target) edge.staticFiles.add(target.abs);
       } else {
@@ -366,7 +394,7 @@ function checkDistDir(root, relDir, violations) {
       }
     }
     for (const specifier of file.imports.dynamic) {
-      if (specifier.startsWith(".")) {
+      if (isFileSpecifier(specifier)) {
         const target = resolveEdge(file, specifier, "dynamic");
         if (target) edge.dynamicFiles.add(target.abs);
       } else {
@@ -393,6 +421,10 @@ function checkDistDir(root, relDir, violations) {
     for (const specifier of edge?.dynamicBare ?? []) {
       if (isHttpOnly(specifier)) {
         violations.push(relDir + ": index.js static graph dynamically imports HTTP-only " + specifier + " (" + relOf(abs) + ")");
+      } else if (!isBuiltin(specifier)) {
+        violations.push(
+          relDir + ": index.js static graph dynamically imports non-builtin " + specifier + " (" + relOf(abs) + ")",
+        );
       }
     }
   }
@@ -405,9 +437,9 @@ function checkDistDir(root, relDir, violations) {
     dynamicTargetClosures.set(target, full);
     for (const abs of full) reachableFromDynamic.add(abs);
   }
-  // Design: check non-literal dynamic imports only in the entry and the mode
-  // chunks it dynamically imports — shared chunks carry store/embedding code
-  // whose runtime loader legitimately uses import(pathToFileURL(...)).
+  // Design: only the entry and the mode chunks it imports must use literal
+  // dynamic import specifiers — shared chunks legitimately load store/embedding
+  // code with import(pathToFileURL(...)).
   for (const file of [indexInfo, ...dynamicTargets.map((abs) => byAbs.get(abs))]) {
     if (file && file.imports.dynamicNonLiteral > 0) {
       violations.push(relDir + ": " + file.rel + " has a non-literal dynamic import; the entry uses static string specifiers only");

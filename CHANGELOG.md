@@ -33,7 +33,7 @@
 - **`config.env` 回填**：`ans mcp` 只把未定义的键回填到 MCP 入口 env，永不回填 `ANS_DOMAIN`，显式 `ANS_DOMAIN`（含空串）优先。
 - **文档**：更新 MCP server、limitations、领域检索适配器、DeepSeek Harness 与 dsh 插件说明。
 - **测试**：新增启动器路由、env、参数和进程行测试，以及 MCP 参数解析单测；更新 `task-budget-wiring` 和 e2e 的 `mcp --help` 断言。
-- **MCP 构建产物与 HTTP-only 依赖懒加载守卫（#1130）**：HTTP-only 依赖（`express`、`@modelcontextprotocol/node`）只从懒加载的 HTTP chunk 引入；新增 `scripts/mcp-dist-graph.mjs`，在 CI 构建后和 ship-gate 打包后检查 `apps/mcp/dist` 与 `apps/cli/mcp/dist` 的 import 图（index 静态图、stdio/bridge chunk 不含 HTTP-only 依赖，HTTP chunk 独立，chunk 与 `index.js` 同目录）；CLI 的 MCP 构建显式列出 HTTP-only external（`express`、`@modelcontextprotocol/node`、`@modelcontextprotocol/server`、`zod`）。
+- **MCP 构建产物与 HTTP-only 依赖懒加载守卫（#1130）**：HTTP-only 依赖（`express`、`@modelcontextprotocol/node`）只从懒加载的 HTTP chunk 引入；新增 `scripts/mcp-dist-graph.mjs`，在 CI 构建后和 ship-gate 打包后检查 `apps/mcp/dist` 与 `apps/cli/mcp/dist` 的 import 图（index 静态图、stdio/bridge chunk 不含 HTTP-only 依赖，HTTP chunk 独立，chunk 与 `index.js` 同目录）；CLI 与 MCP 的构建配置显式列出 MCP 第三方运行时依赖 external（`express`、`@modelcontextprotocol/node`、`@modelcontextprotocol/server`、`zod`）。
 
 ### Removed
 
