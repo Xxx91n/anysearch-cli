@@ -173,6 +173,25 @@ test("standalone idle exit closes the server, ends the record and exits 0", { ti
   }
 });
 
+test("standalone close removes the server error handler", { timeout: 30000 }, async (t) => {
+  const { home, cleanup } = tempHome("close-error");
+  t.after(cleanup);
+  const env = { HOME: home, USERPROFILE: home, ANS_MCP_IDLE_MS: "0" } as NodeJS.ProcessEnv;
+  const fatal: unknown[] = [];
+  const handle = await startStandaloneHttp(createMockEngine() as never, createMcpToolState(), {
+    port: 0,
+    env,
+    warn: () => {},
+    fatal: (error) => fatal.push(error),
+  });
+  await handle.close();
+  let afterClose = 0;
+  handle.server.on("error", () => { afterClose += 1; });
+  handle.server.emit("error", new Error("after close boom"));
+  assert.equal(afterClose, 1);
+  assert.equal(fatal.length, 0, "close() removes the standalone server error handler");
+});
+
 test("standalone /health does not reset the idle countdown", { timeout: 30000 }, async (t) => {
   const { home, cleanup } = tempHome("health");
   t.after(cleanup);

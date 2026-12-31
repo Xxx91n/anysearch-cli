@@ -72,13 +72,7 @@ export async function startStandaloneHttp(
     ...(opts.fatal ? { fatal: opts.fatal } : {}),
     warn,
   });
-  const closeServer = async (): Promise<void> => {
-    try {
-      await closeHttpServer(server);
-    } finally {
-      disposeErrorHandler();
-    }
-  };
+  const closeServer = (): Promise<void> => closeHttpServer(server, disposeErrorHandler);
   let closed = false;
   const close = async (): Promise<void> => {
     if (closed) return;

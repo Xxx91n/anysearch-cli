@@ -287,13 +287,7 @@ export async function startDaemon(
     disposeDiscovery();
     disposeLock();
   };
-  const closeServer = async (): Promise<void> => {
-    try {
-      await closeHttpServer(httpServer);
-    } finally {
-      disposeServerError?.();
-    }
-  };
+  const closeServer = (): Promise<void> => closeHttpServer(httpServer, disposeServerError);
 
   try {
     const health: DaemonHealth = {
