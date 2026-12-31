@@ -22,22 +22,12 @@ export interface HttpIdleExitHooks {
   exit(code: number): void;
 }
 
-/** 默认钩子：没接进程记录就什么都不做，没接退出钩子就直接 process.exit。 */
-export function resolveHttpIdleExit(hooks?: HttpIdleExitHooks): HttpIdleExitHooks {
-  return {
-    endProcessRecord: hooks?.endProcessRecord ?? (() => { /* no process record wired */ }),
-    exit: hooks?.exit ?? ((code: number) => process.exit(code)),
-  };
-}
-
 export interface HttpIdleShutdownHooks {
   closeServer(): Promise<void>;
   /** 共享 daemon 清自己的发现记录；独立 HTTP 不传。 */
   clearDiscovery?(): void;
   /** 共享 daemon 释放单例锁；独立 HTTP 不传。 */
   releaseLock?(): void;
-  endProcessRecord(): void;
-  exit(): void;
 }
 
 export interface HttpIdleControl {
@@ -53,6 +43,8 @@ export interface HttpIdleOptions {
   warn?: (message: string) => void;
   /** 本进程启动时读到的 build-info.json 路径和 buildId。 */
   buildStamp: McpBuildStamp;
+  /** 空闲退出钩子；不传时结束进程记录为空操作，退出直接 process.exit。 */
+  idleExit?: HttpIdleExitHooks;
 }
 
 export function createHttpIdleControl(opts: HttpIdleOptions): HttpIdleControl {
@@ -60,6 +52,10 @@ export function createHttpIdleControl(opts: HttpIdleOptions): HttpIdleControl {
   const warn = opts.warn ?? ((message: string) => {
     writeStderr("[warn] " + message);
   });
+  const exitHooks: HttpIdleExitHooks = {
+    endProcessRecord: opts.idleExit?.endProcessRecord ?? (() => { /* no process record wired */ }),
+    exit: opts.idleExit?.exit ?? ((code: number) => process.exit(code)),
+  };
   const idleMs = parseIdleMs(
     env.ANS_MCP_IDLE_MS,
     DEFAULT_MCP_IDLE_MS,
@@ -85,6 +81,7 @@ export function createHttpIdleControl(opts: HttpIdleOptions): HttpIdleControl {
   const upgradePaused = (): boolean => {
     try {
       const store = opts.engine?.store as { createTaskRegistry?: () => TaskRegistry } | undefined;
+      // createTaskRegistry() 返回 store 缓存的实例并借用它的连接，不需要 close；这里只读升级准入状态。
       const registry = store?.createTaskRegistry?.();
       if (registry?.gateState?.()) return true;
     } catch {
@@ -116,10 +113,10 @@ export function createHttpIdleControl(opts: HttpIdleOptions): HttpIdleControl {
                 "idle exit: active work still running after " + Math.round(DEFAULT_ACTIVE_WAIT_MS / 1000) + "s; continuing shutdown",
               ),
             }),
-            endProcessRecord: hooks.endProcessRecord,
+            endProcessRecord: exitHooks.endProcessRecord,
             runTeardown: () => runTeardown(),
             releaseLock: hooks.releaseLock ?? (() => { /* 独立 HTTP 没有单例锁 */ }),
-            exit: hooks.exit,
+            exit: () => exitHooks.exit(0),
           });
         },
       });

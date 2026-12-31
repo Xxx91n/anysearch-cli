@@ -1,8 +1,5 @@
-// #1132: standalone HTTP MCP idle exit (spec #1120 §2.7, §4).
-//
-// Phase 2c gives both HTTP modes a 30-minute idle exit by default; stdio never
-// enables one. In-process tests use startStandaloneHttp with a mock engine; the
-// subprocess tests pin the real entry's exit code, stderr and process row.
+// 独立 HTTP 默认 30 分钟空闲退出；进程内测试用 startStandaloneHttp + mock engine，
+// 子进程测试核对真实入口的退出码、stderr 和 process_records。
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";

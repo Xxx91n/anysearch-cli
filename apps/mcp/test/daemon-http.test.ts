@@ -343,6 +343,11 @@ test("startDaemon owns its server handle: post-listen errors reach fatal and clo
     assert.equal(handle.server.listening, false, "close() closes the saved http.Server handle");
     assert.equal(existsSync(discoveryPath), false, "close() clears our own discovery record");
     assert.equal(existsSync(lockPath), false, "close() releases our own singleton lock");
+    let afterCloseErrors = 0;
+    handle.server.on("error", () => { afterCloseErrors += 1; });
+    handle.server.emit("error", new Error("after close boom"));
+    assert.equal(afterCloseErrors, 1);
+    assert.equal(fatal.length, 1, "close() removes the persistent server error handler");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

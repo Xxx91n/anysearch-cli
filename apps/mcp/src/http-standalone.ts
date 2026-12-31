@@ -4,7 +4,7 @@ import type { Server } from "node:http";
 import type { Express } from "express";
 import type { CompositionResult } from "@anysearch-cli/kernel";
 import { createHttpApp } from "./http.js";
-import { createHttpIdleControl, resolveHttpIdleExit, type HttpIdleExitHooks } from "./http-idle.js";
+import { createHttpIdleControl, type HttpIdleExitHooks } from "./http-idle.js";
 import { attachServerErrorHandler, closeHttpServer } from "./http-server.js";
 import { mcpBuildStamp } from "./mcp-process.js";
 import { writeStderr } from "./stderr.js";
@@ -64,25 +64,28 @@ export async function startStandaloneHttp(
     env,
     warn,
     buildStamp,
+    ...(opts.idleExit ? { idleExit: opts.idleExit } : {}),
   });
-  const idleExit = resolveHttpIdleExit(opts.idleExit);
   const app = createHttpApp(engine, toolState, { activity: idle.activity, env });
   const { server, port } = await listenStandalone(app, opts.port);
-  attachServerErrorHandler(server, {
+  const disposeErrorHandler = attachServerErrorHandler(server, {
     ...(opts.fatal ? { fatal: opts.fatal } : {}),
     warn,
   });
+  const closeServer = async (): Promise<void> => {
+    try {
+      await closeHttpServer(server);
+    } finally {
+      disposeErrorHandler();
+    }
+  };
   let closed = false;
   const close = async (): Promise<void> => {
     if (closed) return;
     closed = true;
     idle.stop();
-    await closeHttpServer(server);
+    await closeServer();
   };
-  idle.start({
-    closeServer: () => closeHttpServer(server),
-    endProcessRecord: () => idleExit.endProcessRecord(),
-    exit: () => idleExit.exit(0),
-  });
+  idle.start({ closeServer });
   return { port, server, close };
 }

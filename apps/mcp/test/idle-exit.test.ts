@@ -20,7 +20,7 @@ import {
 test("parseIdleMs: 30-minute default, 0 disables, blank is unset, bad values fall back and warn once", () => {
   const lines: string[] = [];
   const write = (line: string) => { lines.push(line); };
-  assert.equal(DEFAULT_MCP_IDLE_MS, 1_800_000, "Phase 2c HTTP default is 30 minutes");
+  assert.equal(DEFAULT_MCP_IDLE_MS, 1_800_000, "HTTP default is 30 minutes");
   assert.equal(parseIdleMs(undefined, DEFAULT_MCP_IDLE_MS, write), 1_800_000);
   assert.equal(parseIdleMs("", DEFAULT_MCP_IDLE_MS, write), 1_800_000);
   assert.equal(parseIdleMs("   ", DEFAULT_MCP_IDLE_MS, write), 1_800_000);

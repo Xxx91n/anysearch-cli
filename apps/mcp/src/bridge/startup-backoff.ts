@@ -10,9 +10,10 @@ const STARTUP_CIRCUIT_MS = 30_000;
 
 /**
  * Copy the environment for a spawned daemon. An unset or blank
- * ANS_MCP_IDLE_MS stays unset so the daemon applies its own 30-minute default;
- * an explicit value is validated here so a bad value warns on the bridge's
- * stderr and falls back to the same default before the daemon starts.
+ * ANS_MCP_IDLE_MS is deleted from the child env so the daemon applies its own
+ * 30-minute default; an explicit value is validated here so a bad value warns
+ * on the bridge's stderr and falls back to the same default before the daemon
+ * starts.
  */
 export function bridgeDaemonEnv(
   env: NodeJS.ProcessEnv,

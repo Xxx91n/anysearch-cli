@@ -23,7 +23,7 @@ import {
 } from "@anysearch-cli/store/mcp-server-registry";
 import { resolveActiveDomain, resolveMcpDaemonToken } from "@anysearch-cli/store/local-service";
 import { createHttpApp } from "./http.js";
-import { createHttpIdleControl, resolveHttpIdleExit, type HttpIdleExitHooks } from "./http-idle.js";
+import { createHttpIdleControl, type HttpIdleExitHooks } from "./http-idle.js";
 import { attachServerErrorHandler, closeHttpServer } from "./http-server.js";
 import { mcpBuildStamp } from "./mcp-process.js";
 import { PKG_VERSION } from "./version.js";
@@ -129,7 +129,7 @@ function listenDaemon(
     warn: (message: string) => void;
     fatal?: (error: unknown) => void;
   },
-): Promise<{ server: Server; port: number }> {
+): Promise<{ server: Server; port: number; disposeErrorHandler: () => void }> {
   // ES2022 libs (apps/mcp) have no Promise.withResolvers; keep the executor form.
   // Design: an explicit --port that is busy fails; only the unspecified default
   // port falls back to an ephemeral port — the operator's chosen port is never
@@ -152,13 +152,13 @@ function listenDaemon(
       // Keep a persistent handler: a post-listen server error must not become
       // an uncaught exception.
       const active = server;
-      attachServerErrorHandler(active, {
+      const disposeErrorHandler = attachServerErrorHandler(active, {
         ...(opts.fatal ? { fatal: opts.fatal } : {}),
         warn: opts.warn,
       });
       const address = active.address();
       const port = typeof address === "object" && address ? address.port : opts.port;
-      resolve({ server: active, port });
+      resolve({ server: active, port, disposeErrorHandler });
     }
 
     function onError(error: NodeJS.ErrnoException): void {
@@ -208,8 +208,8 @@ export async function startDaemon(
     env,
     warn,
     buildStamp,
+    ...(opts.idleExit ? { idleExit: opts.idleExit } : {}),
   });
-  const idleExit = resolveHttpIdleExit(opts.idleExit);
   const active = resolveActiveDomain(env);
   const domain = active.name;
   const startedAt = new Date().toISOString();
@@ -268,6 +268,7 @@ export async function startDaemon(
     releaseMcpServerLock(lockRecord, env, domain);
   };
   let httpServer: Server | undefined;
+  let disposeServerError: (() => void) | undefined;
   const closeHttp = (): void => {
     if (!httpServer) return;
     try { httpServer.closeIdleConnections?.(); } catch { /* optional on older Node */ }
@@ -286,7 +287,13 @@ export async function startDaemon(
     disposeDiscovery();
     disposeLock();
   };
-  const closeServer = (): Promise<void> => closeHttpServer(httpServer);
+  const closeServer = async (): Promise<void> => {
+    try {
+      await closeHttpServer(httpServer);
+    } finally {
+      disposeServerError?.();
+    }
+  };
 
   try {
     const health: DaemonHealth = {
@@ -316,8 +323,9 @@ export async function startDaemon(
       warn,
       ...(opts.fatal ? { fatal: opts.fatal } : {}),
     });
-    const { server, port } = listener;
+    const { server, port, disposeErrorHandler } = listener;
     httpServer = server;
+    disposeServerError = disposeErrorHandler;
 
     const url = "http://127.0.0.1:" + port;
     const entry: McpServerRegistryEntry = {
@@ -359,11 +367,10 @@ export async function startDaemon(
       closeServer,
       clearDiscovery,
       releaseLock,
-      endProcessRecord: () => idleExit.endProcessRecord(),
-      exit: () => idleExit.exit(0),
     });
     return handle;
   } catch (error) {
+    disposeServerError?.();
     disposeTeardown();
     cleanup();
     throw error;

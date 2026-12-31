@@ -8,11 +8,13 @@ export interface HttpServerErrorHandlers {
   warn(message: string): void;
 }
 
-export function attachServerErrorHandler(server: Server, handlers: HttpServerErrorHandlers): void {
-  server.on("error", (error) => {
+export function attachServerErrorHandler(server: Server, handlers: HttpServerErrorHandlers): () => void {
+  const onError = (error: unknown): void => {
     if (handlers.fatal) handlers.fatal(error);
     else handlers.warn("HTTP server error: " + redactDiagnostic(error));
-  });
+  };
+  server.on("error", onError);
+  return () => { server.off("error", onError); };
 }
 
 export async function closeHttpServer(server: Server | undefined): Promise<void> {
