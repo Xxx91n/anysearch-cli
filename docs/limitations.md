@@ -4,6 +4,40 @@
   ships no bin. Run
   `node "$(npm root -g)/@anysearch-cli/plugin/dist/server/index.cjs"` once per
   machine. Fixed in 0.0.4 as the `ans-plugin-server` bin.
+- **The resident plugin server (`ans-plugin-server`) is always started manually** —
+  every release leaves `ans-plugin-server` under operator control (no
+  autostart, OS service, scheduled task, or `ans server start/stop`). The
+  shared MCP daemon does not embed `/mcp` inside the plugin server, never
+  reads `project-index.db` directly, and never spawns `ans-plugin-server` on
+  its own; `ans doctor` reports a read-only plugin-server status row (and
+  probes `/health` only with `--live`). When the plugin server is not running:
+  - `recall_memory` still returns internal research-archive hits, sets
+    `projectIndex: []`, explains the cause in `projectIndexNote` (prefixed
+    `project index unavailable: `), and does not set `isError: true`; the other
+    four MCP tools are unaffected.
+  - Hook URL policy on Claude Code, Codex CLI, CodeBuddy, and dsh uses the
+    local `.ans/policy.json` cache when present and fails closed to `ask`
+    when no cache is available (which denies in headless runs with no approval
+    channel).
+  - Hook recall preheat and `/index` writes become fail-open no-ops.
+  - Antigravity hooks always emit `allow` (fail-open).
+- **Same-OS-user trust boundary for the shared MCP daemon, bridge, and plugin server** —
+  the shared MCP daemon (`ans-mcp --transport http --daemon`), the thin stdio
+  bridge (`ans-mcp --bridge`), and the resident plugin server
+  (`ans-plugin-server`) share one installation token (`~/.ans/server-token`)
+  and one local store (`~/.ans/ans.db`). Processes running under the same OS
+  account are inside the trusted boundary. Binding `127.0.0.1` does not
+  isolate other local OS accounts on the same machine; other accounts are
+  blocked only by best-effort file permissions and the bearer token.
+  `x-ans-project` selects a workspace for `recall_memory` and is not
+  authorization; `[recall].projects` is a cross-project read allowlist, not
+  principal isolation; and a shared bearer token only blocks unauthenticated
+  callers. Multi-principal deployments require separate stores and separate
+  daemons/tokens, or OS/network isolation. `ANS_MCP_URL` is explicit operator
+  input and is not restricted to loopback: pointing a client at a remote
+  endpoint sends its bearer token there (the dsh plugin requires `https://`
+  plus an explicit `ANS_MCP_KEY` or `ANS_SERVER_TOKEN` for non-loopback URLs
+  and never sends `~/.ans/server-token` off-machine).
 - **Hook templates on ≤0.0.3 point at library files** — `configs/*/hooks.json`
   Pre/PostToolUse entries reference `dist/hooks/{preheat,distill}.cjs`
   (decision libraries with no stdin main) instead of `adapters/<host>.cjs`.

@@ -88,6 +88,19 @@ MCP call path is covered by contract tests (SEP-2484 P7: the isolated probe
 `HOME` carried no user MCP servers). Caveat: a configured but hung MCP server
 stalls headless turns.
 
+**Note on third-party `1mcp` proxies**: if Antigravity reaches AnySearch
+through a third-party `1mcp` proxy whose `anysearch` entry points straight at
+the upstream `https://api.anysearch.com/mcp` endpoint instead of local
+`ans-mcp`, calls bypass local domain filtering (`urlAllowlist` /
+`urlDenylist`), the local project index (`project-index.db`), and
+`recall_memory`'s local fallback. `ans host connect antigravity` writes only
+user-level hooks and never modifies `1mcp` or Antigravity MCP configuration.
+If you want local domain filtering and local memory recall, register local
+`ans-mcp` (stdio) manually in your workspace `.agents/mcp_config.json` or via
+`agy mcp add` — or update your `1mcp` `anysearch` entry yourself (note that
+changing `1mcp` affects every other host or tool sharing that proxy, and
+check which Antigravity MCP config file your CLI vs IDE reads).
+
 ## 5. Hooks — user-level `hooks.json`
 
 Both files are read: `~/.gemini/antigravity-cli/hooks.json` (preferred) and
