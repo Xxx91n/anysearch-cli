@@ -2,8 +2,24 @@ import { defineConfig, type Options } from "tsup";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pluginBuildOptions } from "../plugin/tsup.config";
+import { MCP_EXTERNAL_DEPS } from "../../scripts/mcp-runtime-deps.mjs";
 
 const pkg = JSON.parse(readFileSync("./package.json", "utf8"));
+
+// The PI SDK stays external: the published package declares it as a real
+// dependency, so one copy is shared with the host instead of inlining a
+// large ESM graph into the CLI bundle. Native/ESM deps stay external too
+// (bundling crashes the onnx runtime binding).
+const cliExternal = [
+  "@earendil-works/pi-agent-core",
+  "@earendil-works/pi-ai",
+  "@earendil-works/pi-coding-agent",
+  "better-sqlite3",
+  "@huggingface/transformers",
+  "onnxruntime-node",
+  "sharp",
+  "@anysearch-cli/embedding",
+];
 
 const cli: Options & { noExternal: string[] } = {
   // #311: `migrate-install` is a second entry on purpose. When the old
@@ -45,20 +61,7 @@ const cli: Options & { noExternal: string[] } = {
     "@anysearch-cli/plugin",
     "@sinclair/typebox",
   ],
-  // The PI SDK stays external: the published package declares it as a real
-  // dependency, so one copy is shared with the host instead of inlining a
-  // large ESM graph into the CLI bundle. Native/ESM deps stay external too
-  // (bundling crashes the onnx runtime binding).
-  external: [
-    "@earendil-works/pi-agent-core",
-    "@earendil-works/pi-ai",
-    "@earendil-works/pi-coding-agent",
-    "better-sqlite3",
-    "@huggingface/transformers",
-    "onnxruntime-node",
-    "sharp",
-    "@anysearch-cli/embedding",
-  ],
+  external: cliExternal,
 };
 
 // Design: the complete product builds the existing entry sources into its own
@@ -75,6 +78,9 @@ export default defineConfig([
     clean: true,
     dts: false,
     noExternal: cli.noExternal,
+    // Design: keep the MCP third-party runtime deps external — HTTP-only deps
+    // must stay real imports so they load only from the lazy HTTP chunk.
+    external: [...cliExternal, ...MCP_EXTERNAL_DEPS],
   },
   {
     ...pluginBuildOptions,

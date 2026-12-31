@@ -1,5 +1,6 @@
 import { defineConfig } from "tsup";
 import { readFileSync } from "node:fs";
+import { MCP_EXTERNAL_DEPS } from "../../scripts/mcp-runtime-deps.mjs";
 
 const pkg = JSON.parse(readFileSync("./package.json", "utf8"));
 
@@ -35,13 +36,10 @@ export default defineConfig({
     "@earendil-works/pi-ai",
     "@earendil-works/pi-coding-agent",
     // ponytail: migrated SDK v1 -> v2 split packages.
-    // stale `@modelcontextprotocol/sdk` external removed; the two v2 packages
-    // are listed explicitly here for clarity (they would also be externalized
-    // automatically because they are dependencies, but explicit > implicit).
-    "@modelcontextprotocol/node",
-    "@modelcontextprotocol/server",
-    "express",
-    "zod",
+    // Design: keep the MCP runtime deps external — HTTP-only deps must stay
+    // real imports so they load only from the lazy HTTP chunk; the list is
+    // shared with apps/cli through MCP_EXTERNAL_DEPS.
+    ...MCP_EXTERNAL_DEPS,
     "better-sqlite3",
     "@huggingface/transformers",
     "@anysearch-cli/embedding",

@@ -3,10 +3,22 @@
 // point is that a source-only export never turns into a false red, while every
 // shipped entry (including bin) does turn into a checked path.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { entryTargetsOf, targetProblem } from "../entry-targets.mjs";
 
 test("cli/mcp shape: exports entry and its .d.ts are collected", () => {
+  const pkg = {
+    types: "./dist/index.d.ts",
+    exports: { ".": "./dist/index.js" },
+  };
+  assert.deepEqual(entryTargetsOf(pkg), [
+    { field: "types", target: "./dist/index.d.ts" },
+    { field: "exports", target: "./dist/index.js" },
+  ]);
+});
+
+test("duplicate export targets are collected once", () => {
   const pkg = {
     types: "./dist/index.d.ts",
     exports: { ".": "./dist/index.js", "./server": "./dist/index.js" },
@@ -15,6 +27,12 @@ test("cli/mcp shape: exports entry and its .d.ts are collected", () => {
     { field: "types", target: "./dist/index.d.ts" },
     { field: "exports", target: "./dist/index.js" },
   ]);
+});
+
+test("the real mcp manifest has no stale ./server pointer to the dispatcher entry", () => {
+  const pkg = JSON.parse(readFileSync(new URL("../../apps/mcp/package.json", import.meta.url), "utf8"));
+  assert.equal(pkg.exports["."], "./dist/index.js");
+  assert.notEqual(pkg.exports["./server"], "./dist/index.js", "./server must not point to the dispatcher entry");
 });
 
 test("plugin shape: nested dist defaults collected, src type pointers skipped", () => {

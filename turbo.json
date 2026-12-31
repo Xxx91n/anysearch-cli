@@ -44,7 +44,8 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/domains/**",
-        "$TURBO_ROOT$/scripts/sync-domains.mjs"
+        "$TURBO_ROOT$/scripts/sync-domains.mjs",
+        "$TURBO_ROOT$/scripts/mcp-runtime-deps.mjs"
       ],
       "outputs": [
         "dist/**",

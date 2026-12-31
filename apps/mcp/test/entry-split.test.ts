@@ -176,6 +176,25 @@ test("HTTP mode loads the HTTP modules", () => {
   assert.ok(external.includes("@modelcontextprotocol/node"));
 });
 
+test("both MCP build configs use the shared explicit external list", () => {
+  const deps = ["express", "@modelcontextprotocol/node", "@modelcontextprotocol/server", "zod"];
+  const shared = readFileSync(join(REPO_ROOT, "scripts/mcp-runtime-deps.mjs"), "utf8");
+  for (const dep of deps) {
+    assert.ok(shared.includes('"' + dep + '"'), "shared MCP deps list names " + dep);
+  }
+  for (const [file, anchor] of [
+    ["apps/cli/tsup.config.ts", 'outDir: "mcp/dist"'],
+    ["apps/mcp/tsup.config.ts", "export default defineConfig"],
+  ] as const) {
+    const text = readFileSync(join(REPO_ROOT, file), "utf8");
+    const start = text.indexOf(anchor);
+    assert.ok(start >= 0, file + " has the MCP build block");
+    const match = text.slice(start).match(/external:\s*\[([\s\S]*?)\]/);
+    assert.ok(match, file + " MCP build has an explicit external array");
+    assert.ok(match[1]!.includes("...MCP_EXTERNAL_DEPS"), file + " external array uses MCP_EXTERNAL_DEPS");
+  }
+});
+
 function runEntry(args: string[], env: NodeJS.ProcessEnv) {
   return spawnSync(process.execPath, ["--import", "tsx", ENTRY, ...args], {
     cwd: MCP_DIR,
