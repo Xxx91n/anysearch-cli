@@ -3,11 +3,11 @@
 // Design: `~/.ans/mcp/<domain>.json` is the only discovery path; a record is
 // usable only for this host, a loopback URL, the requested domain, and a pid
 // not proven dead. Builtins only so callers avoid loading SQLite.
-import { randomBytes } from "node:crypto";
-import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { ansHomeDir, ansMcpServerRegistryPath } from "./ans-paths.js";
+import { uniqueTempBeside, writeJsonAtomic } from "./atomic-json.js";
 import { assertDomainName } from "./domain-name.js";
 import { loopbackUrl } from "./loopback.js";
 import { pidIsAlive } from "./process-liveness.js";
@@ -92,10 +92,6 @@ export function readMcpServerRegistry(
   }
 }
 
-function uniqueTempBeside(path: string): string {
-  return join(dirname(path), "." + basename(path) + "." + process.pid + "." + randomBytes(6).toString("hex") + ".tmp");
-}
-
 function ensureDiscoveryDir(path: string, env: NodeJS.ProcessEnv): void {
   const dir = dirname(path);
   const override = env.ANS_MCP_SERVER_REGISTRY?.trim();
@@ -120,14 +116,8 @@ export function writeMcpServerRegistry(entry: McpServerRegistryEntry, env: NodeJ
   const canonical = assertDomainName(entry.domain);
   const path = ansMcpServerRegistryPath(env, canonical);
   ensureDiscoveryDir(path, env);
-  const tmp = uniqueTempBeside(path);
-  try {
-    const record: McpServerRegistryEntry = { ...entry, version: MCP_SERVER_REGISTRY_VERSION, url: origin, domain: canonical };
-    writeFileSync(tmp, JSON.stringify(record) + "\n", { encoding: "utf8", mode: 0o600, flag: "wx" });
-    renameSync(tmp, path);
-  } finally {
-    try { unlinkSync(tmp); } catch { /* renamed or never created */ }
-  }
+  const record: McpServerRegistryEntry = { ...entry, version: MCP_SERVER_REGISTRY_VERSION, url: origin, domain: canonical };
+  writeJsonAtomic(path, record);
   return path;
 }
 
