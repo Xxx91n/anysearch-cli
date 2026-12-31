@@ -10,8 +10,8 @@ import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import { hostname } from "node:os";
 import type { Express } from "express";
-import { pendingLateSettlements, pendingMemoryWrites, type CompositionResult } from "@anysearch-cli/kernel";
-import { buildId, ensureMcpNeutralDir, registerTeardown, runTeardown, type BuildInfo, type TaskRegistry } from "@anysearch-cli/store";
+import type { CompositionResult } from "@anysearch-cli/kernel";
+import { buildId, ensureMcpNeutralDir, registerTeardown, type BuildInfo } from "@anysearch-cli/store";
 import {
   acquireMcpServerLock,
   clearMcpServerRegistry,
@@ -23,21 +23,12 @@ import {
 } from "@anysearch-cli/store/mcp-server-registry";
 import { resolveActiveDomain, resolveMcpDaemonToken } from "@anysearch-cli/store/local-service";
 import { createHttpApp } from "./http.js";
-import { changedDiskBuildId, mcpBuildInfo, mcpBuildInfoFile } from "./mcp-process.js";
+import { createHttpIdleControl } from "./http-idle.js";
+import { closeHttpServer } from "./http-server.js";
+import { mcpBuildInfo, mcpBuildInfoFile } from "./mcp-process.js";
 import { PKG_VERSION } from "./version.js";
 import { redactDiagnostic, writeStderr } from "./stderr.js";
 import type { McpToolState } from "./tool-state.js";
-import { inFlightMcpTaskCount } from "./mcp-task.js";
-import { parseIdleMs } from "./idle-ms.js";
-import {
-  DEFAULT_ACTIVE_WAIT_MS,
-  DEFAULT_MCP_IDLE_MS,
-  hasUpgradePauseRecord,
-  runIdleShutdown,
-  startIdleExit,
-  waitForActiveZero,
-  type IdleExitWatch,
-} from "./idle-exit.js";
 
 export interface DaemonHealth {
   status: "ok";
@@ -211,11 +202,17 @@ export async function startDaemon(
   const warn = opts.warn ?? ((message: string) => {
     writeStderr("[warn] " + message);
   });
-  const idleMs = parseIdleMs(
-    env.ANS_MCP_IDLE_MS,
-    DEFAULT_MCP_IDLE_MS,
-    (line) => warn("anysearch MCP server: " + line),
-  );
+  // Design: buildLabel 启动时读一次定死，空闲检查重读同一个文件；进程跑的是旧代码，磁盘会换成新版。
+  const buildInfoFile = opts.buildInfoFile ?? mcpBuildInfoFile();
+  const buildInfo: BuildInfo | null = mcpBuildInfo(buildInfoFile);
+  const buildLabel = buildInfo ? buildId(buildInfo) : null;
+  const idle = createHttpIdleControl({
+    engine,
+    env,
+    warn,
+    executingBuildId: buildLabel,
+    buildInfoFile,
+  });
   const idleExit = {
     endProcessRecord: opts.idleExit?.endProcessRecord ?? (() => { /* no process record wired */ }),
     exit: opts.idleExit?.exit ?? ((code: number) => process.exit(code)),
@@ -224,10 +221,6 @@ export async function startDaemon(
   const domain = active.name;
   const startedAt = new Date().toISOString();
   const instanceId = randomUUID();
-  // Design: buildLabel 启动时读一次定死，空闲检查重读同一个文件；进程跑的是旧代码，磁盘会换成新版。
-  const buildInfoFile = opts.buildInfoFile ?? mcpBuildInfoFile();
-  const buildInfo: BuildInfo | null = mcpBuildInfo(buildInfoFile);
-  const buildLabel = buildInfo ? buildId(buildInfo) : null;
   const auth = resolveMcpDaemonToken(env);
   if (auth.generated && auth.path) {
     warn("anysearch MCP server: generated a 256-bit server token at " + auth.path + " (set ANS_SERVER_TOKEN to pin it)");
@@ -300,56 +293,7 @@ export async function startDaemon(
     disposeDiscovery();
     disposeLock();
   };
-  // POST /mcp 从解析 body 前算活动，handler finally 才算完；/health 不算。
-  let idleWatch: IdleExitWatch | undefined;
-  let inFlightHttpRequests = 0;
-  const requestActivity = {
-    begin(): () => void {
-      let released = false;
-      inFlightHttpRequests += 1;
-      idleWatch?.touch();
-      return () => {
-        if (released) return;
-        released = true;
-        inFlightHttpRequests -= 1;
-        idleWatch?.touch();
-      };
-    },
-  };
-  const activeCount = (): number =>
-    inFlightHttpRequests + inFlightMcpTaskCount() + pendingMemoryWrites();
-  const upgradePaused = (): boolean => {
-    try {
-      const store = engine?.store as { createTaskRegistry?: () => TaskRegistry } | undefined;
-      const registry = store?.createTaskRegistry?.();
-      if (registry?.gateState?.()) return true;
-    } catch {
-      // 读不到升级状态就当升级还没结束，先不退。
-      return true;
-    }
-    return hasUpgradePauseRecord(env);
-  };
-  const closeServer = async (): Promise<void> => {
-    const activeServer = httpServer;
-    if (!activeServer || !activeServer.listening) return;
-    const closed = new Promise<void>((resolve) => {
-      try {
-        activeServer.close(() => resolve());
-      } catch {
-        resolve();
-      }
-    });
-    try { activeServer.closeIdleConnections?.(); } catch { /* 旧版 Node 没有这个方法 */ }
-    // 1 秒后还有残留连接就强制断开，免得 close() 一直不回调。
-    const force = setTimeout(() => {
-      try { activeServer.closeAllConnections?.(); } catch { /* 旧版 Node 没有这个方法 */ }
-    }, 1000);
-    try {
-      await closed;
-    } finally {
-      clearTimeout(force);
-    }
-  };
+  const closeServer = (): Promise<void> => closeHttpServer(httpServer);
 
   try {
     const health: DaemonHealth = {
@@ -368,7 +312,7 @@ export async function startDaemon(
     const app = createHttpApp(engine, toolState, {
       token: auth.token,
       health: () => ({ ...health }),
-      activity: requestActivity,
+      activity: idle.activity,
       onError: (error) => { warn("daemon request failed: " + redactDiagnostic(error)); },
     });
     const listener = await listenDaemon(app, {
@@ -407,7 +351,7 @@ export async function startDaemon(
       close: async () => {
         if (closed) return;
         closed = true;
-        idleWatch?.stop();
+        idle.stop();
         try {
           await closeServer();
         } finally {
@@ -416,31 +360,12 @@ export async function startDaemon(
         }
       },
     };
-    idleWatch = startIdleExit({
-      idleMs,
-      activeCount,
-      lateSettlementPending: () => pendingLateSettlements() > 0,
-      upgradePaused,
-      changedBuildId: () => changedDiskBuildId(buildLabel, buildInfoFile),
-      onError: (error) => { warn("idle exit failed: " + redactDiagnostic(error)); },
-      shutdown: async () => {
-        await runIdleShutdown({
-          stopTimer: () => idleWatch?.stop(),
-          closeServer,
-          clearDiscovery,
-          activeCount,
-          waitForIdle: () => waitForActiveZero(activeCount, {
-            waitMs: DEFAULT_ACTIVE_WAIT_MS,
-            onTimeout: () => warn(
-              "idle exit: active work still running after " + Math.round(DEFAULT_ACTIVE_WAIT_MS / 1000) + "s; continuing shutdown",
-            ),
-          }),
-          endProcessRecord: () => idleExit.endProcessRecord(),
-          runTeardown: () => runTeardown(),
-          releaseLock,
-          exit: () => idleExit.exit(0),
-        });
-      },
+    idle.start({
+      closeServer,
+      clearDiscovery,
+      releaseLock,
+      endProcessRecord: () => idleExit.endProcessRecord(),
+      exit: () => idleExit.exit(0),
     });
     return handle;
   } catch (error) {

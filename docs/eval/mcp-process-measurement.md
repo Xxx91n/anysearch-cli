@@ -85,7 +85,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\collect-mcp-processe
 - **各阶段的进程口径**：
   - Phase 0（现状）：`ansMcpPaired` = 父进程是 `ans.cjs mcp` 的 `ans-mcp.cjs`；每 jam 一对 = cmd + `ans.cjs mcp` + `ans-mcp.cjs`。
   - Phase 1（去掉 `ans mcp` 包装壳）：`ansMcpPaired` 应该变成 0；新口径 `mcpEntry` = 每 jam 1 个 anysearch node（`ans.cjs mcp` 同进程跑 MCP 入口，或宿主直接起 `ans-mcp`）；`cmdWrappers` 仍是 N。
-  - Phase 2a（daemon 外壳）：多一个 `mcpDaemon`（`ans-mcp --transport http --daemon`），默认不空闲退出。
+  - Phase 2a（daemon 外壳）：多一个 `mcpDaemon`（`ans-mcp --transport http --daemon`），当时默认不空闲退出（Phase 2c 起 HTTP 默认 30 分钟）。
   - Phase 2b / 2c（薄桥 + 共享 daemon）：`mcpDaemon` = 1/domain（空闲退出后 0）、`mcpBridge` = 活跃 jam 数、`cmdWrappers` = jam 数。
 - **通过线**（来自 #1120 §6 和 #1057）：
   - Phase 1：每 jam 私有内存 ≤ 70 MB（预期约 67.1 MB = 64.6 + 2.5）；88 jam 约 5.9 GB（比 10.33 GB 省约 4.4 GB / 43%）；`process_records` 每 jam 1 条 `entry=mcp`，不再有 mcp 的 `entry=cli`；冷启动 `ans-mcp` ≤ 2 s；握手 ≤ 200 ms；Phase 1 不承诺空闲回收。

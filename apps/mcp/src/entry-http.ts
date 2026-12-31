@@ -1,7 +1,6 @@
 // HTTP MCP server entry (standalone + shared daemon).
 // Loaded dynamically from index.ts only for HTTP mode.
 import { createDefaultEngine } from "./server.js";
-import { createHttpApp } from "./http.js";
 import { enterDaemonNeutralCwd, startDaemon } from "./daemon.js";
 import { anchorDaemonPathEnv } from "./daemon-env.js";
 import { createMcpToolState } from "./tool-state.js";
@@ -9,6 +8,7 @@ import { markHttpTransport } from "./transport-mode.js";
 import { ansDurableDbPath } from "@anysearch-cli/store";
 import { registerMcpProcess, type McpProcessRecord } from "./mcp-process.js";
 import { exitOnStartupFailure, runMcpEntry } from "./exit-drain.js";
+import { startStandaloneHttp } from "./http-standalone.js";
 import type { McpServeOptions } from "./cli-args.js";
 
 let processRecord: McpProcessRecord | undefined;
@@ -36,20 +36,21 @@ async function main(options: McpServeOptions) {
     processRecord = undefined;
     void exitOnStartupFailure(() => record, error);
   };
+  const idleExit = {
+    endProcessRecord: () => {
+      const record = processRecord;
+      processRecord = undefined;
+      record?.end();
+    },
+    exit: () => { process.exit(0); },
+  };
   if (daemon) {
     // 共享 daemon 固定服务当前 Active Domain，负责发现文件、鉴权、Host/Origin、1 MiB 请求上限和 /health。
     const handle = await startDaemon(engine, toolState, {
       port,
       portSpecified,
       fatal: exitOnce,
-      idleExit: {
-        endProcessRecord: () => {
-          const record = processRecord;
-          processRecord = undefined;
-          record?.end();
-        },
-        exit: () => { process.exit(0); },
-      },
+      idleExit,
     });
     process.stderr.write(
       "anysearch MCP server: HTTP daemon on port " + handle.port +
@@ -57,13 +58,13 @@ async function main(options: McpServeOptions) {
     );
     return;
   }
-  const app = createHttpApp(engine, toolState);
-
-  // 只绑 localhost。
-  const httpServer = app.listen(port, "127.0.0.1", () => {
-    process.stderr.write("anysearch MCP server: HTTP transport on port " + port + "\n");
+  // 独立 HTTP 保持当前 cwd，没有发现文件、单例锁和 daemon 鉴权，默认同样 30 分钟空闲退出。
+  const handle = await startStandaloneHttp(engine, toolState, {
+    port,
+    fatal: exitOnce,
+    idleExit,
   });
-  httpServer.on("error", exitOnce);
+  process.stderr.write("anysearch MCP server: HTTP transport on port " + handle.port + "\n");
 }
 
 export function runHttp(options: McpServeOptions): Promise<void> {

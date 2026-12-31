@@ -193,7 +193,7 @@ function spawnDaemon(env: NodeJS.ProcessEnv, warn: (line: string) => void): Spaw
     } catch {
       // The daemon reports its own neutral-dir failure; still try once from here.
     }
-    // 桥托管的 daemon 默认 30 分钟空闲退出，显式合法值（含 0）优先。
+    // daemon 自身默认 30 分钟空闲退出；显式 ANS_MCP_IDLE_MS 在桥这边先校验并告警。
     const childEnv = bridgeDaemonEnv(env, warn);
     // The daemon starts in the neutral cwd, so relative path env is anchored to
     // the bridge's cwd (the caller's workspace) before spawning.

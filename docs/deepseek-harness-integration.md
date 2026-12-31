@@ -123,7 +123,11 @@ when set, otherwise the active domain's live discovery record
 `~/.ans/mcp/<domain>.json` (`pid` alive), otherwise `http://127.0.0.1:3001`.
 Serve it with `ans-mcp --transport http` (standalone) or
 `ans-mcp --transport http --daemon` (shared daemon for the Active Domain).
-`ANS_MCP_URL` must be an `http(s)` URL. A non-loopback endpoint must use
+Both HTTP modes exit after 30 minutes idle by default (`ANS_MCP_IDLE_MS`
+overrides the window, including `0` to disable). When a bridge or the operator
+brings the daemon back, the next dsh call re-reads discovery and re-handshakes;
+a request that was in flight during the exit fails clearly and is never
+replayed. `ANS_MCP_URL` must be an `http(s)` URL. A non-loopback endpoint must use
 `https://` and an explicit `ANS_MCP_KEY` or `ANS_SERVER_TOKEN`; the shared
 token file is only sent to loopback endpoints. Loopback endpoints may keep
 plain `http://`.

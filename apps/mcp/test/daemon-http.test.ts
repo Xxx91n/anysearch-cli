@@ -427,3 +427,73 @@ test("standalone /health keeps the three-field shape and anonymous access by def
     await close(server);
   }
 });
+
+async function waitFor(cond: () => boolean): Promise<void> {
+  for (let i = 0; i < 100 && !cond(); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+}
+
+test("standalone activity counts POST /mcp and never /health", { timeout: 30000 }, async () => {
+  const previous = process.env.ANS_MCP_KEY;
+  delete process.env.ANS_MCP_KEY;
+  let begins = 0;
+  let ends = 0;
+  const app = createHttpApp(createMockEngine() as never, createMcpToolState(), undefined, {
+    begin: () => {
+      begins += 1;
+      let done = false;
+      return () => { if (!done) { done = true; ends += 1; } };
+    },
+  });
+  const { server, port } = await listen(app);
+  try {
+    const healthRes = await fetch("http://127.0.0.1:" + port + "/health");
+    assert.equal(healthRes.status, 200);
+    await healthRes.body?.cancel();
+    assert.equal(begins, 0, "/health is not idle activity");
+
+    const ok = await post(port, JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }));
+    assert.equal(ok.status, 200);
+    await ok.json();
+    assert.equal(begins, 1);
+    await waitFor(() => ends === 1);
+    assert.equal(ends, 1);
+
+    const bad = await post(port, "{not json");
+    assert.equal(bad.status, 400);
+    await bad.body?.cancel();
+    assert.equal(begins, 2);
+    await waitFor(() => ends === 2);
+    assert.equal(ends, 2, "a body-parser rejection releases on finish");
+  } finally {
+    if (previous === undefined) delete process.env.ANS_MCP_KEY;
+    else process.env.ANS_MCP_KEY = previous;
+    await close(server);
+  }
+});
+
+test("standalone ANS_MCP_KEY rejects before body parsing and activity", { timeout: 30000 }, async () => {
+  const previous = process.env.ANS_MCP_KEY;
+  process.env.ANS_MCP_KEY = "standalone-key";
+  let begins = 0;
+  const app = createHttpApp(createMockEngine() as never, createMcpToolState(), undefined, {
+    begin: () => { begins += 1; return () => {}; },
+  });
+  const { server, port } = await listen(app);
+  try {
+    const unauth = await post(port, JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }));
+    assert.equal(unauth.status, 401);
+    await unauth.body?.cancel();
+    assert.equal(begins, 0, "a rejected standalone request is not idle activity");
+
+    const auth = await post(port, JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }), {
+      Authorization: "Bearer standalone-key",
+    });
+    assert.equal(auth.status, 200);
+    await auth.json();
+    assert.equal(begins, 1);
+  } finally {
+    if (previous === undefined) delete process.env.ANS_MCP_KEY;
+    else process.env.ANS_MCP_KEY = previous;
+    await close(server);
+  }
+});

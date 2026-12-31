@@ -1,27 +1,24 @@
-// 桥托管的 daemon 空闲默认值，以及启动失败退避、熔断规则的单测。
+// 桥托管 daemon 的环境准备，以及启动失败退避、熔断规则的单测。
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  BRIDGE_DAEMON_IDLE_MS,
-  StartupBackoff,
-  bridgeDaemonEnv,
-} from "../src/bridge/startup-backoff.js";
+import { DEFAULT_MCP_IDLE_MS } from "../src/idle-ms.js";
+import { StartupBackoff, bridgeDaemonEnv } from "../src/bridge/startup-backoff.js";
 
-test("bridge-managed daemon env defaults ANS_MCP_IDLE_MS to 30 minutes unless set", () => {
-  assert.equal(BRIDGE_DAEMON_IDLE_MS, 1_800_000);
+test("bridge-managed daemon env leaves unset ANS_MCP_IDLE_MS to the daemon default and normalizes explicit values", () => {
+  assert.equal(DEFAULT_MCP_IDLE_MS, 1_800_000);
   const base = { PATH: "/usr/bin" };
   const unset = bridgeDaemonEnv(base);
-  assert.equal(unset.ANS_MCP_IDLE_MS, "1800000");
+  assert.equal("ANS_MCP_IDLE_MS" in unset, false, "an unset value is left for the daemon's own 30-minute default");
   assert.equal(unset.PATH, "/usr/bin");
   assert.equal("ANS_MCP_IDLE_MS" in base, false, "the caller's env is not mutated");
 
   assert.equal(bridgeDaemonEnv({ ANS_MCP_IDLE_MS: "0" }).ANS_MCP_IDLE_MS, "0", "explicit 0 wins");
   assert.equal(bridgeDaemonEnv({ ANS_MCP_IDLE_MS: "600" }).ANS_MCP_IDLE_MS, "600", "explicit value wins");
-  assert.equal(bridgeDaemonEnv({ ANS_MCP_IDLE_MS: "  " }).ANS_MCP_IDLE_MS, "1800000", "blank counts as unset");
+  assert.equal(bridgeDaemonEnv({ ANS_MCP_IDLE_MS: "  " }).ANS_MCP_IDLE_MS, "1800000", "blank falls back to the default");
 
   const warnings: string[] = [];
   const invalid = bridgeDaemonEnv({ ANS_MCP_IDLE_MS: "abc" }, (line) => warnings.push(line));
-  assert.equal(invalid.ANS_MCP_IDLE_MS, "1800000", "an invalid explicit value falls back to the bridge default");
+  assert.equal(invalid.ANS_MCP_IDLE_MS, "1800000", "an invalid explicit value falls back to the 30-minute default");
   assert.equal(warnings.length, 1);
   assert.match(warnings[0]!, /ANS_MCP_IDLE_MS=abc/);
   assert.equal(bridgeDaemonEnv({ ANS_MCP_IDLE_MS: "-5" }, (line) => warnings.push(line)).ANS_MCP_IDLE_MS, "1800000");
