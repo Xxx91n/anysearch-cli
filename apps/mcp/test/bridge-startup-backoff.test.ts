@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   BRIDGE_DAEMON_IDLE_MS,
-  BRIDGE_STARTUP_MAX_ATTEMPTS,
   StartupBackoff,
   bridgeDaemonEnv,
 } from "../src/bridge/startup-backoff.js";
@@ -39,12 +38,12 @@ test("failed starts back off 500ms to 30s and open a circuit after max attempts"
   const backoff = new StartupBackoff();
   const delays: number[] = [];
   let now = 0;
-  for (let i = 1; i <= BRIDGE_STARTUP_MAX_ATTEMPTS; i++) {
+  for (let i = 1; i <= 8; i++) {
     assert.deepEqual(backoff.permit(now), { allowed: true }, "attempt " + i + " is permitted");
     const failure = backoff.failed(now);
     assert.equal(failure.attempt, i);
     delays.push(failure.delayMs);
-    if (i < BRIDGE_STARTUP_MAX_ATTEMPTS) {
+    if (i < 8) {
       assert.equal(failure.circuitOpen, false);
       const early = backoff.permit(now + 1);
       assert.equal(early.allowed, false, "requests inside the backoff window fail fast");

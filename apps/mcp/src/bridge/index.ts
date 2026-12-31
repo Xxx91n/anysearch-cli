@@ -288,14 +288,18 @@ async function openConnection(
 ): Promise<BridgeConnection> {
   const domain = resolveActiveDomain(env).name;
   const backoff = backoffFor(domain);
+  const deadline = Date.now() + DAEMON_READY_TIMEOUT_MS;
   const existing = readMcpServerRegistry(env, domain);
   if (existing) {
-    const checked = await inspectEntry(env, existing, domain);
-    if (checked.kind === "healthy") {
-      backoff.connected(Date.now());
-      return checked.conn;
+    const remaining = deadline - Date.now();
+    if (remaining > 0) {
+      const checked = await inspectEntry(env, existing, domain, Math.max(1, Math.min(PROBE_TIMEOUT_MS, remaining)));
+      if (checked.kind === "healthy") {
+        backoff.connected(Date.now());
+        return checked.conn;
+      }
+      if (checked.kind === "unauthorized") throw checked.error;
     }
-    if (checked.kind === "unauthorized") throw checked.error;
   }
   const permit = backoff.permit(Date.now());
   if (!permit.allowed) {
@@ -308,7 +312,6 @@ async function openConnection(
     );
   }
   const spawned = spawnDaemon(env, warn);
-  const deadline = Date.now() + DAEMON_READY_TIMEOUT_MS;
   for (;;) {
     const remaining = deadline - Date.now();
     if (remaining > 0) {
@@ -338,11 +341,7 @@ async function openConnection(
         ? " (spawned daemon exited with code " + String(exited.code) +
           (exited.signal ? ", signal " + exited.signal : "") + ")"
         : "";
-      const reason = anotherDaemonStarting(env, domain, spawned.pid)
-        ? "timed out waiting for another daemon that is still starting" + detail
-        : "did not become ready in time" + detail;
-      // 到点仍没发布发现：即使锁还被占着也记一次退避，避免卡死的锁让后续请求反复白等。
-      throw startFailure(backoff, warn, domain, reason);
+      throw startFailure(backoff, warn, domain, "did not become ready in time" + detail);
     }
     await delay(Math.max(1, Math.min(DAEMON_READY_POLL_MS, deadline - Date.now())));
   }
@@ -610,7 +609,7 @@ export async function runBridge(): Promise<void> {
       consumeBuffer(true);
     } catch (error) {
       failure = error;
-      try { reader.cancel().catch(() => { /* already failed */ }); } catch { /* already failed */ }
+      try { await reader.cancel(); } catch { /* already failed */ }
     } finally {
       try { reader.releaseLock(); } catch { /* already released */ }
     }

@@ -6,9 +6,8 @@ import { parseIdleMs } from "../idle-ms.js";
 /** Bridge-managed daemons exit after 30 minutes idle unless ANS_MCP_IDLE_MS says otherwise. */
 export const BRIDGE_DAEMON_IDLE_MS = 1_800_000;
 
-export const BRIDGE_STARTUP_MAX_ATTEMPTS = 8;
-export const BRIDGE_STABLE_RUN_MS = 60_000;
-
+const STARTUP_MAX_ATTEMPTS = 8;
+const STARTUP_STABLE_MS = 60_000;
 const STARTUP_BASE_MS = 500;
 const STARTUP_MAX_DELAY_MS = 30_000;
 const STARTUP_CIRCUIT_MS = 30_000;
@@ -44,7 +43,7 @@ export class StartupBackoff {
   private circuitUntil = 0;
   private readonly stableMs: number;
 
-  constructor(stableMs: number = BRIDGE_STABLE_RUN_MS) {
+  constructor(stableMs: number = STARTUP_STABLE_MS) {
     this.stableMs = stableMs;
   }
 
@@ -72,7 +71,7 @@ export class StartupBackoff {
   failed(now: number): StartupFailure {
     this.failures += 1;
     this.connectedAt = null;
-    if (this.failures >= BRIDGE_STARTUP_MAX_ATTEMPTS) {
+    if (this.failures >= STARTUP_MAX_ATTEMPTS) {
       const until = now + STARTUP_CIRCUIT_MS;
       this.circuitUntil = until;
       this.nextAttemptAt = until;

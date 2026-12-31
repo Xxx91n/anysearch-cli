@@ -211,7 +211,11 @@ export async function startDaemon(
   const warn = opts.warn ?? ((message: string) => {
     writeStderr("[warn] " + message);
   });
-  const idleMs = parseIdleMs(env.ANS_MCP_IDLE_MS, DEFAULT_MCP_IDLE_MS, (line) => warn(line));
+  const idleMs = parseIdleMs(
+    env.ANS_MCP_IDLE_MS,
+    DEFAULT_MCP_IDLE_MS,
+    (line) => warn("anysearch MCP server: " + line),
+  );
   const idleExit = {
     endProcessRecord: opts.idleExit?.endProcessRecord ?? (() => { /* no process record wired */ }),
     exit: opts.idleExit?.exit ?? ((code: number) => process.exit(code)),
