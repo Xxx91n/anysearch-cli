@@ -1,10 +1,7 @@
-// 共享 MCP daemon 的空闲退出：默认关闭，设置 ANS_MCP_IDLE_MS 才开启。
+// HTTP MCP 服务（共享 daemon 和独立 HTTP）的空闲退出：默认 30 分钟，ANS_MCP_IDLE_MS=0 禁用。
 // 进程内计时器在 Windows 上比信号可靠；只有真实活动才重置倒计时，/health 不算。
-// 升级没结束时不退。退出按固定顺序走 runIdleShutdown。
+// 升级没结束时不退。退出按固定顺序走 runIdleShutdown。stdio 不启用空闲退出。
 import { readUpgradePauseRecord } from "@anysearch-cli/store/upgrade-pause";
-
-/** 默认关闭，设置 ANS_MCP_IDLE_MS 才开启空闲退出。 */
-export const DEFAULT_MCP_IDLE_MS = 0;
 
 /** 等在途归零的总上限；不短于后台总结/记忆写入的预算。 */
 export const DEFAULT_ACTIVE_WAIT_MS = 120_000;

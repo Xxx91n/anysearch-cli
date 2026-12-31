@@ -238,7 +238,7 @@ test("ANS_MCP_IDLE_MS=0 disables idle exit", { timeout: 90000 }, async (t) => {
   }
 });
 
-test("an invalid ANS_MCP_IDLE_MS falls back to the disabled default and warns once", { timeout: 90000 }, async (t) => {
+test("an invalid ANS_MCP_IDLE_MS falls back to the 30-minute default and warns once", { timeout: 90000 }, async (t) => {
   const { home, dbPath, cleanup } = tempHome("bad-value");
   t.after(cleanup);
   const env = sandboxEnv(home, dbPath, { ANS_MCP_IDLE_MS: "abc" });
@@ -248,9 +248,10 @@ test("an invalid ANS_MCP_IDLE_MS falls back to the disabled default and warns on
   try {
     await waitForDaemonReady(daemon.child, daemon.stderr);
     await delay(1000);
-    assert.equal(daemon.child.exitCode, null, "the fallback default is disabled");
+    assert.equal(daemon.child.exitCode, null, "the fallback default is 30 minutes");
     const warnings = daemon.stderr().match(/ANS_MCP_IDLE_MS=abc/g) ?? [];
     assert.equal(warnings.length, 1, "the bad value is warned once: " + daemon.stderr());
+    assert.match(daemon.stderr(), /using 1800000ms/);
   } finally {
     await stopDaemon(daemon.child);
   }

@@ -893,6 +893,44 @@ test('native execute (#1131): transport failure re-reads discovery, re-handshake
   }
 });
 
+test('native execute (#1132): a stopped daemon returns a clear error and the next call reconnects to the relaunched daemon', async () => {
+  const a = await fakeMcpServer({ content: [{ type: 'text', text: 'from-a' }], isError: false });
+  const discovery = join(tmp, 'discovery-idle-exit.json');
+  writeFileSync(discovery, discoveryRecord(a.url));
+  const saved = saveEnv(['ANS_MCP_URL', 'ANS_DOMAIN', 'ANS_MCP_SERVER_REGISTRY', 'ANS_MCP_KEY']);
+  delete process.env.ANS_MCP_URL;
+  delete process.env.ANS_MCP_KEY;
+  process.env.ANS_DOMAIN = 'default';
+  process.env.ANS_MCP_SERVER_REGISTRY = discovery;
+  let b: Awaited<ReturnType<typeof fakeMcpServer>> | undefined;
+  try {
+    const ctx = mockCtx();
+    apply(ctx as unknown as Context);
+    const def = ctx.tools.get('ans_search_web') as { execute(a: unknown, e: unknown): Promise<{ content: Array<{ text?: string }> }> } | undefined;
+    assert.ok(def, 'ans_search_web not registered');
+    assert.equal((await def!.execute({ query: 'q' }, execCtx())).content[0]?.text, 'from-a');
+
+    // The daemon idle-exits: its listener is gone, so the next call fails with
+    // a clear transport error instead of an empty result.
+    await new Promise<void>((resolve) => {
+      a.srv.close(() => resolve());
+      a.srv.closeAllConnections?.();
+    });
+    await assert.rejects(() => def!.execute({ query: 'q' }, execCtx()), /transport error/);
+
+    // A bridge or the operator relaunches it and publishes the new discovery
+    // record; the next call re-reads discovery and re-handshakes.
+    b = await fakeMcpServer({ content: [{ type: 'text', text: 'from-b' }], isError: false });
+    writeFileSync(discovery, discoveryRecord(b.url));
+    const value = await def!.execute({ query: 'q' }, execCtx());
+    assert.equal(value.content[0]?.text, 'from-b');
+  } finally {
+    b?.srv.close();
+    a.srv.close();
+    restoreEnv(saved);
+  }
+});
+
 test('native execute (#1131): an aborted call reports abort and does not re-handshake', async () => {
   const controller = new AbortController();
   let toolCalls = 0;

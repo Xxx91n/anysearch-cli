@@ -8,9 +8,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { parseIdleMs } from "../src/idle-ms.js";
+import { DEFAULT_MCP_IDLE_MS, parseIdleMs } from "../src/idle-ms.js";
 import {
-  DEFAULT_MCP_IDLE_MS,
   hasUpgradePauseRecord,
   notifyIdleActivity,
   runIdleShutdown,
@@ -18,29 +17,29 @@ import {
   waitForActiveZero,
 } from "../src/idle-exit.js";
 
-test("parseIdleMs: 0 disables, blank is unset, bad values fall back and warn once", () => {
+test("parseIdleMs: 30-minute default, 0 disables, blank is unset, bad values fall back and warn once", () => {
   const lines: string[] = [];
   const write = (line: string) => { lines.push(line); };
-  assert.equal(DEFAULT_MCP_IDLE_MS, 0, "Phase 2a default is disabled");
-  assert.equal(parseIdleMs(undefined, DEFAULT_MCP_IDLE_MS, write), 0);
-  assert.equal(parseIdleMs("", DEFAULT_MCP_IDLE_MS, write), 0);
-  assert.equal(parseIdleMs("   ", DEFAULT_MCP_IDLE_MS, write), 0);
+  assert.equal(DEFAULT_MCP_IDLE_MS, 1_800_000, "HTTP default is 30 minutes");
+  assert.equal(parseIdleMs(undefined, DEFAULT_MCP_IDLE_MS, write), 1_800_000);
+  assert.equal(parseIdleMs("", DEFAULT_MCP_IDLE_MS, write), 1_800_000);
+  assert.equal(parseIdleMs("   ", DEFAULT_MCP_IDLE_MS, write), 1_800_000);
   assert.equal(parseIdleMs("0", DEFAULT_MCP_IDLE_MS, write), 0, "0 is valid and disables");
   assert.equal(parseIdleMs("250", DEFAULT_MCP_IDLE_MS, write), 250);
   assert.deepEqual(lines, [], "unset, blank and valid values are silent");
 
   for (const bad of ["abc", "-1", "-0.5", "0.5", "1.5", "NaN", "Infinity", "-Infinity", "1e309", "2147483648"]) {
     lines.length = 0;
-    assert.equal(parseIdleMs(bad, DEFAULT_MCP_IDLE_MS, write), 0, bad + " falls back to the default");
+    assert.equal(parseIdleMs(bad, DEFAULT_MCP_IDLE_MS, write), 1_800_000, bad + " falls back to the default");
     assert.equal(lines.length, 1, bad + " warns once");
     assert.match(lines[0]!, /ANS_MCP_IDLE_MS=/);
-    assert.match(lines[0]!, /using 0ms/);
+    assert.match(lines[0]!, /using 1800000ms/);
   }
 
   lines.length = 0;
-  assert.equal(parseIdleMs("oops", 1800000, write), 1800000, "falls back to the current default");
+  assert.equal(parseIdleMs("oops", 5000, write), 5000, "falls back to the passed default");
   assert.equal(lines.length, 1);
-  assert.match(lines[0]!, /using 1800000ms/);
+  assert.match(lines[0]!, /using 5000ms/);
 });
 
 test("hasUpgradePauseRecord reads the CLI pause record; corrupt files read as absent", (t) => {

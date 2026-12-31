@@ -155,6 +155,9 @@ test("stdio mode loads no HTTP module", () => {
     "apps/mcp/src/http.ts",
     "apps/mcp/src/daemon.ts",
     "apps/mcp/src/entry-http.ts",
+    "apps/mcp/src/http-idle.ts",
+    "apps/mcp/src/http-standalone.ts",
+    "apps/mcp/src/http-server.ts",
   ]) {
     assert.ok(!files.includes(forbidden), forbidden + " must not load in stdio mode");
   }
@@ -167,6 +170,8 @@ test("HTTP mode loads the HTTP modules", () => {
   const { files, external } = localGraph(join(SRC, "entry-http.ts"), true);
   assert.ok(files.includes("apps/mcp/src/http.ts"));
   assert.ok(files.includes("apps/mcp/src/daemon.ts"));
+  assert.ok(files.includes("apps/mcp/src/http-standalone.ts"));
+  assert.ok(files.includes("apps/mcp/src/http-idle.ts"));
   assert.ok(external.includes("express"));
   assert.ok(external.includes("@modelcontextprotocol/node"));
 });

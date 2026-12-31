@@ -59,6 +59,14 @@ export function extractClientInfoName(body: unknown): string | undefined {
   return readClientInfoName(((body || {}) as McpRequestBody).params?.clientInfo);
 }
 
+/**
+ * 空闲判定活动钩子：鉴权通过的 POST /mcp 在解析 body 前调用 begin()，
+ * 返回的 release 可重复调用。
+ */
+export interface HttpRequestActivity {
+  begin(): () => void;
+}
+
 export interface DaemonHttpOptions {
   /** Bearer token required on every request (/mcp and /health). */
   token: string;
@@ -66,13 +74,15 @@ export interface DaemonHttpOptions {
   health: () => unknown;
   /** Receives unexpected request errors; the caller logs them with redaction. */
   onError?: (error: unknown) => void;
-  /**
-   * 空闲判定活动钩子：鉴权通过的 POST /mcp 在解析 body 前调用 begin()，
-   * 返回的 release 可重复调用。
-   */
-  activity?: {
-    begin(): () => void;
-  };
+}
+
+export interface HttpAppOptions {
+  /** Daemon mode boundary; omit for standalone HTTP. */
+  daemon?: DaemonHttpOptions;
+  /** Idle activity hook; counts authorized POST /mcp before body parsing. */
+  activity?: HttpRequestActivity;
+  /** Standalone HTTP environment source for ANS_MCP_KEY; defaults to process.env. */
+  env?: NodeJS.ProcessEnv;
 }
 
 /**
@@ -103,6 +113,42 @@ function parserErrorStatus(error: unknown): number | undefined {
   return undefined;
 }
 
+interface TrackedRequest {
+  release: () => void;
+  handled: boolean;
+}
+
+// 通过鉴权的 POST /mcp 从解析 body 前开始算活动，到 handler finally 里 await server.close() 结束；
+// 没到 handler 的响应在 finish/close 时释放。403/401 从不计数。
+function installActivityTracking(
+  app: Express,
+  activity: HttpRequestActivity,
+  trackedRequests: WeakMap<Response, TrackedRequest>,
+): void {
+  app.use((req, res, next) => {
+    if (req.method === "POST" && /^\/mcp\/?$/i.test(req.path)) {
+      const rawRelease = activity.begin();
+      let released = false;
+      const releaseOnce = (): void => {
+        if (released) return;
+        released = true;
+        rawRelease();
+      };
+      const tracked: TrackedRequest = { release: releaseOnce, handled: false };
+      const releaseIfUnhandled = (): void => {
+        if (tracked.handled || released) return;
+        res.off("finish", releaseIfUnhandled);
+        res.off("close", releaseIfUnhandled);
+        releaseOnce();
+      };
+      trackedRequests.set(res, tracked);
+      res.once("finish", releaseIfUnhandled);
+      res.once("close", releaseIfUnhandled);
+    }
+    next();
+  });
+}
+
 // createHttpApp: build the express app around ONE engine. The engine is captured
 // in the closure and reused by every request; nothing here constructs one.
 // The tool state is likewise captured once (#210) — one app means one process
@@ -110,16 +156,14 @@ function parserErrorStatus(error: unknown): number | undefined {
 export function createHttpApp(
   engine: CompositionResult,
   state: McpToolState = createMcpToolState(),
-  daemon?: DaemonHttpOptions,
+  options: HttpAppOptions = {},
 ): Express {
   const app = express();
-  // 通过鉴权的 POST /mcp 从解析 body 前开始算活动，到 handler finally 里 await server.close() 结束；
-  // 没到 handler 的响应在 finish/close 时释放。403/401 从不计数。
-  const trackedRequests = new WeakMap<Response, { release: () => void; handled: boolean }>();
+  const trackedRequests = new WeakMap<Response, TrackedRequest>();
+  const daemon = options.daemon;
 
   if (daemon) {
     app.disable("x-powered-by");
-    const activity = daemon.activity;
     // Design: Host/Origin runs before auth (403-before-401) — a cross-site
     // caller never learns whether a token would pass. CORS reflects a loopback
     // Origin only, never "*"; OPTIONS answers before auth so a browser
@@ -154,30 +198,7 @@ export function createHttpApp(
     });
     // 鉴权通过的 POST /mcp 在解析 body 前就算活动，直到 handler finally 结束。
     // 403/401 到不了这里，拿错 token 轮询不会拖住 daemon。
-    if (activity) {
-      app.use((req, res, next) => {
-        if (req.method === "POST" && /^\/mcp\/?$/i.test(req.path)) {
-          const rawRelease = activity.begin();
-          let released = false;
-          const releaseOnce = (): void => {
-            if (released) return;
-            released = true;
-            rawRelease();
-          };
-          const tracked = { release: releaseOnce, handled: false };
-          const releaseIfUnhandled = (): void => {
-            if (tracked.handled || released) return;
-            res.off("finish", releaseIfUnhandled);
-            res.off("close", releaseIfUnhandled);
-            releaseOnce();
-          };
-          trackedRequests.set(res, tracked);
-          res.once("finish", releaseIfUnhandled);
-          res.once("close", releaseIfUnhandled);
-        }
-        next();
-      });
-    }
+    if (options.activity) installActivityTracking(app, options.activity, trackedRequests);
     // Reject non-JSON bodies before parsing and only route JSON media types
     // through the 1 MiB parser.
     app.use((req, res, next) => {
@@ -192,10 +213,10 @@ export function createHttpApp(
       type: (req) => isJsonContentType(req.headers["content-type"]),
     }));
   } else {
-    app.use(express.json());
-
     // SECURITY: optional bearer token auth via ANS_MCP_KEY env var (CWE-306).
-    const mcpKey = process.env.ANS_MCP_KEY;
+    // Auth runs before body parsing and activity counting: a rejected caller
+    // never gets its body buffered and never keeps the idle timer alive.
+    const mcpKey = (options.env ?? process.env).ANS_MCP_KEY;
     if (mcpKey) {
       app.use((req, _res, next) => {
         const authorization = typeof req.headers.authorization === "string" ? req.headers.authorization : undefined;
@@ -206,6 +227,8 @@ export function createHttpApp(
         next();
       });
     }
+    if (options.activity) installActivityTracking(app, options.activity, trackedRequests);
+    app.use(express.json());
   }
 
   app.post("/mcp", async (req, res) => {
