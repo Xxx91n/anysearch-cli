@@ -291,15 +291,12 @@ async function openConnection(
   const deadline = Date.now() + DAEMON_READY_TIMEOUT_MS;
   const existing = readMcpServerRegistry(env, domain);
   if (existing) {
-    const remaining = deadline - Date.now();
-    if (remaining > 0) {
-      const checked = await inspectEntry(env, existing, domain, Math.max(1, Math.min(PROBE_TIMEOUT_MS, remaining)));
-      if (checked.kind === "healthy") {
-        backoff.connected(Date.now());
-        return checked.conn;
-      }
-      if (checked.kind === "unauthorized") throw checked.error;
+    const checked = await inspectEntry(env, existing, domain);
+    if (checked.kind === "healthy") {
+      backoff.connected(Date.now());
+      return checked.conn;
     }
+    if (checked.kind === "unauthorized") throw checked.error;
   }
   const permit = backoff.permit(Date.now());
   if (!permit.allowed) {
@@ -312,7 +309,21 @@ async function openConnection(
     );
   }
   const spawned = spawnDaemon(env, warn);
+  const failIfDaemonGone = (): void => {
+    const spawnFailure = spawned.spawnError();
+    if (spawnFailure) {
+      throw startFailure(backoff, warn, domain, spawnFailure);
+    }
+    const exited = spawned.exit();
+    // 另一个桥可能已经抢到锁并正在启动；只有它没在启动时，子进程早退才算本桥失败。
+    if (exited && !anotherDaemonStarting(env, domain, spawned.pid)) {
+      const detail = "exited before ready (code " + String(exited.code) +
+        (exited.signal ? ", signal " + exited.signal : "") + ")";
+      throw startFailure(backoff, warn, domain, detail);
+    }
+  };
   for (;;) {
+    failIfDaemonGone();
     const remaining = deadline - Date.now();
     if (remaining > 0) {
       const entry = readMcpServerRegistry(env, domain);
@@ -325,17 +336,8 @@ async function openConnection(
         if (checked.kind === "unauthorized") throw checked.error;
       }
     }
-    const spawnFailure = spawned.spawnError();
-    if (spawnFailure) {
-      throw startFailure(backoff, warn, domain, spawnFailure);
-    }
+    failIfDaemonGone();
     const exited = spawned.exit();
-    // 另一个桥可能已经抢到锁并正在启动；只有它没在启动时，子进程早退才算本桥失败。
-    if (exited && !anotherDaemonStarting(env, domain, spawned.pid)) {
-      const detail = "exited before ready (code " + String(exited.code) +
-        (exited.signal ? ", signal " + exited.signal : "") + ")";
-      throw startFailure(backoff, warn, domain, detail);
-    }
     if (Date.now() >= deadline) {
       const detail = exited
         ? " (spawned daemon exited with code " + String(exited.code) +
