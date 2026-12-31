@@ -309,11 +309,14 @@ async function openConnection(
     );
   }
   const spawned = spawnDaemon(env, warn);
-  const failIfDaemonGone = (): void => {
+  const failIfSpawnError = (): void => {
     const spawnFailure = spawned.spawnError();
     if (spawnFailure) {
       throw startFailure(backoff, warn, domain, spawnFailure);
     }
+  };
+  const failIfDaemonGone = (): void => {
+    failIfSpawnError();
     const exited = spawned.exit();
     // 另一个桥可能已经抢到锁并正在启动；只有它没在启动时，子进程早退才算本桥失败。
     if (exited && !anotherDaemonStarting(env, domain, spawned.pid)) {
@@ -323,7 +326,7 @@ async function openConnection(
     }
   };
   for (;;) {
-    failIfDaemonGone();
+    failIfSpawnError();
     const remaining = deadline - Date.now();
     if (remaining > 0) {
       const entry = readMcpServerRegistry(env, domain);
