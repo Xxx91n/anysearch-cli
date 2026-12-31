@@ -22,8 +22,7 @@ export const DIST_DIRS = ["apps/mcp/dist", "apps/cli/mcp/dist"];
 
 const HTTP_ONLY_PACKAGES = new Set(MCP_HTTP_ONLY_DEPS);
 const STDIO_IMPORT = "@modelcontextprotocol/server/stdio";
-// Design: find the bridge chunk by its stderr prefix "[ans-mcp bridge]" —
-// esbuild names chunks by hash, and bridge.test.ts pins the same prefix.
+// Design: bridge chunk carries this stderr marker — esbuild chunk names are hashes.
 const BRIDGE_MARKER = "[ans-mcp bridge]";
 const BUILTINS = new Set(builtinModules.map((name) => name.replace(/^node:/, "")));
 const REGEX_KEYWORDS = new Set([
@@ -31,6 +30,10 @@ const REGEX_KEYWORDS = new Set([
   "delete", "void", "else", "do", "yield", "await",
 ]);
 const CONTROL_KEYWORDS = new Set(["if", "while", "for", "with"]);
+const OBJECT_KEYWORDS = new Set([
+  "return", "case", "throw", "typeof", "instanceof", "in", "of", "new",
+  "delete", "void", "yield", "await", "default",
+]);
 
 function isFileSpecifier(specifier) {
   return specifier.startsWith(".") || specifier.startsWith("/") ||
@@ -66,13 +69,54 @@ function skipQuoted(code, start, quote) {
   return i;
 }
 
+function decodeEscape(code, i) {
+  const c = code[i + 1];
+  if (c === undefined) return { text: "", next: i + 1 };
+  if (c === "\n") return { text: "", next: i + 2 };
+  if (c === "\r") return { text: "", next: code[i + 2] === "\n" ? i + 3 : i + 2 };
+  if (c === "0" && !/[0-9]/.test(code[i + 2] ?? "")) return { text: "\0", next: i + 2 };
+  const simple = { n: "\n", r: "\r", t: "\t", b: "\b", f: "\f", v: "\v" };
+  if (Object.hasOwn(simple, c)) return { text: simple[c], next: i + 2 };
+  if (c === "x") {
+    const hex = code.slice(i + 2, i + 4);
+    if (/^[0-9a-fA-F]{2}$/.test(hex)) {
+      return { text: String.fromCharCode(parseInt(hex, 16)), next: i + 4 };
+    }
+    return { text: "x", next: i + 2 };
+  }
+  if (c === "u") {
+    if (code[i + 2] === "{") {
+      const end = code.indexOf("}", i + 3);
+      if (end !== -1) {
+        const hex = code.slice(i + 3, end);
+        const codePoint = /^[0-9a-fA-F]+$/.test(hex) ? parseInt(hex, 16) : NaN;
+        if (codePoint >= 0 && codePoint <= 0x10ffff) {
+          return { text: String.fromCodePoint(codePoint), next: end + 1 };
+        }
+      }
+      return { text: "u", next: i + 2 };
+    }
+    const hex = code.slice(i + 2, i + 6);
+    if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+      return { text: String.fromCharCode(parseInt(hex, 16)), next: i + 6 };
+    }
+    return { text: "u", next: i + 2 };
+  }
+  return { text: c, next: i + 2 };
+}
+
 function readTemplate(code, start) {
   let i = start + 1;
   let value = "";
   const expressions = [];
   while (i < code.length) {
     const ch = code[i];
-    if (ch === "\\") { value += code[i + 1] ?? ""; i += 2; continue; }
+    if (ch === "\\") {
+      const escape = decodeEscape(code, i);
+      value += escape.text;
+      i = escape.next;
+      continue;
+    }
     if (ch === "`") return { end: i + 1, value, expressions };
     if (ch === "$" && code[i + 1] === "{") {
       const exprStart = i + 2;
@@ -123,7 +167,9 @@ function tokenize(code) {
   let lastWord = "";
   let lastWordAfterDot = false;
   let regexAfterControlParen = false;
+  let regexAfterBraceBlock = false;
   const controlParens = [];
+  const braces = [];
   const push = (type, value) => tokens.push({ type, value });
   while (i < code.length) {
     const ch = code[i];
@@ -145,7 +191,12 @@ function tokenize(code) {
       i++;
       while (i < code.length) {
         const c = code[i];
-        if (c === "\\") { value += code[i + 1] ?? ""; i += 2; continue; }
+        if (c === "\\") {
+          const escape = decodeEscape(code, i);
+          value += escape.text;
+          i = escape.next;
+          continue;
+        }
         if (c === ch) { i++; break; }
         value += c;
         i++;
@@ -155,6 +206,7 @@ function tokenize(code) {
       lastWord = "";
       lastWordAfterDot = false;
       regexAfterControlParen = false;
+      regexAfterBraceBlock = false;
       continue;
     }
     if (ch === "`") {
@@ -169,13 +221,15 @@ function tokenize(code) {
       lastWord = "";
       lastWordAfterDot = false;
       regexAfterControlParen = false;
+      regexAfterBraceBlock = false;
       continue;
     }
     if (
       ch === "/" &&
       (prev === "" || "([{=,:;!&|?+-*%^~<>".includes(prev) ||
         (!lastWordAfterDot && REGEX_KEYWORDS.has(lastWord)) ||
-        (prev === ")" && regexAfterControlParen) || prev === "}")
+        (prev === ")" && regexAfterControlParen) ||
+        (prev === "}" && regexAfterBraceBlock))
     ) {
       let inClass = false;
       i++;
@@ -194,6 +248,7 @@ function tokenize(code) {
       lastWord = "";
       lastWordAfterDot = false;
       regexAfterControlParen = false;
+      regexAfterBraceBlock = false;
       continue;
     }
     if (/[A-Za-z_$]/.test(ch)) {
@@ -208,14 +263,31 @@ function tokenize(code) {
       lastWordAfterDot = afterDot;
       prev = word[word.length - 1];
       regexAfterControlParen = false;
+      regexAfterBraceBlock = false;
       continue;
     }
     if (ch === "(") {
       controlParens.push(!lastWordAfterDot && CONTROL_KEYWORDS.has(lastWord));
+      regexAfterBraceBlock = false;
     } else if (ch === ")") {
       regexAfterControlParen = controlParens.pop() === true;
+      regexAfterBraceBlock = false;
+    } else if (ch === "{") {
+      const arrowBody = prev === ">" && tokens[tokens.length - 1]?.value === ">" &&
+        tokens[tokens.length - 2]?.value === "=";
+      const expressionContext = !arrowBody && (
+        "([,:=?&|!+-*%^~<>/".includes(prev) ||
+        (!lastWordAfterDot && OBJECT_KEYWORDS.has(lastWord))
+      );
+      braces.push(!expressionContext);
+      regexAfterControlParen = false;
+      regexAfterBraceBlock = false;
+    } else if (ch === "}") {
+      regexAfterBraceBlock = braces.pop() === true;
+      regexAfterControlParen = false;
     } else {
       regexAfterControlParen = false;
+      regexAfterBraceBlock = false;
     }
     push("punct", ch);
     prev = ch;
@@ -230,7 +302,6 @@ function fromSpecifier(tokens, start, stopAtParen) {
   for (let j = start; j < tokens.length; j++) {
     const cur = tokens[j];
     if (cur.type === "punct" && (cur.value === ";" || (stopAtParen && cur.value === "("))) return null;
-    if (cur.type === "word" && (cur.value === "import" || cur.value === "export")) return null;
     if (cur.type === "word" && cur.value === "from" && tokens[j + 1]?.type === "string") {
       return tokens[j + 1].value;
     }
@@ -343,16 +414,14 @@ function checkDistDir(root, relDir, violations) {
 
   const edges = new Map();
   const resolveEdge = (from, specifier, kind) => {
-    let target;
-    try {
-      if (specifier.startsWith("file:")) target = fileURLToPath(specifier);
-      else if (specifier.startsWith("/") || specifier.startsWith("\\") || /^[A-Za-z]:[\\/]/.test(specifier)) {
-        target = path.resolve(specifier);
-      } else target = path.resolve(path.dirname(from.abs), specifier);
-    } catch (error) {
-      violations.push(relDir + ": " + from.rel + " " + kind + " import " + JSON.stringify(specifier) + " cannot be resolved: " + error.message);
+    if (!specifier.startsWith(".")) {
+      violations.push(
+        relDir + ": " + from.rel + " " + kind + " import " + JSON.stringify(specifier) +
+        " must be relative to the dist directory",
+      );
       return null;
     }
+    const target = path.resolve(path.dirname(from.abs), specifier);
     let stat;
     try {
       stat = fs.statSync(target);
@@ -437,9 +506,9 @@ function checkDistDir(root, relDir, violations) {
     dynamicTargetClosures.set(target, full);
     for (const abs of full) reachableFromDynamic.add(abs);
   }
-  // Design: only the entry and the mode chunks it imports must use literal
-  // dynamic import specifiers — shared chunks legitimately load store/embedding
-  // code with import(pathToFileURL(...)).
+  // Design: only the entry and its direct mode chunks require literal dynamic
+  // import specifiers — shared chunks load store/embedding modules via
+  // import(pathToFileURL(...)).
   for (const file of [indexInfo, ...dynamicTargets.map((abs) => byAbs.get(abs))]) {
     if (file && file.imports.dynamicNonLiteral > 0) {
       violations.push(relDir + ": " + file.rel + " has a non-literal dynamic import; the entry uses static string specifiers only");

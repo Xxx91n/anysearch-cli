@@ -337,7 +337,29 @@ test("unresolved, escaping and non-adjacent chunk imports are rejected", (t) => 
     for (const dir of DIST_DIRS) {
       writeFileSync(join(escaping, dir, "index.js"), "import " + JSON.stringify(specifier) + ";\n", "utf8");
     }
-    assert.match(checkMcpDistGraph(escaping).violations.join("\n"), /escapes the dist directory/, specifier);
+    assert.match(
+      checkMcpDistGraph(escaping).violations.join("\n"),
+      /must be relative to the dist directory/,
+      specifier,
+    );
+  }
+  for (const dir of DIST_DIRS) {
+    for (const other of DIST_DIRS) {
+      writeFileSync(
+        join(escaping, other, "index.js"),
+        "import { VERSION } from \"./shared.js\";\nexport const loadStdio = () => import(\"./chunk-stdio.js\");\nexport const loadHttp = () => import(\"./chunk-http.js\");\nexport const loadBridge = () => import(\"./chunk-bridge.js\");\nexport const version = VERSION;\n",
+        "utf8",
+      );
+    }
+    const absInside = join(escaping, dir, "chunk-http.js");
+    for (const specifier of [absInside, pathToFileURL(absInside).href]) {
+      writeFileSync(join(escaping, dir, "index.js"), "import " + JSON.stringify(specifier) + ";\n", "utf8");
+      assert.match(
+        checkMcpDistGraph(escaping).violations.join("\n"),
+        /must be relative to the dist directory/,
+        specifier,
+      );
+    }
   }
 
   const nested = makeRepo(t, {
@@ -437,6 +459,47 @@ test("parseModuleImports treats regex literals after control parentheses as rege
   const imports = parseModuleImports(code);
   assert.deepEqual(imports.static, []);
   assert.deepEqual(imports.dynamic, ["./real.js"]);
+  assert.equal(imports.dynamicNonLiteral, 0);
+});
+
+test("parseModuleImports treats regex literals after a block as regexes", () => {
+  const code = [
+    "function f() {} /import(\"express\")/.test(s);",
+    "const real = () => import(\"./real.js\");",
+  ].join("\n");
+  const imports = parseModuleImports(code);
+  assert.deepEqual(imports.static, []);
+  assert.deepEqual(imports.dynamic, ["./real.js"]);
+});
+
+test("parseModuleImports keeps static imports after division following an object literal", () => {
+  const code = [
+    "const ratio = {} / 2; import express from \"express\";",
+    "const ratio2 = { a: 1 } / 2; import { z } from \"zod\";",
+  ].join("\n");
+  const imports = parseModuleImports(code);
+  assert.deepEqual(imports.static.sort(), ["express", "zod"]);
+});
+
+test("parseModuleImports reads re-exports whose binding is named import or export", () => {
+  const code = [
+    "export { import as runHttp } from \"./chunk-http.js\";",
+    "import { export as x } from \"express\";",
+  ].join("\n");
+  const imports = parseModuleImports(code);
+  assert.deepEqual(imports.static.sort(), ["./chunk-http.js", "express"]);
+});
+
+test("parseModuleImports decodes string and template escapes in specifiers", () => {
+  const code = [
+    "const a = import(\"./a\\x2ejs\");",
+    "const b = import(`./b\\u002ejs`);",
+    "const c = import(`./c\\x2ejs`);",
+    "const d = import(\"\\u002e/chunk.js\");",
+    "const e = import(`./\\${x}.js`);",
+  ].join("\n");
+  const imports = parseModuleImports(code);
+  assert.deepEqual(imports.dynamic.sort(), ["./${x}.js", "./a.js", "./b.js", "./c.js", "./chunk.js"]);
   assert.equal(imports.dynamicNonLiteral, 0);
 });
 

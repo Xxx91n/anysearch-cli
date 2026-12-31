@@ -36,8 +36,8 @@ export default defineConfig({
     "@earendil-works/pi-ai",
     "@earendil-works/pi-coding-agent",
     // ponytail: migrated SDK v1 -> v2 split packages.
-    // stale `@modelcontextprotocol/sdk` external removed; the MCP runtime deps
-    // stay listed explicitly in MCP_EXTERNAL_DEPS for clarity.
+    // Design: shared with apps/cli and scripts/mcp-dist-graph.mjs through
+    // MCP_EXTERNAL_DEPS; keep the MCP runtime deps external.
     ...MCP_EXTERNAL_DEPS,
     "better-sqlite3",
     "@huggingface/transformers",

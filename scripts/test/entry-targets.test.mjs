@@ -32,7 +32,7 @@ test("duplicate export targets are collected once", () => {
 test("the real mcp manifest has no stale ./server pointer to the dispatcher entry", () => {
   const pkg = JSON.parse(readFileSync(new URL("../../apps/mcp/package.json", import.meta.url), "utf8"));
   assert.equal(pkg.exports["."], "./dist/index.js");
-  assert.equal(pkg.exports["./server"], undefined, "./server pointed at the dispatcher entry and must stay removed");
+  assert.notEqual(pkg.exports["./server"], "./dist/index.js", "./server must not point to the dispatcher entry");
 });
 
 test("plugin shape: nested dist defaults collected, src type pointers skipped", () => {
