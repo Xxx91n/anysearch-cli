@@ -6,8 +6,8 @@
 // always wins (including an explicitly empty value). ANS_DOMAIN is never copied
 // into the process env: resolveActiveDomain reads config.env itself, so an
 // explicit ANS_DOMAIN (even empty) still wins and the file stays the single
-// source of truth. The server snapshots the domain at startup; a future bridge
-// can re-resolve the file per connection. Other persisted keys remain a startup
+// source of truth. The server snapshots the domain at startup; the thin stdio
+// bridge (`ans-mcp --bridge`) re-resolves the file per connection. Other persisted keys remain a startup
 // snapshot, like any other env var. Keep path rules in sync with
 // packages/store/src/ans-paths.ts (resolveConfigHome / ansConfigEnvPath).
 const { readFileSync } = require("node:fs");

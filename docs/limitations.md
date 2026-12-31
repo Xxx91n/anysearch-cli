@@ -20,7 +20,7 @@
     when no cache is available (which denies in headless runs with no approval
     channel).
   - Hook recall preheat and `/index` writes become fail-open no-ops.
-  - Antigravity hooks always emit `allow` (fail-open).
+  - Antigravity hooks stay fail-open: `PreToolUse` emits `{"decision":"allow"}`, while `PostToolUse` and `Stop` emit `{}`.
 - **Same-OS-user trust boundary for the shared MCP daemon, bridge, and plugin server** —
   the shared MCP daemon, thin stdio bridge, and resident plugin server share
   one installation token (`~/.ans/server-token`) and one store (`~/.ans/ans.db`),

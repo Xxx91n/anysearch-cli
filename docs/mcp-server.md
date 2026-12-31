@@ -1101,23 +1101,12 @@ listener. The LLM trio configures `ans_chat` and the next-question call in
 `research_web`. stdio has no transport-level auth; it runs as the process that
 spawned it.
 
-Daemon vs. standalone HTTP boundary summary (full details in
-[Shared daemon (`--daemon`)](#shared-daemon---daemon)):
-
-- **Daemon auth**: always requires `Authorization: Bearer` on `/health` and
-  `/mcp` (`ANS_MCP_KEY > ANS_SERVER_TOKEN > ~/.ans/server-token`, constant-time
-  comparison); standalone keeps optional `ANS_MCP_KEY` and anonymous `/health`
-  when unset.
-- **Daemon HTTP boundary**: loopback-only `Host` and `Origin` (403 before 401),
-  loopback-only CORS reflection (`OPTIONS` 204 before auth), 1 MiB JSON body
-  cap (413/400 JSON, redacted 500).
-- **Same-OS-user trust boundary**: the daemon, bridge, and resident plugin
-  server share one installation token and one store; `127.0.0.1` does not
-  isolate other local OS accounts, `x-ans-project` is workspace selection (not
-  authorization), and `[recall].projects` is not principal isolation.
-  `ANS_MCP_URL` is explicit operator input (not restricted to loopback;
-  pointing at a remote host sends its bearer token there). See also
-  [limitations.md](limitations.md).
+For the full daemon vs. standalone HTTP boundary — mandatory Bearer auth on
+`/health` and `/mcp`, loopback `Host`/`Origin` (403 before 401), loopback-only
+CORS, 1 MiB body cap, `ANS_MCP_URL` remote-endpoint caveat, and the
+same-OS-user trust boundary shared by the daemon, bridge, and resident plugin
+service — see [Shared daemon (`--daemon`)](#shared-daemon---daemon) and
+[limitations.md](limitations.md).
 
 ## Upstream provider transport matrix
 
