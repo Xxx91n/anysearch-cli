@@ -171,6 +171,18 @@ test("HTTP mode loads the HTTP modules", () => {
   assert.ok(external.includes("@modelcontextprotocol/node"));
 });
 
+test("both MCP build configs list the HTTP-only dependencies as explicit externals", () => {
+  const deps = ["express", "@modelcontextprotocol/node", "@modelcontextprotocol/server", "zod"];
+  for (const file of ["apps/cli/tsup.config.ts", "apps/mcp/tsup.config.ts"]) {
+    const text = readFileSync(join(REPO_ROOT, file), "utf8");
+    const match = text.match(/external:\s*\[([\s\S]*?)\]/);
+    assert.ok(match, file + " has an explicit external array");
+    for (const dep of deps) {
+      assert.ok(match[1]!.includes('"' + dep + '"'), file + " external array lists " + dep);
+    }
+  }
+});
+
 function runEntry(args: string[], env: NodeJS.ProcessEnv) {
   return spawnSync(process.execPath, ["--import", "tsx", ENTRY, ...args], {
     cwd: MCP_DIR,

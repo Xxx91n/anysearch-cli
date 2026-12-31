@@ -3,10 +3,22 @@
 // point is that a source-only export never turns into a false red, while every
 // shipped entry (including bin) does turn into a checked path.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { entryTargetsOf, targetProblem } from "../entry-targets.mjs";
 
 test("cli/mcp shape: exports entry and its .d.ts are collected", () => {
+  const pkg = {
+    types: "./dist/index.d.ts",
+    exports: { ".": "./dist/index.js" },
+  };
+  assert.deepEqual(entryTargetsOf(pkg), [
+    { field: "types", target: "./dist/index.d.ts" },
+    { field: "exports", target: "./dist/index.js" },
+  ]);
+});
+
+test("duplicate export targets are collected once", () => {
   const pkg = {
     types: "./dist/index.d.ts",
     exports: { ".": "./dist/index.js", "./server": "./dist/index.js" },
@@ -14,6 +26,16 @@ test("cli/mcp shape: exports entry and its .d.ts are collected", () => {
   assert.deepEqual(entryTargetsOf(pkg), [
     { field: "types", target: "./dist/index.d.ts" },
     { field: "exports", target: "./dist/index.js" },
+  ]);
+});
+
+test("the real mcp manifest exports only the entry (no stale ./server pointer)", () => {
+  const pkg = JSON.parse(readFileSync(new URL("../../apps/mcp/package.json", import.meta.url), "utf8"));
+  assert.deepEqual(pkg.exports, { ".": "./dist/index.js" });
+  assert.deepEqual(entryTargetsOf(pkg), [
+    { field: "types", target: "./dist/index.d.ts" },
+    { field: "exports", target: "./dist/index.js" },
+    { field: "bin", target: "dist/index.js" },
   ]);
 });
 

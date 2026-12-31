@@ -10,8 +10,7 @@
     "domains"
   ],
   "exports": {
-    ".": "./dist/index.js",
-    "./server": "./dist/index.js"
+    ".": "./dist/index.js"
   },
   "scripts": {
     "build": "node ../../scripts/sync-domains.mjs apps/mcp/domains && tsup",

@@ -42,6 +42,7 @@ import { discoverAllLocalActions, classifyLocalUsesRef, resolveYaml } from "./ch
 // keyword regex literals but not every JS edge.
 import { stripComments } from "./strip-comments.mjs";
 import { checkBridgeStdoutTree } from "./bridge-stdout-check.mjs";
+import { checkMcpDistGraph } from "./mcp-dist-graph.mjs";
 import { isWithinRoot } from "./repo-path.mjs";
 import { dshPlaneMissing } from "./dsh-plane-anchors.mjs";
 import { LANES } from "./ci-changes.mjs";
@@ -1305,6 +1306,21 @@ async function stepPack(tmpDir) {
 }
 
 // ---------------------------------------------------------------------------
+// Step 4b — built MCP dist import graph (#1130)
+// ---------------------------------------------------------------------------
+function stepMcpDistGraph() {
+  report("info", "step 4b: MCP dist import graph (HTTP-only deps stay lazy)");
+  const result = checkMcpDistGraph(ROOT);
+  if (result.violations.length > 0) {
+    fail("MCP dist import graph:\n  - " + result.violations.join("\n  - "));
+  }
+  const summary = result.dists
+    .map((dist) => `${dist.dir} (${dist.files.length} files, HTTP: ${dist.http.join(", ")})`)
+    .join("; ");
+  report("pass", "MCP dist import graph ok: " + summary);
+}
+
+// ---------------------------------------------------------------------------
 // Step 5 — install tarballs into a clean prefix, verify bin entry exists
 // ---------------------------------------------------------------------------
 async function stepInstallVerify(tgzDir, tmpDir, { skipMatrix }) {
@@ -1966,6 +1982,8 @@ if (overrideIdx >= 0 && (!overrideReason || !SHIP_OVERRIDE_REASON_CODES.includes
   try {
     reportStep("step_3_pack");
     const tgzDir = await stepPack(tmpDir);
+    reportStep("step_3_5_mcp_dist_graph");
+    stepMcpDistGraph();
     if (!quick) { reportStep("step_4_install_verify"); await stepInstallVerify(tgzDir, tmpDir, { skipMatrix }); }
     reportStep("step_4_5_t0_smoke");
     await stepT0Smoke(tmpDir);

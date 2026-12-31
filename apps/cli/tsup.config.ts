@@ -5,6 +5,21 @@ import { pluginBuildOptions } from "../plugin/tsup.config";
 
 const pkg = JSON.parse(readFileSync("./package.json", "utf8"));
 
+// The PI SDK stays external: the published package declares it as a real
+// dependency, so one copy is shared with the host instead of inlining a
+// large ESM graph into the CLI bundle. Native/ESM deps stay external too
+// (bundling crashes the onnx runtime binding).
+const cliExternal = [
+  "@earendil-works/pi-agent-core",
+  "@earendil-works/pi-ai",
+  "@earendil-works/pi-coding-agent",
+  "better-sqlite3",
+  "@huggingface/transformers",
+  "onnxruntime-node",
+  "sharp",
+  "@anysearch-cli/embedding",
+];
+
 const cli: Options & { noExternal: string[] } = {
   // #311: `migrate-install` is a second entry on purpose. When the old
   // three-package layout still owns the `ans` name, the global command is not a
@@ -45,20 +60,7 @@ const cli: Options & { noExternal: string[] } = {
     "@anysearch-cli/plugin",
     "@sinclair/typebox",
   ],
-  // The PI SDK stays external: the published package declares it as a real
-  // dependency, so one copy is shared with the host instead of inlining a
-  // large ESM graph into the CLI bundle. Native/ESM deps stay external too
-  // (bundling crashes the onnx runtime binding).
-  external: [
-    "@earendil-works/pi-agent-core",
-    "@earendil-works/pi-ai",
-    "@earendil-works/pi-coding-agent",
-    "better-sqlite3",
-    "@huggingface/transformers",
-    "onnxruntime-node",
-    "sharp",
-    "@anysearch-cli/embedding",
-  ],
+  external: cliExternal,
 };
 
 // Design: the complete product builds the existing entry sources into its own
@@ -75,6 +77,10 @@ export default defineConfig([
     clean: true,
     dts: false,
     noExternal: cli.noExternal,
+    // #1130: HTTP-only dependencies stay external explicitly instead of relying
+    // on skipNodeModulesBundle's implicit behavior; the built MCP entry loads
+    // them only from the lazy HTTP chunk.
+    external: [...cliExternal, "express", "@modelcontextprotocol/node", "@modelcontextprotocol/server", "zod"],
   },
   {
     ...pluginBuildOptions,

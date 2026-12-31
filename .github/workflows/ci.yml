@@ -113,6 +113,10 @@ jobs:
       - if: ${{ steps.setup.outputs.run-check-build != 'false' }}
         run: pnpm -w turbo build
 
+      - name: MCP dist import graph — HTTP-only deps stay in the lazy HTTP chunk (#1130)
+        if: ${{ steps.setup.outputs.run-check-build != 'false' }}
+        run: node scripts/mcp-dist-graph.mjs
+
       - name: Smoke — apps/mcp --help + 5-tool stdio & Streamable HTTP (#100)
         if: ${{ steps.setup.outputs.run-check-build != 'false' }}
         shell: bash
