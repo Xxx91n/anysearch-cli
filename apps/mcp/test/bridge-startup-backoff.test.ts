@@ -1,11 +1,9 @@
-// #1128 — bridge resilience policy: the 30-minute idle default for a
-// bridge-managed daemon, and the exponential backoff / circuit breaker for
-// failed daemon starts.
+// 桥托管的 daemon 空闲默认值，以及启动失败退避、熔断规则的单测。
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
   BRIDGE_DAEMON_IDLE_MS,
-  BRIDGE_STARTUP_BACKOFF,
+  BRIDGE_STARTUP_MAX_ATTEMPTS,
   StartupBackoff,
   bridgeDaemonEnv,
 } from "../src/bridge/startup-backoff.js";
@@ -32,18 +30,21 @@ test("bridge-managed daemon env defaults ANS_MCP_IDLE_MS to 30 minutes unless se
     bridgeDaemonEnv({ ANS_MCP_IDLE_MS: "2147483648" }, (line) => warnings.push(line)).ANS_MCP_IDLE_MS,
     "1800000",
   );
+  assert.equal(bridgeDaemonEnv({ ANS_MCP_IDLE_MS: "1e3" }).ANS_MCP_IDLE_MS, "1000");
+  assert.equal(bridgeDaemonEnv({ ANS_MCP_IDLE_MS: "0x10" }).ANS_MCP_IDLE_MS, "16");
+  assert.equal(bridgeDaemonEnv({ ANS_MCP_IDLE_MS: "+5" }).ANS_MCP_IDLE_MS, "5");
 });
 
 test("failed starts back off 500ms to 30s and open a circuit after max attempts", () => {
   const backoff = new StartupBackoff();
   const delays: number[] = [];
   let now = 0;
-  for (let i = 1; i <= BRIDGE_STARTUP_BACKOFF.maxAttempts; i++) {
+  for (let i = 1; i <= BRIDGE_STARTUP_MAX_ATTEMPTS; i++) {
     assert.deepEqual(backoff.permit(now), { allowed: true }, "attempt " + i + " is permitted");
     const failure = backoff.failed(now);
     assert.equal(failure.attempt, i);
     delays.push(failure.delayMs);
-    if (i < BRIDGE_STARTUP_BACKOFF.maxAttempts) {
+    if (i < BRIDGE_STARTUP_MAX_ATTEMPTS) {
       assert.equal(failure.circuitOpen, false);
       const early = backoff.permit(now + 1);
       assert.equal(early.allowed, false, "requests inside the backoff window fail fast");
@@ -69,7 +70,7 @@ test("failed starts back off 500ms to 30s and open a circuit after max attempts"
 });
 
 test("repeated connected calls keep the first timestamp so the stable window can complete", () => {
-  const backoff = new StartupBackoff({ ...BRIDGE_STARTUP_BACKOFF, stableMs: 1000 });
+  const backoff = new StartupBackoff(1000);
   backoff.failed(0);
   assert.equal(backoff.permit(500).allowed, true);
   backoff.connected(500);
@@ -81,7 +82,7 @@ test("repeated connected calls keep the first timestamp so the stable window can
 });
 
 test("backoff resets only after the daemon has stayed up for the stable window", () => {
-  const backoff = new StartupBackoff({ ...BRIDGE_STARTUP_BACKOFF, stableMs: 1000 });
+  const backoff = new StartupBackoff(1000);
   let now = 0;
   backoff.failed(now);
   now += 500;

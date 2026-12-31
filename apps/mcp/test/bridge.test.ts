@@ -1043,7 +1043,7 @@ test("start failures back off exponentially and requests fail fast inside the wi
   const bridge = spawnBridge(env, root.dir);
   t.after(() => bridge.kill());
   const attempts = (): number =>
-    (bridge.stderr().match(/^\[ans-mcp bridge\] could not start shared daemon:/gm) ?? []).length;
+    (bridge.stderr().match(/^\[ans-mcp bridge\] could not start shared daemon for domain/gm) ?? []).length;
   try {
     await waitFor(() => attempts() === 1, 5000, "the warm-up start attempt fails");
     assert.match(bridge.stderr(), /attempt 1, next start in 500ms/);

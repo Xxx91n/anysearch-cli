@@ -28,11 +28,11 @@ import { PKG_VERSION } from "./server.js";
 import { redactDiagnostic, writeStderr } from "./stderr.js";
 import type { McpToolState } from "./tool-state.js";
 import { inFlightMcpTaskCount } from "./mcp-task.js";
+import { parseIdleMs } from "./idle-ms.js";
 import {
   DEFAULT_ACTIVE_WAIT_MS,
   DEFAULT_MCP_IDLE_MS,
   hasUpgradePauseRecord,
-  parseIdleMs,
   runIdleShutdown,
   startIdleExit,
   waitForActiveZero,

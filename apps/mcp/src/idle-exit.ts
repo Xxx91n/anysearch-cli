@@ -9,30 +9,6 @@ export const DEFAULT_MCP_IDLE_MS = 0;
 /** 等在途归零的总上限；不短于后台总结/记忆写入的预算。 */
 export const DEFAULT_ACTIVE_WAIT_MS = 120_000;
 
-/** Largest delay setTimeout accepts without collapsing to 1 ms. */
-const MAX_TIMEOUT_MS = 2_147_483_647;
-
-/**
- * 解析 `ANS_MCP_IDLE_MS`：0 禁用，空串按未设置，其它值必须是 setTimeout 上限内的整数。
- * 非法值回落到 `defaultMs` 并提示一次。
- *
- * 不复用 parseDrainMs：它把 0 当非法值回落到 10000ms。限制在 setTimeout 范围内、
- * 而且要求整数，是为了避免超大数值或小数被截断后变成 1ms 立刻触发。
- */
-export function parseIdleMs(
-  raw: string | undefined,
-  defaultMs: number,
-  write: (line: string) => void,
-): number {
-  if (raw === undefined || raw.trim() === "") return defaultMs;
-  const parsed = Number(raw);
-  if (!Number.isInteger(parsed) || parsed < 0 || parsed > MAX_TIMEOUT_MS) {
-    write("anysearch MCP server: ANS_MCP_IDLE_MS=" + raw + " is not a non-negative integer; using " + defaultMs + "ms");
-    return defaultMs;
-  }
-  return parsed;
-}
-
 /** 升级暂停记录还在时为 true；文件损坏或形状不对按没有处理，不抛错。 */
 export function hasUpgradePauseRecord(env: NodeJS.ProcessEnv = process.env): boolean {
   return readUpgradePauseRecord(env) !== undefined;

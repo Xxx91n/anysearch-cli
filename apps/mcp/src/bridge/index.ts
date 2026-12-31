@@ -268,9 +268,14 @@ function anotherDaemonStarting(env: NodeJS.ProcessEnv, domain: string, ownPid: n
   return pidIsAlive(lock.pid);
 }
 
-function startFailure(backoff: StartupBackoff, warn: (line: string) => void, message: string): Error {
+function startFailure(
+  backoff: StartupBackoff,
+  warn: (line: string) => void,
+  domain: string,
+  message: string,
+): Error {
   const failure = backoff.failed(Date.now());
-  const full = "could not start shared daemon: " + message + backoffNote(failure);
+  const full = "could not start shared daemon for domain \"" + domain + "\": " + message + backoffNote(failure);
   warn(full);
   return new Error(full);
 }
@@ -319,28 +324,25 @@ async function openConnection(
     }
     const spawnFailure = spawned.spawnError();
     if (spawnFailure) {
-      throw startFailure(backoff, warn, "for domain \"" + domain + "\": " + spawnFailure);
+      throw startFailure(backoff, warn, domain, spawnFailure);
     }
     const exited = spawned.exit();
+    // 另一个桥可能已经抢到锁并正在启动；只有它没在启动时，子进程早退才算本桥失败。
     if (exited && !anotherDaemonStarting(env, domain, spawned.pid)) {
-      // 另一个桥可能已经抢到锁并发布发现，子进程退出时先别急着判失败。
       const detail = "exited before ready (code " + String(exited.code) +
         (exited.signal ? ", signal " + exited.signal : "") + ")";
-      throw startFailure(backoff, warn, "for domain \"" + domain + "\" " + detail);
+      throw startFailure(backoff, warn, domain, detail);
     }
     if (Date.now() >= deadline) {
-      if (exited && anotherDaemonStarting(env, domain, spawned.pid)) {
-        // 别的桥还在启动，不算本桥的启动失败，以免误拉长退避。
-        const message = "could not start shared daemon: another daemon is still starting for domain \"" +
-          domain + "\"; retry shortly";
-        warn(message);
-        throw new Error(message);
-      }
       const detail = exited
         ? " (spawned daemon exited with code " + String(exited.code) +
           (exited.signal ? ", signal " + exited.signal : "") + ")"
         : "";
-      throw startFailure(backoff, warn, "for domain \"" + domain + "\" did not become ready in time" + detail);
+      const reason = anotherDaemonStarting(env, domain, spawned.pid)
+        ? "timed out waiting for another daemon that is still starting" + detail
+        : "did not become ready in time" + detail;
+      // 到点仍没发布发现：即使锁还被占着也记一次退避，避免卡死的锁让后续请求反复白等。
+      throw startFailure(backoff, warn, domain, reason);
     }
     await delay(Math.max(1, Math.min(DAEMON_READY_POLL_MS, deadline - Date.now())));
   }
@@ -608,7 +610,7 @@ export async function runBridge(): Promise<void> {
       consumeBuffer(true);
     } catch (error) {
       failure = error;
-      try { await reader.cancel(); } catch { /* already failed */ }
+      try { reader.cancel().catch(() => { /* already failed */ }); } catch { /* already failed */ }
     } finally {
       try { reader.releaseLock(); } catch { /* already released */ }
     }
