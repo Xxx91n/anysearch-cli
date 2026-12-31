@@ -85,9 +85,11 @@ test("daemon auth: /health and /mcp require the same bearer, wrong tokens are 40
   const health = daemonHealth();
   const errors: unknown[] = [];
   const app = createHttpApp(createMockEngine() as never, createMcpToolState(), {
-    token: TOKEN,
-    health: () => health,
-    onError: (error) => errors.push(error),
+    daemon: {
+      token: TOKEN,
+      health: () => health,
+      onError: (error) => errors.push(error),
+    },
   });
   const { server, port } = await listen(app);
   try {
@@ -130,8 +132,10 @@ test("daemon auth: /health and /mcp require the same bearer, wrong tokens are 40
 test("daemon Host/Origin: 403 before 401, loopback CORS reflection, OPTIONS before auth", { timeout: 30000 }, async () => {
   const health = daemonHealth();
   const app = createHttpApp(createMockEngine() as never, createMcpToolState(), {
-    token: TOKEN,
-    health: () => health,
+    daemon: {
+      token: TOKEN,
+      health: () => health,
+    },
   });
   const { server, port } = await listen(app);
   try {
@@ -214,8 +218,10 @@ test("daemon Host/Origin: 403 before 401, loopback CORS reflection, OPTIONS befo
 test("daemon body cap: auth before parsing, JSON 413 and 400 instead of Express HTML", { timeout: 30000 }, async () => {
   const health = daemonHealth();
   const app = createHttpApp(createMockEngine() as never, createMcpToolState(), {
-    token: TOKEN,
-    health: () => health,
+    daemon: {
+      token: TOKEN,
+      health: () => health,
+    },
   });
   const { server, port } = await listen(app);
   try {
@@ -279,9 +285,11 @@ test("daemon 500: generic body on the wire, redacted detail for stderr", { timeo
     },
   });
   const app = createHttpApp(engine as never, createMcpToolState(), {
-    token: TOKEN,
-    health: () => health,
-    onError: (error) => errors.push(error),
+    daemon: {
+      token: TOKEN,
+      health: () => health,
+      onError: (error) => errors.push(error),
+    },
   });
   const { server, port } = await listen(app);
   try {
@@ -345,13 +353,15 @@ test("daemon activity counts only authorized POST /mcp until the handler release
   let begins = 0;
   let ends = 0;
   const app = createHttpApp(createMockEngine() as never, createMcpToolState(), {
-    token: TOKEN,
-    health: () => health,
-    activity: {
-      begin: () => {
-        begins += 1;
-        let done = false;
-        return () => { if (!done) { done = true; ends += 1; } };
+    daemon: {
+      token: TOKEN,
+      health: () => health,
+      activity: {
+        begin: () => {
+          begins += 1;
+          let done = false;
+          return () => { if (!done) { done = true; ends += 1; } };
+        },
       },
     },
   });
@@ -437,11 +447,13 @@ test("standalone activity counts POST /mcp and never /health", { timeout: 30000 
   delete process.env.ANS_MCP_KEY;
   let begins = 0;
   let ends = 0;
-  const app = createHttpApp(createMockEngine() as never, createMcpToolState(), undefined, {
-    begin: () => {
-      begins += 1;
-      let done = false;
-      return () => { if (!done) { done = true; ends += 1; } };
+  const app = createHttpApp(createMockEngine() as never, createMcpToolState(), {
+    activity: {
+      begin: () => {
+        begins += 1;
+        let done = false;
+        return () => { if (!done) { done = true; ends += 1; } };
+      },
     },
   });
   const { server, port } = await listen(app);
@@ -472,11 +484,12 @@ test("standalone activity counts POST /mcp and never /health", { timeout: 30000 
 });
 
 test("standalone ANS_MCP_KEY rejects before body parsing and activity", { timeout: 30000 }, async () => {
-  const previous = process.env.ANS_MCP_KEY;
-  process.env.ANS_MCP_KEY = "standalone-key";
   let begins = 0;
-  const app = createHttpApp(createMockEngine() as never, createMcpToolState(), undefined, {
-    begin: () => { begins += 1; return () => {}; },
+  const app = createHttpApp(createMockEngine() as never, createMcpToolState(), {
+    env: { ANS_MCP_KEY: "standalone-key" },
+    activity: {
+      begin: () => { begins += 1; return () => {}; },
+    },
   });
   const { server, port } = await listen(app);
   try {
@@ -492,8 +505,6 @@ test("standalone ANS_MCP_KEY rejects before body parsing and activity", { timeou
     await auth.json();
     assert.equal(begins, 1);
   } finally {
-    if (previous === undefined) delete process.env.ANS_MCP_KEY;
-    else process.env.ANS_MCP_KEY = previous;
     await close(server);
   }
 });

@@ -9,18 +9,21 @@ const STARTUP_MAX_DELAY_MS = 30_000;
 const STARTUP_CIRCUIT_MS = 30_000;
 
 /**
- * Copy the environment for a spawned daemon. An unset ANS_MCP_IDLE_MS stays
- * unset so the daemon applies its own 30-minute default; an explicit value is
- * validated here so a bad value warns on the bridge's stderr and falls back to
- * the same default before the daemon starts.
+ * Copy the environment for a spawned daemon. An unset or blank
+ * ANS_MCP_IDLE_MS stays unset so the daemon applies its own 30-minute default;
+ * an explicit value is validated here so a bad value warns on the bridge's
+ * stderr and falls back to the same default before the daemon starts.
  */
 export function bridgeDaemonEnv(
   env: NodeJS.ProcessEnv,
   warn: (line: string) => void = () => {},
 ): NodeJS.ProcessEnv {
   const childEnv: NodeJS.ProcessEnv = { ...env };
-  if (childEnv.ANS_MCP_IDLE_MS !== undefined) {
-    childEnv.ANS_MCP_IDLE_MS = String(parseIdleMs(childEnv.ANS_MCP_IDLE_MS, DEFAULT_MCP_IDLE_MS, warn));
+  const raw = childEnv.ANS_MCP_IDLE_MS;
+  if (raw === undefined || raw.trim() === "") {
+    delete childEnv.ANS_MCP_IDLE_MS;
+  } else {
+    childEnv.ANS_MCP_IDLE_MS = String(parseIdleMs(raw, DEFAULT_MCP_IDLE_MS, warn));
   }
   return childEnv;
 }

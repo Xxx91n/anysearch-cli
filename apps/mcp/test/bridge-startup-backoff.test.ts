@@ -14,7 +14,7 @@ test("bridge-managed daemon env leaves unset ANS_MCP_IDLE_MS to the daemon defau
 
   assert.equal(bridgeDaemonEnv({ ANS_MCP_IDLE_MS: "0" }).ANS_MCP_IDLE_MS, "0", "explicit 0 wins");
   assert.equal(bridgeDaemonEnv({ ANS_MCP_IDLE_MS: "600" }).ANS_MCP_IDLE_MS, "600", "explicit value wins");
-  assert.equal(bridgeDaemonEnv({ ANS_MCP_IDLE_MS: "  " }).ANS_MCP_IDLE_MS, "1800000", "blank falls back to the default");
+  assert.equal("ANS_MCP_IDLE_MS" in bridgeDaemonEnv({ ANS_MCP_IDLE_MS: "  " }), false, "blank counts as unset");
 
   const warnings: string[] = [];
   const invalid = bridgeDaemonEnv({ ANS_MCP_IDLE_MS: "abc" }, (line) => warnings.push(line));

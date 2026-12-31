@@ -131,8 +131,15 @@ function writeBuildFile(file: string, version: string, commit: string): void {
 
 test("createHttpIdleControl defaults to 30 minutes and honors explicit ANS_MCP_IDLE_MS", () => {
   const base = { HOME: tmpdir(), USERPROFILE: tmpdir() } as NodeJS.ProcessEnv;
+  const buildInfoFile = join(tmpdir(), "ans-mcp-missing-build-info.json");
   const control = (extra: Record<string, string> = {}) =>
-    createHttpIdleControl({ engine: createMockEngine() as never, env: { ...base, ...extra }, warn: () => {}, executingBuildId: null });
+    createHttpIdleControl({
+      engine: createMockEngine() as never,
+      env: { ...base, ...extra },
+      warn: () => {},
+      executingBuildId: null,
+      buildInfoFile,
+    });
   assert.equal(control().idleMs, 1_800_000);
   assert.equal(control({ ANS_MCP_IDLE_MS: "0" }).idleMs, 0, "0 disables");
   assert.equal(control({ ANS_MCP_IDLE_MS: "600" }).idleMs, 600, "an explicit window wins");

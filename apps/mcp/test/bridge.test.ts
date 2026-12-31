@@ -417,7 +417,7 @@ async function startFakeDaemon(token: string): Promise<FakeDaemon> {
   app.use(createHttpApp(
     createMockEngine() as unknown as CompositionResult,
     createMcpToolState(),
-    { token, health: () => healthPayload },
+    { daemon: { token, health: () => healthPayload } },
   ));
   const server = createHttpServer(app);
   await new Promise<void>((resolve, reject) => {
@@ -972,7 +972,7 @@ test("pending requests error when the daemon dies, are not replayed, and the nex
   app.use(createHttpApp(
     createMockEngine() as unknown as CompositionResult,
     createMcpToolState(),
-    { token, health: () => healthPayload },
+    { daemon: { token, health: () => healthPayload } },
   ));
   const server: HttpServer = createHttpServer(app);
   await new Promise<void>((resolve, reject) => {

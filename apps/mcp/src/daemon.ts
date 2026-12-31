@@ -11,7 +11,7 @@ import type { Server } from "node:http";
 import { hostname } from "node:os";
 import type { Express } from "express";
 import type { CompositionResult } from "@anysearch-cli/kernel";
-import { buildId, ensureMcpNeutralDir, registerTeardown, type BuildInfo } from "@anysearch-cli/store";
+import { ensureMcpNeutralDir, registerTeardown, type BuildInfo } from "@anysearch-cli/store";
 import {
   acquireMcpServerLock,
   clearMcpServerRegistry,
@@ -23,9 +23,9 @@ import {
 } from "@anysearch-cli/store/mcp-server-registry";
 import { resolveActiveDomain, resolveMcpDaemonToken } from "@anysearch-cli/store/local-service";
 import { createHttpApp } from "./http.js";
-import { createHttpIdleControl } from "./http-idle.js";
-import { closeHttpServer } from "./http-server.js";
-import { mcpBuildInfo, mcpBuildInfoFile } from "./mcp-process.js";
+import { createHttpIdleControl, resolveHttpIdleExit, type HttpIdleExitHooks } from "./http-idle.js";
+import { attachServerErrorHandler, closeHttpServer } from "./http-server.js";
+import { mcpBuildStamp } from "./mcp-process.js";
 import { PKG_VERSION } from "./version.js";
 import { redactDiagnostic, writeStderr } from "./stderr.js";
 import type { McpToolState } from "./tool-state.js";
@@ -52,10 +52,7 @@ export interface StartDaemonOptions {
   /** Post-listen server errors take the same startup-failure exit path. */
   fatal?: (error: unknown) => void;
   /** 空闲退出钩子：先结束进程记录，最后退出进程。 */
-  idleExit?: {
-    endProcessRecord(): void;
-    exit(code: number): void;
-  };
+  idleExit?: HttpIdleExitHooks;
   /** 覆盖 build-info.json 路径；默认读本进程同目录下那份。 */
   buildInfoFile?: string;
 }
@@ -155,9 +152,9 @@ function listenDaemon(
       // Keep a persistent handler: a post-listen server error must not become
       // an uncaught exception.
       const active = server;
-      active.on("error", (error) => {
-        if (opts.fatal) opts.fatal(error);
-        else opts.warn("HTTP server error: " + redactDiagnostic(error));
+      attachServerErrorHandler(active, {
+        ...(opts.fatal ? { fatal: opts.fatal } : {}),
+        warn: opts.warn,
       });
       const address = active.address();
       const port = typeof address === "object" && address ? address.port : opts.port;
@@ -203,9 +200,10 @@ export async function startDaemon(
     writeStderr("[warn] " + message);
   });
   // Design: buildLabel 启动时读一次定死，空闲检查重读同一个文件；进程跑的是旧代码，磁盘会换成新版。
-  const buildInfoFile = opts.buildInfoFile ?? mcpBuildInfoFile();
-  const buildInfo: BuildInfo | null = mcpBuildInfo(buildInfoFile);
-  const buildLabel = buildInfo ? buildId(buildInfo) : null;
+  const buildStamp = mcpBuildStamp(opts.buildInfoFile);
+  const buildInfoFile = buildStamp.file;
+  const buildInfo: BuildInfo | null = buildStamp.info;
+  const buildLabel = buildStamp.label;
   const idle = createHttpIdleControl({
     engine,
     env,
@@ -213,10 +211,7 @@ export async function startDaemon(
     executingBuildId: buildLabel,
     buildInfoFile,
   });
-  const idleExit = {
-    endProcessRecord: opts.idleExit?.endProcessRecord ?? (() => { /* no process record wired */ }),
-    exit: opts.idleExit?.exit ?? ((code: number) => process.exit(code)),
-  };
+  const idleExit = resolveHttpIdleExit(opts.idleExit);
   const active = resolveActiveDomain(env);
   const domain = active.name;
   const startedAt = new Date().toISOString();
@@ -310,10 +305,12 @@ export async function startDaemon(
     };
 
     const app = createHttpApp(engine, toolState, {
-      token: auth.token,
-      health: () => ({ ...health }),
-      activity: idle.activity,
-      onError: (error) => { warn("daemon request failed: " + redactDiagnostic(error)); },
+      daemon: {
+        token: auth.token,
+        health: () => ({ ...health }),
+        activity: idle.activity,
+        onError: (error) => { warn("daemon request failed: " + redactDiagnostic(error)); },
+      },
     });
     const listener = await listenDaemon(app, {
       port: opts.port,

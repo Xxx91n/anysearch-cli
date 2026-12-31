@@ -3,12 +3,11 @@
 import type { Server } from "node:http";
 import type { Express } from "express";
 import type { CompositionResult } from "@anysearch-cli/kernel";
-import { buildId } from "@anysearch-cli/store";
 import { createHttpApp } from "./http.js";
-import { createHttpIdleControl } from "./http-idle.js";
-import { closeHttpServer } from "./http-server.js";
-import { mcpBuildInfo, mcpBuildInfoFile } from "./mcp-process.js";
-import { redactDiagnostic, writeStderr } from "./stderr.js";
+import { createHttpIdleControl, resolveHttpIdleExit, type HttpIdleExitHooks } from "./http-idle.js";
+import { attachServerErrorHandler, closeHttpServer } from "./http-server.js";
+import { mcpBuildStamp } from "./mcp-process.js";
+import { writeStderr } from "./stderr.js";
 import type { McpToolState } from "./tool-state.js";
 
 export interface StartStandaloneHttpOptions {
@@ -18,10 +17,7 @@ export interface StartStandaloneHttpOptions {
   /** 监听后的服务器错误走和启动失败相同的退出路径。 */
   fatal?: (error: unknown) => void;
   /** 空闲退出钩子：先结束进程记录，最后退出进程。 */
-  idleExit?: {
-    endProcessRecord(): void;
-    exit(code: number): void;
-  };
+  idleExit?: HttpIdleExitHooks;
   /** 覆盖 build-info.json 路径；默认读本进程同目录下那份。 */
   buildInfoFile?: string;
 }
@@ -62,19 +58,20 @@ export async function startStandaloneHttp(
   const warn = opts.warn ?? ((message: string) => {
     writeStderr("[warn] " + message);
   });
-  const buildInfoFile = opts.buildInfoFile ?? mcpBuildInfoFile();
-  const buildInfo = mcpBuildInfo(buildInfoFile);
-  const buildLabel = buildInfo ? buildId(buildInfo) : null;
-  const idle = createHttpIdleControl({ engine, env, warn, executingBuildId: buildLabel, buildInfoFile });
-  const idleExit = {
-    endProcessRecord: opts.idleExit?.endProcessRecord ?? (() => { /* no process record wired */ }),
-    exit: opts.idleExit?.exit ?? ((code: number) => process.exit(code)),
-  };
-  const app = createHttpApp(engine, toolState, undefined, idle.activity);
+  const buildStamp = mcpBuildStamp(opts.buildInfoFile);
+  const idle = createHttpIdleControl({
+    engine,
+    env,
+    warn,
+    executingBuildId: buildStamp.label,
+    buildInfoFile: buildStamp.file,
+  });
+  const idleExit = resolveHttpIdleExit(opts.idleExit);
+  const app = createHttpApp(engine, toolState, { activity: idle.activity, env });
   const { server, port } = await listenStandalone(app, opts.port);
-  server.on("error", (error) => {
-    if (opts.fatal) opts.fatal(error);
-    else warn("HTTP server error: " + redactDiagnostic(error));
+  attachServerErrorHandler(server, {
+    ...(opts.fatal ? { fatal: opts.fatal } : {}),
+    warn,
   });
   let closed = false;
   const close = async (): Promise<void> => {

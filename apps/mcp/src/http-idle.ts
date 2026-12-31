@@ -13,9 +13,22 @@ import {
   waitForActiveZero,
   type IdleExitWatch,
 } from "./idle-exit.js";
-import { changedDiskBuildId, mcpBuildInfoFile } from "./mcp-process.js";
+import { changedDiskBuildId } from "./mcp-process.js";
 import { inFlightMcpTaskCount } from "./mcp-task.js";
 import { redactDiagnostic, writeStderr } from "./stderr.js";
+
+export interface HttpIdleExitHooks {
+  endProcessRecord(): void;
+  exit(code: number): void;
+}
+
+/** 默认钩子：没接进程记录就什么都不做，没接退出钩子就直接 process.exit。 */
+export function resolveHttpIdleExit(hooks?: HttpIdleExitHooks): HttpIdleExitHooks {
+  return {
+    endProcessRecord: hooks?.endProcessRecord ?? (() => { /* no process record wired */ }),
+    exit: hooks?.exit ?? ((code: number) => process.exit(code)),
+  };
+}
 
 export interface HttpIdleShutdownHooks {
   closeServer(): Promise<void>;
@@ -30,7 +43,7 @@ export interface HttpIdleShutdownHooks {
 export interface HttpIdleControl {
   readonly idleMs: number;
   readonly activity: HttpRequestActivity;
-  start(hooks: HttpIdleShutdownHooks): IdleExitWatch;
+  start(hooks: HttpIdleShutdownHooks): void;
   stop(): void;
 }
 
@@ -40,8 +53,8 @@ export interface HttpIdleOptions {
   warn?: (message: string) => void;
   /** 本进程启动时读到的 buildId；读不到就是 null。 */
   executingBuildId: string | null;
-  /** build-info.json 路径；默认读本进程同目录下那份。 */
-  buildInfoFile?: string;
+  /** build-info.json 路径；由调用方从 mcpBuildStamp() 传入。 */
+  buildInfoFile: string;
 }
 
 export function createHttpIdleControl(opts: HttpIdleOptions): HttpIdleControl {
@@ -49,7 +62,7 @@ export function createHttpIdleControl(opts: HttpIdleOptions): HttpIdleControl {
   const warn = opts.warn ?? ((message: string) => {
     writeStderr("[warn] " + message);
   });
-  const buildInfoFile = opts.buildInfoFile ?? mcpBuildInfoFile();
+  const buildInfoFile = opts.buildInfoFile;
   const idleMs = parseIdleMs(
     env.ANS_MCP_IDLE_MS,
     DEFAULT_MCP_IDLE_MS,
@@ -86,7 +99,7 @@ export function createHttpIdleControl(opts: HttpIdleOptions): HttpIdleControl {
   return {
     idleMs,
     activity,
-    start(hooks: HttpIdleShutdownHooks): IdleExitWatch {
+    start(hooks: HttpIdleShutdownHooks): void {
       const watch = startIdleExit({
         idleMs,
         activeCount,
@@ -114,7 +127,6 @@ export function createHttpIdleControl(opts: HttpIdleOptions): HttpIdleControl {
         },
       });
       idleWatch = watch;
-      return watch;
     },
     stop(): void {
       idleWatch?.stop();

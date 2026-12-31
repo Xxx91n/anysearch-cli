@@ -77,6 +77,15 @@ export interface DaemonHttpOptions {
   activity?: HttpRequestActivity;
 }
 
+export interface HttpAppOptions {
+  /** Daemon mode boundary; omit for standalone HTTP. */
+  daemon?: DaemonHttpOptions;
+  /** Standalone HTTP idle activity hook; daemon mode uses daemon.activity. */
+  activity?: HttpRequestActivity;
+  /** Standalone HTTP environment source for ANS_MCP_KEY; defaults to process.env. */
+  env?: NodeJS.ProcessEnv;
+}
+
 /**
  * Constant-time bearer comparison; a length mismatch never walks the token bytes.
  *
@@ -148,11 +157,11 @@ function installActivityTracking(
 export function createHttpApp(
   engine: CompositionResult,
   state: McpToolState = createMcpToolState(),
-  daemon?: DaemonHttpOptions,
-  activity?: HttpRequestActivity,
+  options: HttpAppOptions = {},
 ): Express {
   const app = express();
   const trackedRequests = new WeakMap<Response, TrackedRequest>();
+  const daemon = options.daemon;
 
   if (daemon) {
     app.disable("x-powered-by");
@@ -209,7 +218,7 @@ export function createHttpApp(
     // SECURITY: optional bearer token auth via ANS_MCP_KEY env var (CWE-306).
     // Auth runs before body parsing and activity counting: a rejected caller
     // never gets its body buffered and never keeps the idle timer alive.
-    const mcpKey = process.env.ANS_MCP_KEY;
+    const mcpKey = (options.env ?? process.env).ANS_MCP_KEY;
     if (mcpKey) {
       app.use((req, _res, next) => {
         const authorization = typeof req.headers.authorization === "string" ? req.headers.authorization : undefined;
@@ -220,7 +229,7 @@ export function createHttpApp(
         next();
       });
     }
-    if (activity) installActivityTracking(app, activity, trackedRequests);
+    if (options.activity) installActivityTracking(app, options.activity, trackedRequests);
     app.use(express.json());
   }
 

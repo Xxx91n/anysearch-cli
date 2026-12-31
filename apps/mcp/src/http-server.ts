@@ -1,5 +1,19 @@
 // 关闭 HTTP 监听并收掉空闲连接；空闲退出和共享 daemon 的 close() 共用。
 import type { Server } from "node:http";
+import { redactDiagnostic } from "./stderr.js";
+
+export interface HttpServerErrorHandlers {
+  /** Post-listen server errors take the same startup-failure exit path. */
+  fatal?: (error: unknown) => void;
+  warn(message: string): void;
+}
+
+export function attachServerErrorHandler(server: Server, handlers: HttpServerErrorHandlers): void {
+  server.on("error", (error) => {
+    if (handlers.fatal) handlers.fatal(error);
+    else handlers.warn("HTTP server error: " + redactDiagnostic(error));
+  });
+}
 
 export async function closeHttpServer(server: Server | undefined): Promise<void> {
   if (!server || !server.listening) return;

@@ -1,5 +1,7 @@
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
+// Design: HTTP MCP 默认 30 分钟空闲退出 — Phase 2c 在桥和 dsh 都能重拉/重连后统一开启，
+// 避免默认 0 让空闲进程长期占着内存；显式 ANS_MCP_IDLE_MS（含 0）优先，stdio 不启用。
 /** HTTP MCP 服务默认空闲 30 分钟后退出；stdio 不启用。 */
 export const DEFAULT_MCP_IDLE_MS = 1_800_000;
 
