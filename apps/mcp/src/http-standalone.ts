@@ -63,8 +63,7 @@ export async function startStandaloneHttp(
     engine,
     env,
     warn,
-    executingBuildId: buildStamp.label,
-    buildInfoFile: buildStamp.file,
+    buildStamp,
   });
   const idleExit = resolveHttpIdleExit(opts.idleExit);
   const app = createHttpApp(engine, toolState, { activity: idle.activity, env });

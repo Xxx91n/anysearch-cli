@@ -13,7 +13,7 @@ import {
   waitForActiveZero,
   type IdleExitWatch,
 } from "./idle-exit.js";
-import { changedDiskBuildId } from "./mcp-process.js";
+import { changedDiskBuildId, type McpBuildStamp } from "./mcp-process.js";
 import { inFlightMcpTaskCount } from "./mcp-task.js";
 import { redactDiagnostic, writeStderr } from "./stderr.js";
 
@@ -51,10 +51,8 @@ export interface HttpIdleOptions {
   engine: CompositionResult;
   env?: NodeJS.ProcessEnv;
   warn?: (message: string) => void;
-  /** 本进程启动时读到的 buildId；读不到就是 null。 */
-  executingBuildId: string | null;
-  /** build-info.json 路径；由调用方从 mcpBuildStamp() 传入。 */
-  buildInfoFile: string;
+  /** 本进程启动时读到的 build-info.json 路径和 buildId。 */
+  buildStamp: McpBuildStamp;
 }
 
 export function createHttpIdleControl(opts: HttpIdleOptions): HttpIdleControl {
@@ -62,7 +60,6 @@ export function createHttpIdleControl(opts: HttpIdleOptions): HttpIdleControl {
   const warn = opts.warn ?? ((message: string) => {
     writeStderr("[warn] " + message);
   });
-  const buildInfoFile = opts.buildInfoFile;
   const idleMs = parseIdleMs(
     env.ANS_MCP_IDLE_MS,
     DEFAULT_MCP_IDLE_MS,
@@ -105,7 +102,7 @@ export function createHttpIdleControl(opts: HttpIdleOptions): HttpIdleControl {
         activeCount,
         lateSettlementPending: () => pendingLateSettlements() > 0,
         upgradePaused,
-        changedBuildId: () => changedDiskBuildId(opts.executingBuildId, buildInfoFile),
+        changedBuildId: () => changedDiskBuildId(opts.buildStamp.buildId, opts.buildStamp.file),
         onError: (error) => { warn("idle exit failed: " + redactDiagnostic(error)); },
         shutdown: async () => {
           await runIdleShutdown({

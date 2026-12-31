@@ -137,8 +137,7 @@ test("createHttpIdleControl defaults to 30 minutes and honors explicit ANS_MCP_I
       engine: createMockEngine() as never,
       env: { ...base, ...extra },
       warn: () => {},
-      executingBuildId: null,
-      buildInfoFile,
+      buildStamp: { file: buildInfoFile, info: null, buildId: null },
     });
   assert.equal(control().idleMs, 1_800_000);
   assert.equal(control({ ANS_MCP_IDLE_MS: "0" }).idleMs, 0, "0 disables");

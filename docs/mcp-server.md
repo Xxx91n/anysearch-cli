@@ -66,9 +66,9 @@ different selection needs a new process (see below).
   never enables idle exit. In-flight `/mcp` requests, in-process MCP tasks and
   pending memory writes count as activity; `/health` does not reset the
   countdown. Standalone keeps the current cwd, its optional `ANS_MCP_KEY`
-  check and anonymous `/health`, and has no discovery file, singleton lock or
-  install-token daemon auth; it registers one `entry=mcp` process row that is
-  ended on exit.
+  check (every HTTP request, `/health` included, when set), and has no
+  discovery file, singleton lock or install-token daemon auth; it registers
+  one `entry=mcp` process row that is ended on exit.
 - The server identity is name `anysearch`, and the version is the MCP
   package version.
 
@@ -76,10 +76,9 @@ different selection needs a new process (see below).
 
 `--daemon` (or `ans mcp --daemon`) starts one shared HTTP daemon for the
 resolution of the Active Domain. It implies `--transport http`, binds
-`127.0.0.1` only, and exits on its own after `ANS_MCP_IDLE_MS` of inactivity
-(both HTTP modes default to 30 minutes, `1800000` ms; an explicit
-`ANS_MCP_IDLE_MS`, including `0`, wins; stdio never enables idle exit) or when
-its process is stopped.
+`127.0.0.1` only, and exits on its own after 30 minutes of inactivity by
+default (`ANS_MCP_IDLE_MS` overrides the window, including `0` to disable;
+stdio never enables idle exit) or when its process is stopped.
 
 - **Discovery** — the daemon writes `~/.ans/mcp/<domain>.json` with
   `{ version: 1, url, pid, startedAt, buildId, domain, host, instanceId }`

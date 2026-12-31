@@ -48,14 +48,14 @@ export function mcpBuildInfo(file: string = mcpBuildInfoFile()): BuildInfo | nul
 export interface McpBuildStamp {
   file: string;
   info: BuildInfo | null;
-  label: string | null;
+  buildId: string | null;
 }
 
 /** 启动时读一次本进程的 build-info.json，返回路径、内容和 buildId。 */
 export function mcpBuildStamp(file?: string): McpBuildStamp {
   const filePath = file ?? mcpBuildInfoFile();
   const info = mcpBuildInfo(filePath);
-  return { file: filePath, info, label: info ? buildId(info) : null };
+  return { file: filePath, info, buildId: info ? buildId(info) : null };
 }
 
 /** 读不到本进程或磁盘的戳就返回 null；只有两份都读得出且不同才返回磁盘上的新 id。 */

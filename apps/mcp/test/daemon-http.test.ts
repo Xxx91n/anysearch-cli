@@ -356,12 +356,12 @@ test("daemon activity counts only authorized POST /mcp until the handler release
     daemon: {
       token: TOKEN,
       health: () => health,
-      activity: {
-        begin: () => {
-          begins += 1;
-          let done = false;
-          return () => { if (!done) { done = true; ends += 1; } };
-        },
+    },
+    activity: {
+      begin: () => {
+        begins += 1;
+        let done = false;
+        return () => { if (!done) { done = true; ends += 1; } };
       },
     },
   });

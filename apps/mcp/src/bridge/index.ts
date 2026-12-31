@@ -178,7 +178,7 @@ function loaderArgs(): string[] {
   return kept;
 }
 
-function spawnDaemon(env: NodeJS.ProcessEnv, warn: (line: string) => void): SpawnedDaemon {
+function spawnDaemon(env: NodeJS.ProcessEnv): SpawnedDaemon {
   let pid: number | undefined;
   let spawnError: string | null = null;
   let exit: { code: number | null; signal: NodeJS.Signals | null } | null = null;
@@ -193,8 +193,8 @@ function spawnDaemon(env: NodeJS.ProcessEnv, warn: (line: string) => void): Spaw
     } catch {
       // The daemon reports its own neutral-dir failure; still try once from here.
     }
-    // daemon 自身默认 30 分钟空闲退出；显式 ANS_MCP_IDLE_MS 在桥这边先校验并告警。
-    const childEnv = bridgeDaemonEnv(env, warn);
+    // daemon 自身默认 30 分钟空闲退出；显式 ANS_MCP_IDLE_MS 已在 runBridge 启动时统一校验并告警。
+    const childEnv = { ...env };
     // The daemon starts in the neutral cwd, so relative path env is anchored to
     // the bridge's cwd (the caller's workspace) before spawning.
     anchorDaemonPathEnv(childEnv, process.cwd());
@@ -308,7 +308,7 @@ async function openConnection(
       "; retry in " + Math.max(1, Math.ceil(permit.waitMs)) + "ms",
     );
   }
-  const spawned = spawnDaemon(env, warn);
+  const spawned = spawnDaemon(env);
   const failIfSpawnError = (): void => {
     const spawnFailure = spawned.spawnError();
     if (spawnFailure) {
@@ -378,6 +378,8 @@ export async function runBridge(): Promise<void> {
   const warn = (line: string): void => {
     process.stderr.write("[ans-mcp bridge] " + singleLine(line) + "\n");
   };
+  // 启动时校验一次显式 ANS_MCP_IDLE_MS，避免每次拉起 daemon 都重复告警。
+  const daemonEnv = bridgeDaemonEnv(env, warn);
   // The bridge speaks for the host project: resolve the root from this
   // process's cwd and send it as x-ans-project; the daemon runs elsewhere.
   const projectRoot = resolveProjectContext(process.cwd(), env).root;
@@ -462,7 +464,7 @@ export async function runBridge(): Promise<void> {
   async function ensureConnection(): Promise<BridgeConnection> {
     if (connection) return connection;
     if (!connecting) {
-      connecting = openConnection(env, warn, backoffFor).then(
+      connecting = openConnection(daemonEnv, warn, backoffFor).then(
         (conn) => {
           connecting = null;
           // A warm-up that lands after stdin closed must not stay cached.

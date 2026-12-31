@@ -74,13 +74,12 @@ export interface DaemonHttpOptions {
   health: () => unknown;
   /** Receives unexpected request errors; the caller logs them with redaction. */
   onError?: (error: unknown) => void;
-  activity?: HttpRequestActivity;
 }
 
 export interface HttpAppOptions {
   /** Daemon mode boundary; omit for standalone HTTP. */
   daemon?: DaemonHttpOptions;
-  /** Standalone HTTP idle activity hook; daemon mode uses daemon.activity. */
+  /** Idle activity hook; counts authorized POST /mcp before body parsing. */
   activity?: HttpRequestActivity;
   /** Standalone HTTP environment source for ANS_MCP_KEY; defaults to process.env. */
   env?: NodeJS.ProcessEnv;
@@ -165,7 +164,6 @@ export function createHttpApp(
 
   if (daemon) {
     app.disable("x-powered-by");
-    const daemonActivity = daemon.activity;
     // Design: Host/Origin runs before auth (403-before-401) — a cross-site
     // caller never learns whether a token would pass. CORS reflects a loopback
     // Origin only, never "*"; OPTIONS answers before auth so a browser
@@ -200,7 +198,7 @@ export function createHttpApp(
     });
     // 鉴权通过的 POST /mcp 在解析 body 前就算活动，直到 handler finally 结束。
     // 403/401 到不了这里，拿错 token 轮询不会拖住 daemon。
-    if (daemonActivity) installActivityTracking(app, daemonActivity, trackedRequests);
+    if (options.activity) installActivityTracking(app, options.activity, trackedRequests);
     // Reject non-JSON bodies before parsing and only route JSON media types
     // through the 1 MiB parser.
     app.use((req, res, next) => {

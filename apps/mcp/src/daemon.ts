@@ -201,15 +201,13 @@ export async function startDaemon(
   });
   // Design: buildLabel 启动时读一次定死，空闲检查重读同一个文件；进程跑的是旧代码，磁盘会换成新版。
   const buildStamp = mcpBuildStamp(opts.buildInfoFile);
-  const buildInfoFile = buildStamp.file;
   const buildInfo: BuildInfo | null = buildStamp.info;
-  const buildLabel = buildStamp.label;
+  const buildLabel = buildStamp.buildId;
   const idle = createHttpIdleControl({
     engine,
     env,
     warn,
-    executingBuildId: buildLabel,
-    buildInfoFile,
+    buildStamp,
   });
   const idleExit = resolveHttpIdleExit(opts.idleExit);
   const active = resolveActiveDomain(env);
@@ -308,9 +306,9 @@ export async function startDaemon(
       daemon: {
         token: auth.token,
         health: () => ({ ...health }),
-        activity: idle.activity,
         onError: (error) => { warn("daemon request failed: " + redactDiagnostic(error)); },
       },
+      activity: idle.activity,
     });
     const listener = await listenDaemon(app, {
       port: opts.port,
