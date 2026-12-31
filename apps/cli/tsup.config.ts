@@ -77,9 +77,9 @@ export default defineConfig([
     clean: true,
     dts: false,
     noExternal: cli.noExternal,
-    // #1130: HTTP-only dependencies stay external explicitly instead of relying
-    // on skipNodeModulesBundle's implicit behavior; the built MCP entry loads
-    // them only from the lazy HTTP chunk.
+    // Design: list the HTTP-only dependencies as explicit externals (#1130) —
+    // skipNodeModulesBundle's implicit externalization is not a contract, and
+    // the built MCP entry loads them only from the lazy HTTP chunk.
     external: [...cliExternal, "express", "@modelcontextprotocol/node", "@modelcontextprotocol/server", "zod"],
   },
   {

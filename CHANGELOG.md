@@ -37,7 +37,7 @@
 
 ### Removed
 
-- **`@anysearch-cli/mcp` 的过期 `./server` 导出**：入口改成按模式动态加载的 dispatcher 后，`./server` 还指向 `dist/index.js` 已不是 server 模块，直接删掉；同步 `entry-targets` 测试。
+- **`@anysearch-cli/mcp` 的过期 `./server` 导出（破坏性变更）**：入口改成按模式动态加载的 dispatcher 后，`./server` 还指向 `dist/index.js` 已不是 server 模块，直接删掉；同步 `entry-targets` 测试。
 - **#323 旧目录/旧路径兼容**：`ans-layout.ts` 的启动搬迁、`ans-paths.ts` 和 `scripts/ans-home.mjs` 的旧目录读回退、`<project>/domains/` 读回退全部删掉；`~/.ans/.layout.json` 不再写也不再读。
 
 ### Known limits

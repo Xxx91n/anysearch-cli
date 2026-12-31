@@ -26,8 +26,9 @@ export const DIST_DIRS = ["apps/mcp/dist", "apps/cli/mcp/dist"];
 
 const HTTP_ONLY_PACKAGES = new Set(["express", "@modelcontextprotocol/node"]);
 const STDIO_IMPORT = "@modelcontextprotocol/server/stdio";
-// The bridge's stderr prefix (asserted by apps/mcp/test/bridge.test.ts) is the
-// one stable string only the bridge chunk carries; esbuild names chunks by hash.
+// Design: find the bridge chunk by its stderr prefix "[ans-mcp bridge]" —
+// esbuild names chunks by hash, and the prefix is the one stable string only
+// the bridge chunk carries (asserted by apps/mcp/test/bridge.test.ts).
 const BRIDGE_MARKER = "[ans-mcp bridge]";
 const BUILTINS = new Set(builtinModules.map((name) => name.replace(/^node:/, "")));
 const REGEX_KEYWORDS = new Set([
@@ -366,9 +367,12 @@ function checkDistDir(root, relDir, violations) {
   }
 
   const dynamicTargets = [...(edges.get(indexAbs)?.dynamicFiles ?? [])];
+  const dynamicTargetClosures = new Map();
   const reachableFromDynamic = new Set();
   for (const target of dynamicTargets) {
-    for (const abs of staticClosure([target], edges)) reachableFromDynamic.add(abs);
+    const closure = staticClosure([target], edges);
+    dynamicTargetClosures.set(target, closure);
+    for (const abs of closure) reachableFromDynamic.add(abs);
   }
 
   const httpFiles = files.filter((file) =>
@@ -385,6 +389,16 @@ function checkDistDir(root, relDir, violations) {
       violations.push(relDir + ": HTTP chunk " + file.rel + " is not reachable from an index.js dynamic import");
     }
   }
+  if (httpFiles.length > 0) {
+    const httpTargets = dynamicTargets.filter((target) =>
+      httpFiles.some((file) => dynamicTargetClosures.get(target).has(file.abs)));
+    if (httpTargets.length !== 1) {
+      violations.push(
+        relDir + ": expected exactly one index.js dynamic import target to reach the HTTP chunk, found " +
+        httpTargets.length,
+      );
+    }
+  }
 
   const stdioRoots = files.filter((file) => edges.get(file.abs)?.staticBare.has(STDIO_IMPORT));
   summary.stdio = stdioRoots.map((file) => file.rel);
@@ -393,6 +407,9 @@ function checkDistDir(root, relDir, violations) {
   }
   const stdioClosure = new Set();
   for (const root of stdioRoots) {
+    if (indexStatic.has(root.abs)) {
+      violations.push(relDir + ": stdio chunk " + root.rel + " is in index.js's static graph");
+    }
     if (!reachableFromDynamic.has(root.abs)) {
       violations.push(relDir + ": stdio chunk " + root.rel + " is not reachable from an index.js dynamic import");
     }
@@ -416,6 +433,9 @@ function checkDistDir(root, relDir, violations) {
   }
   const bridgeClosure = new Set();
   for (const root of bridgeRoots) {
+    if (indexStatic.has(root.abs)) {
+      violations.push(relDir + ": bridge chunk " + root.rel + " is in index.js's static graph");
+    }
     if (!reachableFromDynamic.has(root.abs)) {
       violations.push(relDir + ": bridge chunk " + root.rel + " is not reachable from an index.js dynamic import");
     }

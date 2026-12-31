@@ -3,7 +3,7 @@
 // point is that a source-only export never turns into a false red, while every
 // shipped entry (including bin) does turn into a checked path.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { entryTargetsOf, targetProblem } from "../entry-targets.mjs";
 
@@ -32,11 +32,16 @@ test("duplicate export targets are collected once", () => {
 test("the real mcp manifest has no stale ./server pointer to the dispatcher entry", () => {
   const pkg = JSON.parse(readFileSync(new URL("../../apps/mcp/package.json", import.meta.url), "utf8"));
   assert.equal(pkg.exports["."], "./dist/index.js");
-  assert.notEqual(
-    pkg.exports["./server"],
-    "./dist/index.js",
-    "./server must name a real server module or be removed",
-  );
+  const serverTarget = pkg.exports["./server"];
+  if (serverTarget !== undefined) {
+    assert.notEqual(serverTarget, "./dist/index.js", "./server must name a real server module or be removed");
+    assert.match(serverTarget, /^\.\/dist\/.+\.js$/);
+    const source = new URL(
+      "../../apps/mcp/src/" + serverTarget.slice("./dist/".length).replace(/\.js$/, ".ts"),
+      import.meta.url,
+    );
+    assert.ok(existsSync(source), "./server target has no matching source module: " + serverTarget);
+  }
 });
 
 test("plugin shape: nested dist defaults collected, src type pointers skipped", () => {

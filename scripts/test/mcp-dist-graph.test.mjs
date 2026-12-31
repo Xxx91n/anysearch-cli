@@ -156,6 +156,46 @@ test("the HTTP chunk must be lazy, not in index.js's static graph", (t) => {
   assert.match(result.violations.join("\n"), /HTTP chunk chunk-http\.js is in index\.js's static graph/);
 });
 
+test("stdio and bridge chunks must load lazily, not from index.js's static graph", (t) => {
+  for (const chunk of ["chunk-stdio.js", "chunk-bridge.js"]) {
+    const root = makeRepo(t, {
+      files: {
+        "index.js": [
+          "import \"./" + chunk + "\";",
+          "export const loadStdio = () => import(\"./chunk-stdio.js\");",
+          "export const loadHttp = () => import(\"./chunk-http.js\");",
+          "export const loadBridge = () => import(\"./chunk-bridge.js\");",
+        ].join("\n"),
+      },
+    });
+    const result = checkMcpDistGraph(root);
+    const label = chunk === "chunk-stdio.js" ? "stdio" : "bridge";
+    assert.match(
+      result.violations.join("\n"),
+      new RegExp(label + " chunk " + chunk.replace(".", "\\.") + " is in index\\.js's static graph"),
+    );
+  }
+});
+
+test("only the HTTP mode chunk may reach the HTTP-only dependencies", (t) => {
+  const root = makeRepo(t, {
+    files: {
+      "index.js": [
+        "export const loadStatus = () => import(\"./chunk-status.js\");",
+        "export const loadStdio = () => import(\"./chunk-stdio.js\");",
+        "export const loadHttp = () => import(\"./chunk-http.js\");",
+        "export const loadBridge = () => import(\"./chunk-bridge.js\");",
+      ].join("\n"),
+      "chunk-status.js": "import \"./chunk-http.js\";\nexport const runMcpStatus = () => 0;\n",
+    },
+  });
+  const result = checkMcpDistGraph(root);
+  assert.match(
+    result.violations.join("\n"),
+    /expected exactly one index\.js dynamic import target to reach the HTTP chunk, found 2/,
+  );
+});
+
 test("an orphan HTTP chunk not loaded by any dynamic import is rejected", (t) => {
   const root = makeRepo(t, {
     files: {
