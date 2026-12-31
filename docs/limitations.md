@@ -22,22 +22,20 @@
   - Hook recall preheat and `/index` writes become fail-open no-ops.
   - Antigravity hooks always emit `allow` (fail-open).
 - **Same-OS-user trust boundary for the shared MCP daemon, bridge, and plugin server** —
-  the shared MCP daemon (`ans-mcp --transport http --daemon`), the thin stdio
-  bridge (`ans-mcp --bridge`), and the resident plugin server
-  (`ans-plugin-server`) share one installation token (`~/.ans/server-token`)
-  and one local store (`~/.ans/ans.db`). Processes running under the same OS
-  account are inside the trusted boundary. Binding `127.0.0.1` does not
-  isolate other local OS accounts on the same machine; other accounts are
-  blocked only by best-effort file permissions and the bearer token.
-  `x-ans-project` selects a workspace for `recall_memory` and is not
-  authorization; `[recall].projects` is a cross-project read allowlist, not
-  principal isolation; and a shared bearer token only blocks unauthenticated
-  callers. Multi-principal deployments require separate stores and separate
-  daemons/tokens, or OS/network isolation. `ANS_MCP_URL` is explicit operator
-  input and is not restricted to loopback: pointing a client at a remote
-  endpoint sends its bearer token there (the dsh plugin requires `https://`
-  plus an explicit `ANS_MCP_KEY` or `ANS_SERVER_TOKEN` for non-loopback URLs
-  and never sends `~/.ans/server-token` off-machine).
+  the shared MCP daemon, thin stdio bridge, and resident plugin server share
+  one installation token (`~/.ans/server-token`) and one store (`~/.ans/ans.db`),
+  so processes under the same OS account form the trusted boundary. Binding
+  `127.0.0.1` does not isolate other local OS accounts (only best-effort file
+  permissions and the bearer token stand between them), `x-ans-project` is
+  workspace selection rather than authorization, `[recall].projects` is not
+  principal isolation, and a shared bearer does not separate principals;
+  multi-principal setups need separate stores/daemons/tokens or OS/network
+  isolation. `ANS_MCP_URL` is explicit operator input and is not restricted to
+  loopback (pointing a client at a remote endpoint sends its bearer token
+  there; the dsh plugin requires `https://` plus an explicit `ANS_MCP_KEY` or
+  `ANS_SERVER_TOKEN` for non-loopback URLs and never sends
+  `~/.ans/server-token` off-machine). Full HTTP daemon boundary details live
+  in [mcp-server.md](mcp-server.md#shared-daemon---daemon).
 - **Hook templates on ≤0.0.3 point at library files** — `configs/*/hooks.json`
   Pre/PostToolUse entries reference `dist/hooks/{preheat,distill}.cjs`
   (decision libraries with no stdin main) instead of `adapters/<host>.cjs`.

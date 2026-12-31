@@ -104,7 +104,7 @@ Capy's UI imposes constraints that keep v1 on the per-jam thin stdio bridge:
   Windows port-ownership checks are weak, and `mcp_call` does not respawn a
   dead shared child automatically. A controlled two-jam experiment (fixed
   port `http://127.0.0.1:3011/mcp`, explicit fixed `cwd`) is deferred to
-  manual Phase 2c acceptance and is **not yet verified**. Keep the per-jam
+  manual multi-jam acceptance and is **not yet verified**. Keep the per-jam
   thin stdio bridge + shared daemon layout unless a future controlled test
   proves shared child reliable.
 

@@ -182,11 +182,13 @@ or `--port` (exit 2).
   project). It tracks the negotiated `MCP-Protocol-Version` (downgrading
   `2026-07-28` to `2025-11-25`) on non-initialize requests, and translates
   `notifications/cancelled` into aborting the matching in-flight HTTP fetch.
-- **Exit and reconnect** — on stdin EOF or signal, the bridge drains and
-  exits without killing the daemon. If the daemon crashes or idle-exits,
-  every pending request fails with an explicit JSON-RPC error and is never
-  replayed automatically; the next request re-reads discovery and spawns a
-  fresh daemon.
+- **Exit and reconnect** — on stdin EOF, the bridge waits for in-flight
+  work and stdout writes to drain and exits without killing the daemon. On
+  `SIGINT` / `SIGTERM`, it flushes buffered stdout (up to 5 s) and exits
+  immediately without waiting for in-flight requests or killing the daemon.
+  If the daemon crashes or idle-exits, every pending request fails with an
+  explicit JSON-RPC error and is never replayed automatically; the next
+  request re-reads discovery and spawns a fresh daemon.
 
 The engine lives for the whole process. DB handles open once, and the
 current domain's provider set and `sources.weights` are fixed when the engine is
@@ -1099,6 +1101,24 @@ listener. The LLM trio configures `ans_chat` and the next-question call in
 `research_web`. stdio has no transport-level auth; it runs as the process that
 spawned it.
 
+Daemon vs. standalone HTTP boundary summary (full details in
+[Shared daemon (`--daemon`)](#shared-daemon---daemon)):
+
+- **Daemon auth**: always requires `Authorization: Bearer` on `/health` and
+  `/mcp` (`ANS_MCP_KEY > ANS_SERVER_TOKEN > ~/.ans/server-token`, constant-time
+  comparison); standalone keeps optional `ANS_MCP_KEY` and anonymous `/health`
+  when unset.
+- **Daemon HTTP boundary**: loopback-only `Host` and `Origin` (403 before 401),
+  loopback-only CORS reflection (`OPTIONS` 204 before auth), 1 MiB JSON body
+  cap (413/400 JSON, redacted 500).
+- **Same-OS-user trust boundary**: the daemon, bridge, and resident plugin
+  server share one installation token and one store; `127.0.0.1` does not
+  isolate other local OS accounts, `x-ans-project` is workspace selection (not
+  authorization), and `[recall].projects` is not principal isolation.
+  `ANS_MCP_URL` is explicit operator input (not restricted to loopback;
+  pointing at a remote host sends its bearer token there). See also
+  [limitations.md](limitations.md).
+
 ## Upstream provider transport matrix
 
 Two axes are easy to mix up: the **MCP server transport** (stdio or
@@ -1178,9 +1198,9 @@ provider or LLM keys.
 |---------|----------------|
 | `pnpm -C apps/mcp check` | TypeScript typecheck of the server source (`src/**/*.ts`). The test files run through `tsx` and are not part of this `tsc` pass. |
 | `pnpm -C apps/mcp test` | Source-level suites: tool registration/schemas, abstain, failure semantics, protocol-version negotiation, cancellation (search + `ans_chat`), shared LLM cache, client attribution, provider diagnostics, research depth, `recall_memory` plugin-server fallback degradation, shared daemon lifecycle/security/idle exit, thin stdio bridge forwarding/backoff, and `ans mcp status`. |
-| `pnpm --filter @anysearch-cli/mcp build` then `node scripts/mcp-dist-graph.mjs` | Checks the built `apps/mcp/dist` (and `apps/cli/mcp/dist` when CLI is built) static and dynamic import graphs: `index.js` static imports stay Node-builtins-only for `--help`, stdio/bridge chunks never pull `express` or `@modelcontextprotocol/node`, the HTTP chunk stays isolated and lazy-loaded, and every chunk lives beside `index.js`. |
+| `pnpm -r build` (or building both `@anysearch-cli/mcp` and `@anysearch-cli/cli`) then `node scripts/mcp-dist-graph.mjs` | Checks both built `apps/mcp/dist` and `apps/cli/mcp/dist` static and dynamic import graphs (both directories are required): `index.js` static imports stay Node-builtins-only for `--help`, stdio/bridge chunks never pull `express` or `@modelcontextprotocol/node`, the HTTP chunk stays isolated and lazy-loaded, and every chunk lives beside `index.js`. |
 | `pnpm --filter @anysearch-cli/mcp build` then `node scripts/mcp-smoke.mjs` | The **built** `dist/index.js`, on both transports: stdio and stateless-HTTP `initialize`, `tools/list` with all five tools and their type descriptions, and protocol-version negotiation (`2026-07-28` → `2025-11-25`, legacy echo). No provider or LLM keys are required because it never calls a tool. Unset `ANS_MCP_KEY` first: the smoke's `/health` probe sends no auth header and would time out. CI runs `--help` separately before this script. |
-| `node scripts/ship-gate.mjs` | The release gate: workspace check/test/build, pack + install verification, `mcp-dist-graph` on the packaged MCP dist, a real stdio `initialize`, the packaged CLI/MCP observation round-trip, stdout purity (with bridge stdout framing checked separately), and boot with a scrubbed environment and no provider backend (the boot still succeeds when providers fail). |
+| `node scripts/ship-gate.mjs` | The release gate: workspace check/test/build, pack + install verification, `mcp-dist-graph` on workspace `apps/mcp/dist` and `apps/cli/mcp/dist`, a real stdio `initialize`, the packaged CLI/MCP observation round-trip, stdout purity (with bridge stdout framing checked separately), and boot with a scrubbed environment and no provider backend (the boot still succeeds when providers fail). |
 | `pnpm check` / `pnpm test` (root scripts; `pnpm -r check` / `pnpm -r test` also work) | Whole-workspace typecheck / test. Before any non-docs merge, rebase onto current `origin/main`, pass `pnpm gate` locally, and verify CI `check-build` is green (see [agents/gate-rules.md](agents/gate-rules.md)). |
 | conformance heartbeat (`.github/workflows/conformance.yml`) | Scheduled `@modelcontextprotocol/conformance` run against the HTTP transport. It targets stable `2025-11-25`, expects no known failures, and is **non-blocking by design** (spec drift is surfaced, not gated). |
 | `ans-mcp --help` (or `ans mcp --help`); `ans mcp status`; `curl 127.0.0.1:3001/health`; `curl -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -X POST 127.0.0.1:3001/mcp -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'` | Manual liveness and read-only daemon status. The POST needs both content types in `Accept`, or the locked SDK returns 406. In `--daemon` mode (or standalone with `ANS_MCP_KEY` set), every request including `/health` requires `Authorization: Bearer <token>`; a missing or wrong token returns 401. |
