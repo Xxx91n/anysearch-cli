@@ -67,6 +67,7 @@ async function main(): Promise<void> {
       const text = s.out.join("");
       check("1: status names the open task kind", text.includes("cli.chat"));
       check("1: status names the process this host is unsure about separately", /入口进程/.test(text));
+      check("1: status reminds that an alive PID may be recycled", /PID.*复用/.test(text), text);
       const row = registry.taskById(openTask.taskId)!;
       check("1: status wrote no end to the open task", row.endedAt === null);
       check("1: status left admission open", registry.gateState() === null);

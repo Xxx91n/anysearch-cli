@@ -324,7 +324,9 @@ type LiveProcess = ProcessView & { ownerState: "alive" | "unknown" };
 const isLive = (p: ProcessView): p is LiveProcess => p.ownerState !== "dead";
 
 function describeProcess(p: LiveProcess): string {
-  const state = p.ownerState === "alive" ? "还在" : "别的机器，确认不了";
+  const state = p.ownerState === "alive"
+    ? "还在（PID 可能被系统复用，核对启动时间）"
+    : "别的机器，确认不了";
   return p.entry + " pid " + p.pid + "（" + p.ownerHost + "，" + state + "，跑的是 " +
     (p.build ?? "没记是哪一版") + "，起于 " + p.startedAt + "）";
 }
