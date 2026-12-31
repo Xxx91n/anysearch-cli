@@ -384,6 +384,9 @@ function checkDistDir(root, relDir, violations) {
     dynamicTargetClosures.set(target, closure);
     for (const abs of closure) reachableFromDynamic.add(abs);
   }
+  // Only the entry and the mode chunks it dynamically imports are checked:
+  // shared chunks carry store/embedding code whose runtime loader legitimately
+  // uses a computed import(pathToFileURL(...)).
   for (const file of [indexInfo, ...dynamicTargets.map((abs) => byAbs.get(abs))]) {
     if (file && file.imports.dynamicNonLiteral > 0) {
       violations.push(relDir + ": " + file.rel + " has a non-literal dynamic import; the entry uses static string specifiers only");
@@ -494,6 +497,17 @@ export function checkMcpDistGraph(root) {
   return { violations, dists };
 }
 
+/**
+ * One-line summary shared by the CLI and ship-gate.
+ * @param {Array<{dir: string, files: string[], http: string[]}>} dists
+ * @returns {string}
+ */
+export function formatMcpDistSummary(dists) {
+  return dists
+    .map((dist) => dist.dir + " (" + dist.files.length + " files, HTTP: " + dist.http.join(", ") + ")")
+    .join("; ");
+}
+
 function main() {
   const result = checkMcpDistGraph(ROOT);
   if (result.violations.length > 0) {
@@ -502,10 +516,7 @@ function main() {
     }
     return 1;
   }
-  const summary = result.dists
-    .map((dist) => dist.dir + " (" + dist.files.length + " files, HTTP: " + dist.http.join(", ") + ")")
-    .join("; ");
-  process.stdout.write("MCP dist graph ok: " + summary + "\n");
+  process.stdout.write("MCP dist graph ok: " + formatMcpDistSummary(result.dists) + "\n");
   return 0;
 }
 

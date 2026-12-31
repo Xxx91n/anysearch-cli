@@ -269,10 +269,11 @@ test("unresolved, escaping and non-adjacent chunk imports are rejected", (t) => 
 
   const escaping = makeRepo(t, {
     files: {
-      "index.js": "import \"./../outside.js\";\n",
+      "index.js": "import \"../../../outside.js\";\n",
     },
   });
-  assert.match(checkMcpDistGraph(escaping).violations.join("\n"), /escapes the dist directory|does not resolve/);
+  writeFileSync(join(escaping, "outside.js"), "export const x = 1;\n", "utf8");
+  assert.match(checkMcpDistGraph(escaping).violations.join("\n"), /static import "\.\.\/\.\.\/\.\.\/outside\.js" escapes the dist directory/);
 
   const nested = makeRepo(t, {
     files: {

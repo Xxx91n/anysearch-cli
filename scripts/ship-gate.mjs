@@ -11,7 +11,7 @@
 // 2. domain schema validation
 // 3. turbo check / test / build (fails fast)
 // 4. pnpm pack into a temp dir
-// 4b. built MCP dist import graph — HTTP-only deps stay in the lazy HTTP chunk (#1130)
+// 4a. built MCP dist import graph — HTTP-only deps stay in the lazy HTTP chunk (#1130)
 // 5. Install produced tarballs into a fresh tmp prefix and verify the `ans`
 // bin lands on disk (napi-rs style "release verify install" pattern).
 // 6. T0 smoke probe
@@ -43,7 +43,7 @@ import { discoverAllLocalActions, classifyLocalUsesRef, resolveYaml } from "./ch
 // keyword regex literals but not every JS edge.
 import { stripComments } from "./strip-comments.mjs";
 import { checkBridgeStdoutTree } from "./bridge-stdout-check.mjs";
-import { checkMcpDistGraph } from "./mcp-dist-graph.mjs";
+import { checkMcpDistGraph, formatMcpDistSummary } from "./mcp-dist-graph.mjs";
 import { isWithinRoot } from "./repo-path.mjs";
 import { dshPlaneMissing } from "./dsh-plane-anchors.mjs";
 import { LANES } from "./ci-changes.mjs";
@@ -1307,18 +1307,15 @@ async function stepPack(tmpDir) {
 }
 
 // ---------------------------------------------------------------------------
-// Step 4b — built MCP dist import graph (#1130)
+// Step 4a — built MCP dist import graph (#1130)
 // ---------------------------------------------------------------------------
 function stepMcpDistGraph() {
-  report("info", "step 4b: MCP dist import graph (HTTP-only deps stay lazy)");
+  report("info", "step 4a: MCP dist import graph (HTTP-only deps stay lazy)");
   const result = checkMcpDistGraph(ROOT);
   if (result.violations.length > 0) {
     fail("MCP dist import graph:\n  - " + result.violations.join("\n  - "));
   }
-  const summary = result.dists
-    .map((dist) => `${dist.dir} (${dist.files.length} files, HTTP: ${dist.http.join(", ")})`)
-    .join("; ");
-  report("pass", "MCP dist import graph ok: " + summary);
+  report("pass", "MCP dist import graph ok: " + formatMcpDistSummary(result.dists));
 }
 
 // ---------------------------------------------------------------------------
@@ -1983,7 +1980,7 @@ if (overrideIdx >= 0 && (!overrideReason || !SHIP_OVERRIDE_REASON_CODES.includes
   try {
     reportStep("step_3_pack");
     const tgzDir = await stepPack(tmpDir);
-    reportStep("step_4b_mcp_dist_graph");
+    reportStep("step_4a_mcp_dist_graph");
     stepMcpDistGraph();
     if (!quick) { reportStep("step_4_install_verify"); await stepInstallVerify(tgzDir, tmpDir, { skipMatrix }); }
     reportStep("step_4_5_t0_smoke");
