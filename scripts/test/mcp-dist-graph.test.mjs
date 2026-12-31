@@ -196,6 +196,46 @@ test("only the HTTP mode chunk may reach the HTTP-only dependencies", (t) => {
   );
 });
 
+test("index.js static graph must not pull in non-builtin modules for the --help fast path", (t) => {
+  const root = makeRepo(t, {
+    files: {
+      "index.js": [
+        "import \"./index-shared.js\";",
+        "export const loadStdio = () => import(\"./chunk-stdio.js\");",
+        "export const loadHttp = () => import(\"./chunk-http.js\");",
+        "export const loadBridge = () => import(\"./chunk-bridge.js\");",
+      ].join("\n"),
+      "index-shared.js": "import Database from \"better-sqlite3\";\nexport const db = Database;\n",
+    },
+  });
+  const result = checkMcpDistGraph(root);
+  assert.match(
+    result.violations.join("\n"),
+    /index\.js static graph imports non-builtin better-sqlite3 \(index-shared\.js\)/,
+  );
+});
+
+test("a non-literal dynamic import in the entry or a mode chunk fails", (t) => {
+  for (const [file, content] of [
+    ["index.js", [
+      "export const loadStdio = () => import(\"./chunk-stdio.js\");",
+      "export const loadHttp = () => import(\"./chunk-http.js\");",
+      "export const loadBridge = () => import(\"./chunk-bridge.js\");",
+      "export const loadAny = (name) => import(name);",
+    ].join("\n")],
+    ["chunk-http.js", [
+      "import express from \"express\";",
+      "import { NodeStreamableHTTPServerTransport } from \"@modelcontextprotocol/node\";",
+      "export const loadAny = (name) => import(name);",
+      "export const runHttp = () => [express, NodeStreamableHTTPServerTransport];",
+    ].join("\n")],
+  ]) {
+    const root = makeRepo(t, { files: { [file]: content } });
+    const result = checkMcpDistGraph(root);
+    assert.match(result.violations.join("\n"), new RegExp(file.replace(".", "\\.") + " has a non-literal dynamic import"), file);
+  }
+});
+
 test("an orphan HTTP chunk not loaded by any dynamic import is rejected", (t) => {
   const root = makeRepo(t, {
     files: {
@@ -271,6 +311,19 @@ test("parseModuleImports reads static, re-export and dynamic imports", () => {
     "express",
   ]);
   assert.deepEqual(imports.dynamic.sort(), ["./chunk.js", "@earendil-works/pi-ai"]);
+  assert.equal(imports.dynamicNonLiteral, 0);
+});
+
+test("parseModuleImports counts variable and concatenated dynamic imports as non-literal", () => {
+  const code = [
+    "const a = import(path);",
+    "const b = import(\"./x.js\" + suffix);",
+    "const c = import(\"./ok.js\");",
+    "const d = import(\"./attrs.js\", { with: { type: \"json\" } });",
+  ].join("\n");
+  const imports = parseModuleImports(code);
+  assert.deepEqual(imports.dynamic.sort(), ["./attrs.js", "./ok.js"]);
+  assert.equal(imports.dynamicNonLiteral, 2);
 });
 
 test("parseModuleImports ignores import-looking text in comments, strings, templates and regexes", () => {

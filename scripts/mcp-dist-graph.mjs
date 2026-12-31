@@ -202,12 +202,13 @@ function tokenize(code) {
 /**
  * Static and dynamic import specifiers of one ES module.
  * @param {string} code
- * @returns {{ static: string[], dynamic: string[] }}
+ * @returns {{ static: string[], dynamic: string[], dynamicNonLiteral: number }}
  */
 export function parseModuleImports(code) {
   const tokens = tokenize(code);
   const staticImports = new Set();
   const dynamicImports = new Set();
+  let dynamicNonLiteral = 0;
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
     if (token.type !== "word") continue;
@@ -217,7 +218,11 @@ export function parseModuleImports(code) {
       if (next.type === "punct" && next.value === ".") continue;
       if (next.type === "punct" && next.value === "(") {
         const arg = tokens[i + 2];
-        if (arg && arg.type === "string") dynamicImports.add(arg.value);
+        const after = tokens[i + 3];
+        const literal = arg && arg.type === "string" && after && after.type === "punct" &&
+          (after.value === ")" || after.value === ",");
+        if (literal) dynamicImports.add(arg.value);
+        else dynamicNonLiteral++;
         continue;
       }
       if (next.type === "string") {
@@ -247,7 +252,7 @@ export function parseModuleImports(code) {
       }
     }
   }
-  return { static: [...staticImports], dynamic: [...dynamicImports] };
+  return { static: [...staticImports], dynamic: [...dynamicImports], dynamicNonLiteral };
 }
 
 function staticClosure(starts, edges) {
@@ -362,6 +367,11 @@ function checkDistDir(root, relDir, violations) {
     for (const specifier of edges.get(abs)?.staticBare ?? []) {
       if (isHttpOnly(specifier)) {
         violations.push(relDir + ": index.js static graph imports HTTP-only " + specifier + " (" + relOf(abs) + ")");
+      } else if (!isBuiltin(specifier)) {
+        violations.push(
+          relDir + ": index.js static graph imports non-builtin " + specifier + " (" + relOf(abs) +
+          ") — the --help fast path would load it",
+        );
       }
     }
   }
@@ -373,6 +383,11 @@ function checkDistDir(root, relDir, violations) {
     const closure = staticClosure([target], edges);
     dynamicTargetClosures.set(target, closure);
     for (const abs of closure) reachableFromDynamic.add(abs);
+  }
+  for (const file of [indexInfo, ...dynamicTargets.map((abs) => byAbs.get(abs))]) {
+    if (file && file.imports.dynamicNonLiteral > 0) {
+      violations.push(relDir + ": " + file.rel + " has a non-literal dynamic import; the entry uses static string specifiers only");
+    }
   }
 
   const httpFiles = files.filter((file) =>
