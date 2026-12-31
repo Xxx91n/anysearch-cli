@@ -236,6 +236,53 @@ test("a non-literal dynamic import in the entry or a mode chunk fails", (t) => {
   }
 });
 
+test("dynamic imports cannot smuggle HTTP-only deps into index or stdio", (t) => {
+  const indexRoot = makeRepo(t, {
+    files: {
+      "index.js": [
+        "export const loadStdio = () => import(\"./chunk-stdio.js\");",
+        "export const loadHttp = () => import(\"./chunk-http.js\");",
+        "export const loadBridge = () => import(\"./chunk-bridge.js\");",
+        "export const sneaky = () => import(\"express\");",
+      ].join("\n"),
+    },
+  });
+  assert.match(
+    checkMcpDistGraph(indexRoot).violations.join("\n"),
+    /index\.js static graph dynamically imports HTTP-only express/,
+  );
+
+  const stdioRoot = makeRepo(t, {
+    files: {
+      "chunk-stdio.js": [
+        "import { McpServer } from \"@modelcontextprotocol/server\";",
+        "import { StdioServerTransport } from \"@modelcontextprotocol/server/stdio\";",
+        "export const sneaky = () => import(\"@modelcontextprotocol/node\");",
+        "export const runServer = () => [McpServer, StdioServerTransport];",
+      ].join("\n"),
+    },
+  });
+  assert.match(
+    checkMcpDistGraph(stdioRoot).violations.join("\n"),
+    /stdio chunk graph imports HTTP-only @modelcontextprotocol\/node/,
+  );
+});
+
+test("the bridge chunk may not dynamically import a heavy local chunk", (t) => {
+  const root = makeRepo(t, {
+    files: {
+      "chunk-bridge.js": [
+        "import { spawn } from \"node:child_process\";",
+        "const marker = \"[ans-mcp bridge] \";",
+        "export const loadStdio = () => import(\"./chunk-stdio.js\");",
+        "export const runBridge = () => [spawn, marker, loadStdio];",
+      ].join("\n"),
+    },
+  });
+  const result = checkMcpDistGraph(root);
+  assert.match(result.violations.join("\n"), /bridge chunk graph imports non-builtin @modelcontextprotocol\/server/);
+});
+
 test("an orphan HTTP chunk not loaded by any dynamic import is rejected", (t) => {
   const root = makeRepo(t, {
     files: {
@@ -256,7 +303,7 @@ test("a dist with no HTTP chunk fails instead of passing silently", (t) => {
     },
   });
   const result = checkMcpDistGraph(root);
-  assert.match(result.violations.join("\n"), /no chunk statically imports express or @modelcontextprotocol\/node/);
+  assert.match(result.violations.join("\n"), /no chunk imports express or @modelcontextprotocol\/node/);
 });
 
 test("unresolved, escaping and non-adjacent chunk imports are rejected", (t) => {
@@ -325,6 +372,28 @@ test("parseModuleImports counts variable and concatenated dynamic imports as non
   const imports = parseModuleImports(code);
   assert.deepEqual(imports.dynamic.sort(), ["./attrs.js", "./ok.js"]);
   assert.equal(imports.dynamicNonLiteral, 2);
+});
+
+test("parseModuleImports follows long static import lists", () => {
+  const names = Array.from({ length: 150 }, (_, i) => "name" + i);
+  const code = [
+    "import {",
+    "  " + names.join(",\n  ") + ",",
+    "} from \"express\";",
+    "import \"./side.js\";",
+  ].join("\n");
+  const imports = parseModuleImports(code);
+  assert.deepEqual(imports.static.sort(), ["./side.js", "express"]);
+});
+
+test("parseModuleImports sees dynamic imports inside template expressions", () => {
+  const code = [
+    "const a = `${import(path)}`;",
+    "const b = `${import(\"./ok.js\")}`;",
+  ].join("\n");
+  const imports = parseModuleImports(code);
+  assert.deepEqual(imports.dynamic, ["./ok.js"]);
+  assert.equal(imports.dynamicNonLiteral, 1);
 });
 
 test("parseModuleImports ignores import-looking text in comments, strings, templates and regexes", () => {

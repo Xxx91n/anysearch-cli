@@ -67,13 +67,15 @@ function skipQuoted(code, start, quote) {
 function readTemplate(code, start) {
   let i = start + 1;
   let value = "";
+  const expressions = [];
   while (i < code.length) {
     const ch = code[i];
     if (ch === "\\") { value += code[i + 1] ?? ""; i += 2; continue; }
-    if (ch === "`") return { end: i + 1, value };
+    if (ch === "`") return { end: i + 1, value, expressions };
     if (ch === "$" && code[i + 1] === "{") {
+      const exprStart = i + 2;
       let depth = 1;
-      i += 2;
+      i = exprStart;
       while (i < code.length && depth > 0) {
         const c = code[i];
         if (c === "\\") { i += 2; continue; }
@@ -90,16 +92,21 @@ function readTemplate(code, start) {
           continue;
         }
         if (c === "{") depth++;
-        else if (c === "}") depth--;
+        else if (c === "}") {
+          depth--;
+          if (depth === 0) break;
+        }
         i++;
       }
+      expressions.push(code.slice(exprStart, i));
+      if (code[i] === "}") i++;
       value += "${}";
       continue;
     }
     value += ch;
     i++;
   }
-  return { end: i, value };
+  return { end: i, value, expressions };
 }
 
 /**
@@ -148,6 +155,9 @@ function tokenize(code) {
     if (ch === "`") {
       const template = readTemplate(code, i);
       push("template", template.value);
+      for (const expression of template.expressions) {
+        for (const token of tokenize(expression)) tokens.push(token);
+      }
       i = template.end;
       prev = "`";
       lastWord = "";
@@ -199,6 +209,17 @@ function tokenize(code) {
   return tokens;
 }
 
+function fromSpecifier(tokens, start, stopAtParen) {
+  for (let j = start; j < tokens.length; j++) {
+    const cur = tokens[j];
+    if (cur.type === "punct" && (cur.value === ";" || (stopAtParen && cur.value === "("))) return null;
+    if (cur.type === "word" && cur.value === "from" && tokens[j + 1]?.type === "string") {
+      return tokens[j + 1].value;
+    }
+  }
+  return null;
+}
+
 /**
  * Static and dynamic import specifiers of one ES module.
  * @param {string} code
@@ -212,6 +233,8 @@ export function parseModuleImports(code) {
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
     if (token.type !== "word") continue;
+    const previous = tokens[i - 1];
+    if (previous && previous.type === "punct" && previous.value === ".") continue;
     if (token.value === "import") {
       const next = tokens[i + 1];
       if (!next) continue;
@@ -229,40 +252,32 @@ export function parseModuleImports(code) {
         staticImports.add(next.value);
         continue;
       }
-      for (let j = i + 1; j < tokens.length && j < i + 200; j++) {
-        const cur = tokens[j];
-        if (cur.type === "punct" && (cur.value === ";" || cur.value === "(")) break;
-        if (cur.type === "word" && cur.value === "from" && tokens[j + 1]?.type === "string") {
-          staticImports.add(tokens[j + 1].value);
-          break;
-        }
-      }
+      const specifier = fromSpecifier(tokens, i + 1, true);
+      if (specifier) staticImports.add(specifier);
     } else if (token.value === "export") {
       const next = tokens[i + 1];
       if (!next) continue;
       const reExport = next.type === "punct" && (next.value === "{" || next.value === "*");
       if (!reExport) continue;
-      for (let j = i + 1; j < tokens.length && j < i + 200; j++) {
-        const cur = tokens[j];
-        if (cur.type === "punct" && cur.value === ";") break;
-        if (cur.type === "word" && cur.value === "from" && tokens[j + 1]?.type === "string") {
-          staticImports.add(tokens[j + 1].value);
-          break;
-        }
-      }
+      const specifier = fromSpecifier(tokens, i + 1, false);
+      if (specifier) staticImports.add(specifier);
     }
   }
   return { static: [...staticImports], dynamic: [...dynamicImports], dynamicNonLiteral };
 }
 
-function staticClosure(starts, edges) {
+function closure(starts, edges, includeDynamic) {
   const seen = new Set();
   const stack = [...starts];
   while (stack.length > 0) {
     const current = stack.pop();
     if (seen.has(current)) continue;
     seen.add(current);
-    for (const next of edges.get(current)?.staticFiles ?? []) stack.push(next);
+    const edge = edges.get(current);
+    for (const next of edge?.staticFiles ?? []) stack.push(next);
+    if (includeDynamic) {
+      for (const next of edge?.dynamicFiles ?? []) stack.push(next);
+    }
   }
   return seen;
 }
@@ -362,9 +377,10 @@ function checkDistDir(root, relDir, violations) {
   }
 
   const indexInfo = byAbs.get(indexAbs);
-  const indexStatic = staticClosure([indexAbs], edges);
+  const indexStatic = closure([indexAbs], edges, false);
   for (const abs of indexStatic) {
-    for (const specifier of edges.get(abs)?.staticBare ?? []) {
+    const edge = edges.get(abs);
+    for (const specifier of edge?.staticBare ?? []) {
       if (isHttpOnly(specifier)) {
         violations.push(relDir + ": index.js static graph imports HTTP-only " + specifier + " (" + relOf(abs) + ")");
       } else if (!isBuiltin(specifier)) {
@@ -374,33 +390,40 @@ function checkDistDir(root, relDir, violations) {
         );
       }
     }
+    for (const specifier of edge?.dynamicBare ?? []) {
+      if (isHttpOnly(specifier)) {
+        violations.push(relDir + ": index.js static graph dynamically imports HTTP-only " + specifier + " (" + relOf(abs) + ")");
+      }
+    }
   }
 
   const dynamicTargets = [...(edges.get(indexAbs)?.dynamicFiles ?? [])];
   const dynamicTargetClosures = new Map();
   const reachableFromDynamic = new Set();
   for (const target of dynamicTargets) {
-    const closure = staticClosure([target], edges);
-    dynamicTargetClosures.set(target, closure);
-    for (const abs of closure) reachableFromDynamic.add(abs);
+    const full = closure([target], edges, true);
+    dynamicTargetClosures.set(target, full);
+    for (const abs of full) reachableFromDynamic.add(abs);
   }
-  // Only the entry and the mode chunks it dynamically imports are checked:
-  // shared chunks carry store/embedding code whose runtime loader legitimately
-  // uses a computed import(pathToFileURL(...)).
+  // Design: check non-literal dynamic imports only in the entry and the mode
+  // chunks it dynamically imports — shared chunks carry store/embedding code
+  // whose runtime loader legitimately uses import(pathToFileURL(...)).
   for (const file of [indexInfo, ...dynamicTargets.map((abs) => byAbs.get(abs))]) {
     if (file && file.imports.dynamicNonLiteral > 0) {
       violations.push(relDir + ": " + file.rel + " has a non-literal dynamic import; the entry uses static string specifiers only");
     }
   }
 
-  const httpFiles = files.filter((file) =>
-    [...(edges.get(file.abs)?.staticBare ?? [])].some(isHttpOnly));
+  const httpFiles = files.filter((file) => {
+    const edge = edges.get(file.abs);
+    return [...(edge?.staticBare ?? []), ...(edge?.dynamicBare ?? [])].some(isHttpOnly);
+  });
   summary.http = httpFiles.map((file) => file.rel);
   if (httpFiles.length === 0) {
-    violations.push(relDir + ": no chunk statically imports express or @modelcontextprotocol/node — HTTP chunk missing or inlined");
+    violations.push(relDir + ": no chunk imports express or @modelcontextprotocol/node — HTTP chunk missing or inlined");
   }
   for (const file of httpFiles) {
-    if (indexStatic.has(file.abs)) {
+    if (file.abs !== indexAbs && indexStatic.has(file.abs)) {
       violations.push(relDir + ": HTTP chunk " + file.rel + " is in index.js's static graph");
     }
     if (!reachableFromDynamic.has(file.abs)) {
@@ -423,7 +446,6 @@ function checkDistDir(root, relDir, violations) {
   if (stdioRoots.length === 0) {
     violations.push(relDir + ": no chunk imports " + STDIO_IMPORT + " — stdio entry chunk missing");
   }
-  const stdioClosure = new Set();
   for (const root of stdioRoots) {
     if (indexStatic.has(root.abs)) {
       violations.push(relDir + ": stdio chunk " + root.rel + " is in index.js's static graph");
@@ -431,10 +453,11 @@ function checkDistDir(root, relDir, violations) {
     if (!reachableFromDynamic.has(root.abs)) {
       violations.push(relDir + ": stdio chunk " + root.rel + " is not reachable from an index.js dynamic import");
     }
-    for (const abs of staticClosure([root.abs], edges)) stdioClosure.add(abs);
   }
+  const stdioClosure = closure(stdioRoots.map((root) => root.abs), edges, true);
   for (const abs of stdioClosure) {
-    for (const specifier of edges.get(abs)?.staticBare ?? []) {
+    const edge = edges.get(abs);
+    for (const specifier of [...(edge?.staticBare ?? []), ...(edge?.dynamicBare ?? [])]) {
       if (isHttpOnly(specifier)) {
         violations.push(relDir + ": stdio chunk graph imports HTTP-only " + specifier + " (" + relOf(abs) + ")");
       }
@@ -449,7 +472,6 @@ function checkDistDir(root, relDir, violations) {
       ", found " + bridgeRoots.length,
     );
   }
-  const bridgeClosure = new Set();
   for (const root of bridgeRoots) {
     if (indexStatic.has(root.abs)) {
       violations.push(relDir + ": bridge chunk " + root.rel + " is in index.js's static graph");
@@ -457,8 +479,8 @@ function checkDistDir(root, relDir, violations) {
     if (!reachableFromDynamic.has(root.abs)) {
       violations.push(relDir + ": bridge chunk " + root.rel + " is not reachable from an index.js dynamic import");
     }
-    for (const abs of staticClosure([root.abs], edges)) bridgeClosure.add(abs);
   }
+  const bridgeClosure = closure(bridgeRoots.map((root) => root.abs), edges, true);
   for (const abs of bridgeClosure) {
     const edge = edges.get(abs);
     for (const specifier of [...(edge?.staticBare ?? []), ...(edge?.dynamicBare ?? [])]) {
@@ -472,10 +494,10 @@ function checkDistDir(root, relDir, violations) {
 
   for (const file of httpFiles) {
     if (stdioClosure.has(file.abs)) {
-      violations.push(relDir + ": HTTP chunk " + file.rel + " is statically reachable from the stdio chunk");
+      violations.push(relDir + ": HTTP chunk " + file.rel + " is reachable from the stdio chunk");
     }
     if (bridgeClosure.has(file.abs)) {
-      violations.push(relDir + ": HTTP chunk " + file.rel + " is statically reachable from the bridge chunk");
+      violations.push(relDir + ": HTTP chunk " + file.rel + " is reachable from the bridge chunk");
     }
   }
 
