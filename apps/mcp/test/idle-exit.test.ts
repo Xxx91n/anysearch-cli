@@ -8,11 +8,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { parseIdleMs } from "../src/idle-ms.js";
 import {
   DEFAULT_MCP_IDLE_MS,
   hasUpgradePauseRecord,
   notifyIdleActivity,
-  parseIdleMs,
   runIdleShutdown,
   startIdleExit,
   waitForActiveZero,

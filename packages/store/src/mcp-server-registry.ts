@@ -131,6 +131,19 @@ export function writeMcpServerRegistry(entry: McpServerRegistryEntry, env: NodeJ
   return path;
 }
 
+/** Read the per-domain lock record without creating or changing it. */
+export function readMcpServerLock(
+  env: NodeJS.ProcessEnv = process.env,
+  domain = "default",
+): McpServerLockRecord | null {
+  try {
+    const canonical = assertDomainName(domain);
+    return readLockRecord(lockPathFor(env, canonical));
+  } catch {
+    return null;
+  }
+}
+
 /** Remove this process's own record; a corrupt file or another pid's record stays. */
 export function clearMcpServerRegistry(env: NodeJS.ProcessEnv = process.env, domain = "default"): void {
   try {

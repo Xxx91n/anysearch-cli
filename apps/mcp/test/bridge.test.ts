@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
+import { createServer as createHttpServer, type Server as HttpServer, type ServerResponse } from "node:http";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -613,6 +613,16 @@ test("notifications/cancelled aborts the in-flight HTTP request; long requests k
           res.end("event: message\n" + payload.split("\n").map((line) => "data: " + line).join("\n") + "\n\n");
           return;
         }
+        if (body?.id === 15) {
+          // A result arrives, then the stream breaks: the bridge must emit
+          // exactly one frame, never a second error frame for the same id.
+          res.writeHead(200, { "content-type": "text/event-stream" });
+          res.write(
+            "data: " + JSON.stringify({ jsonrpc: "2.0", id: 15, result: { content: [{ type: "text", text: "sse-then-break" }] } }) + "\n\n",
+            () => { res.socket?.destroy(); },
+          );
+          return;
+        }
         if (body?.id === 8) {
           slowRequests += 1;
           setTimeout(() => {
@@ -668,6 +678,14 @@ test("notifications/cancelled aborts the in-flight HTTP request; long requests k
     const multi = await bridge.rpc("tools/call", { name: "search_web", arguments: { query: "multi" } }, 14);
     assert.equal(multi.id, 14);
     assert.equal(multi.result?.content?.[0]?.text, "multi-ok", "multi-line SSE data joins into one event");
+
+    const broken = await bridge.rpc("tools/call", { name: "search_web", arguments: { query: "break" } }, 15);
+    assert.equal(broken.id, 15);
+    assert.equal(broken.result?.content?.[0]?.text, "sse-then-break", "a result before the break is kept");
+    await sleep(200);
+    const id15 = bridge.frames.filter((frame) => frame.id === 15);
+    assert.equal(id15.length, 1, "a stream broken after a result emits exactly one frame");
+    assert.equal(id15[0]?.error, undefined, "no error frame follows an emitted result");
 
     const slow = await bridge.rpc("tools/call", { name: "search_web", arguments: { query: "slow" } }, 8);
     assert.equal(slow.id, 8);
@@ -874,5 +892,212 @@ test("bridge exits 0 promptly when stdout closes (EPIPE)", { timeout: 30000 }, a
     assert.equal(Date.now() - started < 3000, true, "EPIPE exits without waiting for drain");
   } finally {
     bridge.kill();
+  }
+});
+
+test("a bridge-managed daemon idle-exits after explicit ANS_MCP_IDLE_MS and the next request relaunches it", { timeout: 120000 }, async (t) => {
+  const home = tempDir(t, "ans-bridge-idle-");
+  const project = tempProject(t, "idle");
+  const dbPath = join(home.dir, "ans.db");
+  const env = sandboxEnv(home.dir, dbPath, { ANS_MCP_IDLE_MS: "600" });
+  const bridge = spawnBridge(env, project);
+  const pids: number[] = [];
+  t.after(() => {
+    bridge.kill();
+    for (const pid of pids) killPid(pid);
+  });
+  try {
+    const first = await handshake(bridge, LEGACY);
+    assertToolList(first.result?.tools, "first daemon: " + bridge.stderr());
+    const firstPid = readDiscovery(home.dir).pid;
+    pids.push(firstPid);
+
+    await waitFor(
+      () => !isAlive(firstPid) && !existsSync(discoveryPath(home.dir)),
+      30000,
+      "idle-exit daemon exits and clears discovery",
+    );
+
+    const init = await bridge.rpc("initialize", {
+      protocolVersion: LEGACY,
+      capabilities: {},
+      clientInfo: { name: "bridge-idle", version: "0" },
+    });
+    assert.equal(init.result?.protocolVersion, LEGACY, "the next request relaunches a daemon: " + bridge.stderr());
+    bridge.notify("notifications/initialized");
+    const list = await bridge.rpc("tools/list", {});
+    assertToolList(list.result?.tools, "relaunched daemon");
+
+    const secondPid = readDiscovery(home.dir).pid;
+    pids.push(secondPid);
+    assert.notEqual(secondPid, firstPid, "a new daemon was started for the request after idle exit");
+    assert.equal(isAlive(secondPid), true);
+  } finally {
+    bridge.kill();
+  }
+});
+
+test("pending requests error when the daemon dies, are not replayed, and the next request re-pulls", { timeout: 120000 }, async (t) => {
+  const home = tempDir(t, "ans-bridge-crash-");
+  const project = tempProject(t, "crash");
+  const dbPath = join(home.dir, "ans.db");
+  const token = "bridge-crash-token";
+  writeToken(home.dir, token);
+  const instanceId = randomUUID();
+  const healthPayload = {
+    status: "ok",
+    server: "anysearch-mcp",
+    version: "0.0.0",
+    buildId: null,
+    commit: null,
+    builtAt: null,
+    pid: process.pid,
+    startedAt: new Date().toISOString(),
+    instanceId,
+    domain: "default",
+  };
+  const recorded: Array<RecordedBody | null> = [];
+  const held = new Map<number, ServerResponse>();
+  const app = express();
+  app.use(express.json({ limit: "1mb" }));
+  app.use((req, res, next) => {
+    const body = req.body as RecordedBody | null;
+    if (body && typeof body === "object") recorded.push(body);
+    if (body?.id === 31 || body?.id === 32) {
+      held.set(body.id, res);
+      return;
+    }
+    next();
+  });
+  app.use(createHttpApp(
+    createMockEngine() as unknown as CompositionResult,
+    createMcpToolState(),
+    { token, health: () => healthPayload },
+  ));
+  const server: HttpServer = createHttpServer(app);
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve());
+  });
+  let serverClosed = false;
+  const closeServer = (): Promise<void> => {
+    if (serverClosed) return Promise.resolve();
+    serverClosed = true;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    server.close(() => resolve());
+    server.closeAllConnections?.();
+    return promise;
+  };
+  t.after(() => closeServer());
+  const address = server.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  writeDiscovery(home.dir, { url: "http://127.0.0.1:" + port, pid: process.pid, instanceId });
+  const env = sandboxEnv(home.dir, dbPath);
+  const bridge = spawnBridge(env, project);
+  let daemonPid: number | undefined;
+  t.after(() => {
+    bridge.kill();
+    if (daemonPid !== undefined) killPid(daemonPid);
+  });
+  try {
+    await handshake(bridge, LEGACY);
+    bridge.sendRaw(JSON.stringify({ jsonrpc: "2.0", id: 31, method: "tools/list", params: {} }) + "\n");
+    bridge.sendRaw(JSON.stringify({ jsonrpc: "2.0", id: 32, method: "tools/list", params: {} }) + "\n");
+    await waitFor(() => held.has(31) && held.has(32), 10000, "both pending requests reached the daemon");
+
+    // Simulate the daemon crashing mid-request: every socket dies at once.
+    await closeServer();
+    await waitFor(
+      () => bridge.frames.some((f) => f.id === 31 && f.error) && bridge.frames.some((f) => f.id === 32 && f.error),
+      10000,
+      "both pending requests get explicit JSON-RPC errors",
+    );
+    for (const id of [31, 32]) {
+      const frame = bridge.frames.find((f) => f.id === id);
+      assert.equal(frame?.error?.code, -32603, "pending id " + id + " errors");
+      assert.match(String(frame?.error?.message ?? ""), /unreachable|response failed/);
+    }
+    assert.equal(bridge.frames.filter((f) => f.id === 31).length, 1, "id 31 gets exactly one response");
+    assert.equal(recorded.filter((body) => body?.id === 31).length, 1, "id 31 is not replayed");
+    assert.equal(recorded.filter((body) => body?.id === 32).length, 1, "id 32 is not replayed");
+
+    const next = await bridge.rpc("tools/list", {});
+    assertToolList(next.result?.tools, "next request after the crash: " + bridge.stderr());
+    const discovery = readDiscovery(home.dir);
+    daemonPid = discovery.pid;
+    assert.notEqual(discovery.pid, process.pid, "the next request started a fresh daemon");
+    assert.equal(recorded.filter((body) => body?.id === 31).length, 1, "the dead request is never sent to the new daemon");
+  } finally {
+    bridge.kill();
+    if (daemonPid !== undefined) killPid(daemonPid);
+  }
+});
+
+test("start failures back off exponentially and requests fail fast inside the window", { timeout: 60000 }, async (t) => {
+  const root = tempDir(t, "ans-bridge-backoff-");
+  // A file where HOME should be makes the neutral-dir mkdir and daemon spawn
+  // fail on every attempt without actually starting a daemon.
+  const fakeHome = join(root.dir, "not-a-directory");
+  writeFileSync(fakeHome, "x", "utf8");
+  const env = sandboxEnv(fakeHome, join(root.dir, "ans.db"));
+  const bridge = spawnBridge(env, root.dir);
+  t.after(() => bridge.kill());
+  const attempts = (): number =>
+    (bridge.stderr().match(/^\[ans-mcp bridge\] could not start shared daemon for domain/gm) ?? []).length;
+  try {
+    await waitFor(() => attempts() === 1, 5000, "the warm-up start attempt fails");
+    assert.match(bridge.stderr(), /attempt 1, next start in 500ms/);
+
+    await sleep(1200);
+    const second = await bridge.rpc("tools/list", {}, 41);
+    assert.match(String(second.error?.message ?? ""), /attempt 2, next start in 1000ms/);
+    assert.equal(attempts(), 2);
+
+    await sleep(2100);
+    const third = await bridge.rpc("tools/list", {}, 42);
+    assert.match(String(third.error?.message ?? ""), /attempt 3, next start in 2000ms/);
+    assert.equal(attempts(), 3);
+
+    const started = Date.now();
+    const fast = await bridge.rpc("tools/list", {}, 43);
+    assert.match(String(fast.error?.message ?? ""), /waiting before the next start attempt; retry in \d+ms/);
+    assert.equal(Date.now() - started < 1000, true, "inside the backoff window the request fails fast");
+    assert.equal(attempts(), 3, "no spawn happens inside the backoff window");
+  } finally {
+    bridge.kill();
+  }
+});
+
+test("SIGTERM exits the bridge without killing the daemon", { timeout: 120000 }, async (t) => {
+  if (process.platform === "win32") {
+    t.skip("Windows does not deliver POSIX signals to a Node process");
+    return;
+  }
+  const home = tempDir(t, "ans-bridge-sigterm-");
+  const project = tempProject(t, "sigterm");
+  const dbPath = join(home.dir, "ans.db");
+  const env = sandboxEnv(home.dir, dbPath);
+  const bridge = spawnBridge(env, project);
+  let daemonPid: number | undefined;
+  t.after(() => {
+    bridge.kill();
+    if (daemonPid !== undefined) killPid(daemonPid);
+  });
+  try {
+    const list = await handshake(bridge, LEGACY);
+    assertToolList(list.result?.tools, "signal test: " + bridge.stderr());
+    const discovery = readDiscovery(home.dir);
+    daemonPid = discovery.pid;
+    bridge.child.kill("SIGTERM");
+    const code = await bridge.waitExit(10000);
+    assert.equal(code, 143, "SIGTERM exits with 143: " + bridge.stderr());
+    assert.equal(isAlive(discovery.pid), true, "the daemon keeps running after the bridge's signal exit");
+    const token = readFileSync(join(home.dir, ".ans", "server-token"), "utf8").trim();
+    const health = await fetch(discovery.url + "/health", { headers: { Authorization: "Bearer " + token } });
+    assert.equal(health.status, 200, "daemon still answers /health after the bridge exits");
+    await health.body?.cancel();
+  } finally {
+    bridge.kill();
+    if (daemonPid !== undefined) killPid(daemonPid);
   }
 });
