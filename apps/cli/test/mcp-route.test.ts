@@ -318,7 +318,7 @@ test("ans mcp rejects invalid arguments with exit 2 and no process row", { timeo
     [["mcp", "stop"], /unknown argument: stop/],
     [["mcp", "--help", "--bogus"], /unknown argument: --bogus/],
     [["mcp", "--port", "0", "--help"], /--port must be an integer between 1 and 65535/],
-    [["mcp", "--version", "--bogus"], /unknown argument: --version/],
+    [["mcp", "--version", "--bogus"], /unknown argument: --bogus/],
     [["mcp", "--installation", "--bogus"], /unknown argument: --installation/],
     [["mcp", "--bridge", "--transport", "http"], /--bridge cannot be combined/],
     [["mcp", "--bridge", "--daemon"], /--bridge cannot be combined/],

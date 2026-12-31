@@ -1,51 +1,86 @@
 #!/usr/bin/env node
 // anysearch MCP server entry.
-// The product CLI routes `ans mcp` into this entry in the same process.
-//
-// Design: parse arguments and dispatch before loading the server modules —
-// `--bridge` loads only Node builtins and builtins-only store/kernel subpaths
-// (#1127), and `--help` loads no server code at all. Static imports cannot
-// work here: ESM loads them before the mode is known, which would pull the
-// engine/SQLite/HTTP modules into bridge and help runs (issue #1120,
-// "Phase 3：入口装配拆分 + HTTP-only 依赖懒加载" section).
-import { MCP_USAGE, parseMcpArgs } from "./cli-args.js";
+// ans mcp 在同进程路由到这里；先解析参数、处理快路径，再按模式加载对应模块。
+import { MCP_USAGE, parseMcpArgs, type McpServeOptions } from "./cli-args.js";
+import { entryErrorText, writeEntryStderr } from "./entry-error.js";
+import { loadRequired } from "./loader.js";
+import { PKG_VERSION } from "./version.js";
 
 async function entry(): Promise<void> {
   const parsed = parseMcpArgs(process.argv.slice(2));
   if (!parsed.ok) {
-    process.stderr.write("ans-mcp: " + parsed.error + "\n" + MCP_USAGE);
     process.exitCode = 2;
+    await writeEntryStderr("ans-mcp: " + parsed.error + "\n" + MCP_USAGE);
     return;
   }
   const options = parsed.options;
-  if (options.command === "status") {
-    if (options.help) {
-      process.stderr.write(MCP_USAGE);
+  try {
+    if (options.command === "status") {
+      if (options.help) {
+        process.exitCode = 0;
+        await writeEntryStderr(MCP_USAGE);
+        return;
+      }
+      const runMcpStatus = await loadRequired<(input: { env: NodeJS.ProcessEnv }) => Promise<number>>(
+        "status.js",
+        () => import("./status.js"),
+        "runMcpStatus",
+      );
+      process.exitCode = await runMcpStatus({ env: process.env });
+      return;
+    }
+    if (options.version) {
+      process.stdout.write(PKG_VERSION + "\n");
       process.exitCode = 0;
       return;
     }
-    // Diagnostic only: no process record, no DB write, no token mint.
-    const { runMcpStatus } = await import("./status.js");
-    process.exitCode = await runMcpStatus({ env: process.env });
-    return;
+    if (options.help) {
+      process.exitCode = 0;
+      await writeEntryStderr(MCP_USAGE);
+      return;
+    }
+    if (options.bridge) {
+      const runBridge = await loadRequired<() => Promise<void>>(
+        "bridge/index.js",
+        () => import("./bridge/index.js"),
+        "runBridge",
+      );
+      await runBridge();
+      return;
+    }
+    if (options.transport === "http") {
+      const runHttp = await loadRequired<(opts: McpServeOptions) => Promise<void>>(
+        "entry-http.js",
+        () => import("./entry-http.js"),
+        "runHttp",
+      );
+      await runHttp(options);
+      return;
+    }
+    const runServer = await loadRequired<(opts: McpServeOptions) => Promise<void>>(
+      "entry-server.js",
+      () => import("./entry-server.js"),
+      "runServer",
+    );
+    await runServer(options);
+  } catch (error) {
+    const lines = ["anysearch MCP server error: " + entryErrorText(error) + "\n"];
+    if (options.command === "serve" && !options.bridge) {
+      let exitOnStartupFailure: ((getRecord: () => undefined, error: unknown) => Promise<never>) | undefined;
+      try {
+        ({ exitOnStartupFailure } = await import("./exit-drain.js"));
+      } catch (drainError) {
+        // exit-drain 自己加载失败时的兜底：排空也没跑成，一并报出来。
+        lines.push("anysearch MCP server error: drain failed: " + entryErrorText(drainError) + "\n");
+      }
+      if (exitOnStartupFailure) {
+        await exitOnStartupFailure(() => undefined, error);
+      }
+    }
+    process.exitCode = 1;
+    await writeEntryStderr(lines.join(""));
+    process.exit(1);
   }
-  if (options.help) {
-    process.stderr.write(MCP_USAGE);
-    process.exitCode = 0;
-    return;
-  }
-  if (options.bridge) {
-    const { runBridge } = await import("./bridge/index.js");
-    await runBridge();
-    return;
-  }
-  const { runServer } = await import("./entry-server.js");
-  await runServer(options);
 }
 
-entry().catch((error) => {
-  process.stderr.write(
-    "anysearch MCP server error: " + (error instanceof Error ? error.message : String(error)) + "\n",
-  );
-  process.exit(1);
-});
+void entry();

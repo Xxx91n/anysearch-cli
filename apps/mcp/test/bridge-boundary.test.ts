@@ -140,7 +140,13 @@ test("bridge import graph loads only Node builtins and builtins-only subpaths", 
   assert.ok(files.includes("apps/mcp/src/index.ts"), "entry is in the graph");
   assert.ok(files.includes("apps/mcp/src/cli-args.ts"), "entry parses args via cli-args");
   assert.ok(files.includes("apps/mcp/src/bridge/index.ts"), "bridge module is in the graph");
-  for (const forbidden of ["apps/mcp/src/entry-server.ts", "apps/mcp/src/server.ts", "apps/mcp/src/http.ts", "apps/mcp/src/daemon.ts"]) {
+  for (const forbidden of [
+    "apps/mcp/src/entry-server.ts",
+    "apps/mcp/src/entry-http.ts",
+    "apps/mcp/src/server.ts",
+    "apps/mcp/src/http.ts",
+    "apps/mcp/src/daemon.ts",
+  ]) {
     assert.ok(!files.includes(forbidden), forbidden + " must not be reachable from the bridge path");
   }
   assert.ok(result.external.includes("node:child_process"), "bridge uses Node builtins");

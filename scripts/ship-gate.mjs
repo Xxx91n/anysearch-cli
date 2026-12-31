@@ -268,8 +268,12 @@ function stepStaticAssertions() {
 
   // 1d: stdout purity — apps/mcp/src (except apps/mcp/src/bridge) and
   // packages/kernel/src must not write stdout. Plugin hooks write stdout by
-  // contract; status.ts prints its report once. The bridge is checked below.
-  const stdoutAllowed = new Map([["apps/mcp/src/status.ts", "process.stdout.write(text)"]]);
+  // contract; status.ts prints its report once and index.ts prints --version
+  // once. The bridge is checked below.
+  const stdoutAllowed = new Map([
+    ["apps/mcp/src/status.ts", "process.stdout.write(text)"],
+    ["apps/mcp/src/index.ts", "process.stdout.write(PKG_VERSION + \"\\n\")"],
+  ]);
   const BRIDGE_DIR = "apps/mcp/src/bridge";
   const SOURCE_EXTS = /\.(ts|mts|cts)$/;
   const relPath = (p) => path.relative(ROOT, p).split(path.sep).join("/");

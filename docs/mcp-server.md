@@ -24,8 +24,11 @@ launched `ans-mcp` and `ans mcp` both register one `entry=mcp` row when the
 server starts. `ans mcp --version` / `-v` prints the product version,
 `ans mcp --installation` reports `entryRole: "ans-mcp"` and the MCP executable,
 and `ans mcp --help` / `-h` prints the usage to stderr and exits 0 without
-starting the server or registering a process row. Unknown arguments, invalid
-`--transport` / `--port` values and conflicting mode flags exit 2 with usage.
+starting the server or registering a process row. The MCP entry
+(`mcp/dist/index.js`) answers `--version` / `-v` with its package version and
+`--help` / `-h` with the same usage, also without starting the server. Unknown
+arguments, invalid `--transport` / `--port` values and conflicting mode flags
+exit 2 with usage.
 
 `ans mcp status` is the read-only diagnostic for the Active Domain: it reads
 the discovery file (`~/.ans/mcp/<domain>.json`), probes a recorded daemon's

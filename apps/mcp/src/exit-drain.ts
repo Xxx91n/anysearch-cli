@@ -10,6 +10,7 @@
 // The signal path re-raises so the exit code keeps the signal's meaning.
 import { runTeardown } from "@anysearch-cli/store";
 import type { McpProcessRecord } from "./mcp-process.js";
+import { entryErrorText, writeEntryStderr } from "./entry-error.js";
 
 interface ExitDrainOptions {
   /** This process's task-registry record; `end()` runs before the drain. */
@@ -20,13 +21,64 @@ interface ExitDrainOptions {
 
 /**
  * One exit sequence: end the record, then drain the registry.
- *
- * Exported because `main().catch` takes the same order before `process.exit(1)`
- * — three ways out, one sequence.
  */
 export function drainExit(getRecord: () => McpProcessRecord | undefined): void {
   getRecord()?.end();
   runTeardown();
+}
+
+function reportEntryFailure(error: unknown, drainError?: unknown): Promise<void> {
+  let lines = "";
+  if (drainError !== undefined) {
+    lines += "anysearch MCP server error: drain failed: " + entryErrorText(drainError) + "\n";
+  }
+  lines += "anysearch MCP server error: " + entryErrorText(error) + "\n";
+  return writeEntryStderr(lines);
+}
+
+export async function exitOnStartupFailure(
+  getRecord: () => McpProcessRecord | undefined,
+  error: unknown,
+): Promise<never> {
+  process.exitCode = 1;
+  let drainError: unknown;
+  try {
+    drainExit(getRecord);
+  } catch (e) {
+    drainError = e;
+  }
+  try {
+    await reportEntryFailure(error, drainError);
+  } finally {
+    process.exit(1);
+  }
+}
+
+/** 入口信号与正常退出统一走 drainExit；重抛信号保留信号语义。 */
+export function registerMcpExitDrain(getRecord: () => McpProcessRecord | undefined): void {
+  registerExitDrain({
+    getRecord,
+    reRaise: (signal) => {
+      try {
+        process.kill(process.pid, signal);
+      } catch {
+        // Windows 上 SIGHUP 重抛会抛 ENOSYS；记录已结束，干净退出。
+        process.exit(0);
+      }
+    },
+  });
+}
+
+export async function runMcpEntry(
+  getRecord: () => McpProcessRecord | undefined,
+  main: () => Promise<void>,
+): Promise<void> {
+  try {
+    registerMcpExitDrain(getRecord);
+    await main();
+  } catch (e) {
+    await exitOnStartupFailure(getRecord, e);
+  }
 }
 
 /** Wire the MCP entry's signal and normal-exit paths to `drainExit`. */
