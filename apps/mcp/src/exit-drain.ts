@@ -40,14 +40,18 @@ export async function exitOnStartupFailure(
   getRecord: () => McpProcessRecord | undefined,
   error: unknown,
 ): Promise<never> {
+  process.exitCode = 1;
   let drainError: unknown;
   try {
     drainExit(getRecord);
   } catch (e) {
     drainError = e;
   }
-  await reportEntryFailure(error, drainError);
-  process.exit(1);
+  try {
+    await reportEntryFailure(error, drainError);
+  } finally {
+    process.exit(1);
+  }
 }
 
 /** 入口信号与正常退出统一走 drainExit；重抛信号保留信号语义。 */

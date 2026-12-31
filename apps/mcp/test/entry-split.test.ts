@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { entryErrorText, writeEntryStderr } from "../src/entry-error.js";
+import { entryErrorText, writeEntryStderr, type EntryStderrSink } from "../src/entry-error.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MCP_DIR = join(HERE, "..");
@@ -68,66 +68,45 @@ function localGraph(root: string, followDynamic: boolean): { files: string[]; ex
   };
 }
 
-function stubStderr(write: (chunk: string, callback?: (error?: Error | null) => void) => unknown) {
-  const sink = process.stderr as unknown as {
-    write: (chunk: string, callback?: (error?: Error | null) => void) => unknown;
-    once: (event: string, listener: () => void) => unknown;
-    off: (event: string, listener: () => void) => unknown;
-  };
-  const saved = { write: sink.write, once: sink.once, off: sink.off };
+function fakeStderr(write: EntryStderrSink["write"]) {
   let errorListener: (() => void) | undefined;
-  sink.write = write;
-  sink.once = (event, listener) => {
-    if (event === "error") errorListener = listener;
-    return sink;
+  const sink: EntryStderrSink = {
+    once(event, listener) {
+      if (event === "error") errorListener = listener;
+    },
+    off(event, listener) {
+      if (event === "error" && errorListener === listener) errorListener = undefined;
+    },
+    write,
   };
-  sink.off = (event, listener) => {
-    if (event === "error" && errorListener === listener) errorListener = undefined;
-    return sink;
-  };
-  return {
-    emitError: () => errorListener?.(),
-    hasErrorListener: () => errorListener !== undefined,
-    restore: () => Object.assign(sink, saved),
-  };
+  return { sink, emitError: () => errorListener?.(), hasErrorListener: () => errorListener !== undefined };
 }
 
 test("writeEntryStderr resolves on write completion, error event, sync throw, and timeout", async () => {
   let completed: (() => void) | undefined;
-  const normal = stubStderr((_chunk, callback) => { completed = callback; });
-  try {
-    const normalPromise = writeEntryStderr("x");
-    completed?.();
-    await normalPromise;
-    assert.equal(normal.hasErrorListener(), false);
-  } finally {
-    normal.restore();
-  }
+  const normal = fakeStderr((_chunk, callback) => { completed = callback; });
+  const normalPromise = writeEntryStderr("x", normal.sink);
+  completed?.();
+  await normalPromise;
+  assert.equal(normal.hasErrorListener(), false);
 
-  const errored = stubStderr(() => {});
-  try {
-    const errorPromise = writeEntryStderr("x");
-    errored.emitError();
-    await errorPromise;
-    assert.equal(errored.hasErrorListener(), false);
-  } finally {
-    errored.restore();
-  }
+  const errored = fakeStderr(() => {});
+  const errorPromise = writeEntryStderr("x", errored.sink);
+  errored.emitError();
+  await errorPromise;
+  assert.equal(errored.hasErrorListener(), false);
 
-  const thrown = stubStderr(() => { throw new Error("closed"); });
-  try {
-    await writeEntryStderr("x");
-    assert.equal(thrown.hasErrorListener(), false);
-  } finally {
-    thrown.restore();
-  }
+  const thrown = fakeStderr(() => { throw new Error("closed"); });
+  await writeEntryStderr("x", thrown.sink);
+  assert.equal(thrown.hasErrorListener(), false);
 
-  const stuck = stubStderr(() => {});
+  const stuck = fakeStderr(() => {});
+  const keepAlive = setTimeout(() => {}, 200);
   try {
-    await writeEntryStderr("x");
+    await writeEntryStderr("x", stuck.sink, 20);
     assert.equal(stuck.hasErrorListener(), false);
   } finally {
-    stuck.restore();
+    clearTimeout(keepAlive);
   }
 });
 

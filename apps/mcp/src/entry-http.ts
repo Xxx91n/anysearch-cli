@@ -28,12 +28,18 @@ async function main(options: McpServeOptions) {
   // HTTP 每请求无状态，engine 启动时建一次共享，避免每请求开 SQLite 连接。
   markHttpTransport();
   const engine = createDefaultEngine();
+  let exiting = false;
+  const exitOnce = (error: unknown): void => {
+    if (exiting) return;
+    exiting = true;
+    void exitOnStartupFailure(() => processRecord, error);
+  };
   if (daemon) {
     // 共享 daemon 固定服务当前 Active Domain，负责发现文件、鉴权、Host/Origin、1 MiB 请求上限和 /health。
     const handle = await startDaemon(engine, toolState, {
       port,
       portSpecified,
-      fatal: (error) => { void exitOnStartupFailure(() => processRecord, error); },
+      fatal: exitOnce,
       idleExit: {
         endProcessRecord: () => {
           const record = processRecord;
@@ -55,7 +61,7 @@ async function main(options: McpServeOptions) {
   const httpServer = app.listen(port, "127.0.0.1", () => {
     process.stderr.write("anysearch MCP server: HTTP transport on port " + port + "\n");
   });
-  httpServer.on("error", (error: Error) => { void exitOnStartupFailure(() => processRecord, error); });
+  httpServer.on("error", exitOnce);
 }
 
 export function runHttp(options: McpServeOptions): Promise<void> {

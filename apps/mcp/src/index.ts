@@ -7,19 +7,18 @@ import { loadRequired } from "./loader.js";
 import { PKG_VERSION } from "./version.js";
 
 async function entry(): Promise<void> {
-  let options: McpOptions | undefined;
+  const parsed = parseMcpArgs(process.argv.slice(2));
+  if (!parsed.ok) {
+    process.exitCode = 2;
+    await writeEntryStderr("ans-mcp: " + parsed.error + "\n" + MCP_USAGE);
+    return;
+  }
+  const options = parsed.options;
   try {
-    const parsed = parseMcpArgs(process.argv.slice(2));
-    if (!parsed.ok) {
-      await writeEntryStderr("ans-mcp: " + parsed.error + "\n" + MCP_USAGE);
-      process.exitCode = 2;
-      return;
-    }
-    options = parsed.options;
     if (options.command === "status") {
       if (options.help) {
-        await writeEntryStderr(MCP_USAGE);
         process.exitCode = 0;
+        await writeEntryStderr(MCP_USAGE);
         return;
       }
       const runMcpStatus = await loadRequired<(input: { env: NodeJS.ProcessEnv }) => Promise<number>>(
@@ -36,8 +35,8 @@ async function entry(): Promise<void> {
       return;
     }
     if (options.help) {
-      await writeEntryStderr(MCP_USAGE);
       process.exitCode = 0;
+      await writeEntryStderr(MCP_USAGE);
       return;
     }
     if (options.bridge) {
@@ -78,6 +77,7 @@ async function entry(): Promise<void> {
         await exitOnStartupFailure(() => undefined, error);
       }
     }
+    process.exitCode = 1;
     await writeEntryStderr(lines.join(""));
     process.exit(1);
   }
