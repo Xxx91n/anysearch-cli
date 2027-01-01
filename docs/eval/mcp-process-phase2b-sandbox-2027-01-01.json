@@ -1,0 +1,567 @@
+{
+  "schema": "acceptance-sandbox@1",
+  "note": "Isolated sandbox probe of the prebuilt new build (0.4.0+5c8d29ad-dirty): bridge + shared daemon, 5 real tool calls, short idle exit, Windows Job Object kill, default 30-minute idle exit, daemon memory. Not the real Capy multi-jam environment; the real environment snapshot is in mcp-process-phase2b-2027-01-01.json.",
+  "capturedAt": "2027-01-01T03:09:46.263Z",
+  "build": "0.4.0+5c8d29ad-dirty",
+  "bridgeDaemon": {
+    "startedAt": "2027-01-01T03:09:46.263Z",
+    "sandbox": "C:/Users/Administrator/.capy/work/accept/phase2b-sb",
+    "build": "0.4.0+5c8d29ad-dirty",
+    "steps": [],
+    "coldBridgeInitMs": 2811,
+    "toolsListMs": 2847,
+    "toolCount": 5,
+    "discovery1": {
+      "version": 1,
+      "url": "http://127.0.0.1:4003",
+      "pid": 18276,
+      "startedAt": "2027-01-01T03:09:48.650Z",
+      "buildId": "0.4.0+5c8d29ad-dirty",
+      "domain": "default",
+      "host": "OP",
+      "instanceId": "d650d58c-2fa3-459c-8204-0ffb45e8cab5"
+    },
+    "procsAfterStart": [
+      {
+        "ProcessId": 13024,
+        "ParentProcessId": 19624,
+        "Name": "node.exe",
+        "CommandLine": "D:\\nodejs\\node.exe C:\\Users\\Administrator\\.capy\\worktrees\\jam_01MB78W379C2MBES5WA77228H5\\anysearch-cli\\apps\\cli\\bin\\ans-mcp.cjs --bridge",
+        "PrivMB": 30.9,
+        "WsMB": 63.8
+      },
+      {
+        "ProcessId": 18276,
+        "ParentProcessId": 13024,
+        "Name": "node.exe",
+        "CommandLine": "D:\\nodejs\\node.exe C:\\Users\\Administrator\\.capy\\worktrees\\jam_01MB78W379C2MBES5WA77228H5\\anysearch-cli\\apps\\cli\\mcp\\dist\\index.js --transport http --daemon",
+        "PrivMB": 101.3,
+        "WsMB": 131.1
+      }
+    ],
+    "dbAfterStart": {
+      "processRecords": [
+        {
+          "entry": "mcp",
+          "pid": 18276,
+          "build": "0.4.0+5c8d29ad-dirty",
+          "started_at": "2027-01-01 03:09:48",
+          "ended_at": null
+        }
+      ],
+      "tasks": []
+    },
+    "warmBridgeInitMs": 198,
+    "warmToolsListMs": 215,
+    "toolCalls": [
+      {
+        "name": "query_knowledge",
+        "ms": 17,
+        "isError": false,
+        "structured": [
+          "closeout"
+        ],
+        "textHead": "无可查询知识适配器（adapter=none）",
+        "textLen": 23
+      },
+      {
+        "name": "query_knowledge",
+        "ms": 7,
+        "isError": false,
+        "structured": [
+          "closeout"
+        ],
+        "textHead": "无可查询知识适配器（adapter=none）",
+        "textLen": 23
+      },
+      {
+        "name": "recall_memory",
+        "ms": 2300,
+        "isError": false,
+        "structured": [
+          "closeout"
+        ],
+        "textHead": "{\n  \"query\": \"acceptance smoke\",\n  \"qdfClassification\": \"standard\",\n  \"decayActive\": true,\n  \"hitsCount\": 0,\n  \"internal\": [],\n  \"projectIndex\": [],\n  \"projectIndexNote\": \"project index unavailable: the HTTP MCP server has no per-request workspace; pass projectPaths only for projects the user listed under [recall].projects in C:\\\\Users\\\\Administrator\\\\.capy\\\\work\\\\accept\\\\phase2b-sb\\\\.ans\\\\config.",
+        "textLen": 407
+      },
+      {
+        "name": "recall_memory",
+        "ms": 23,
+        "isError": false,
+        "structured": [
+          "closeout"
+        ],
+        "textHead": "{\n  \"query\": \"acceptance smoke\",\n  \"qdfClassification\": \"standard\",\n  \"decayActive\": true,\n  \"hitsCount\": 0,\n  \"internal\": [],\n  \"projectIndex\": [],\n  \"projectIndexNote\": \"project index unavailable: the HTTP MCP server has no per-request workspace; pass projectPaths only for projects the user listed under [recall].projects in C:\\\\Users\\\\Administrator\\\\.capy\\\\work\\\\accept\\\\phase2b-sb\\\\.ans\\\\config.",
+        "textLen": 407
+      },
+      {
+        "name": "search_web",
+        "ms": 3778,
+        "isError": false,
+        "structured": [
+          "query",
+          "totalResults",
+          "showing",
+          "results",
+          "answers",
+          "answersAvailable",
+          "providerAnswers",
+          "providersQueried",
+          "providersCancelled",
+          "partial",
+          "deadlineMs",
+          "providerElapsedMs",
+          "credentialSources",
+          "attribution",
+          "outcome",
+          "sufficiency",
+          "rounds",
+          "closeout"
+        ],
+        "textHead": "{\n  \"query\": \"TypeScript 5.9 release notes\",\n  \"totalResults\": 27,\n  \"showing\": 10,\n  \"results\": [\n    {\n      \"url\": \"typescriptlang.org/docs/handbook/release-notes/typescript-5-9.html\",\n      \"title\": \"TypeScript: Documentation - TypeScript 5.9\",\n      \"snippet\": \"TypeScript: Documentation - TypeScript 5.9\\n\\n# TypeScript 5.9\\n\\n## Minimal and Updated `tsc --init`\\n\\nFor a while, the TypeScript ",
+        "textLen": 12083
+      },
+      {
+        "name": "research_web",
+        "ms": 2542,
+        "isError": false,
+        "structured": [
+          "sufficiency",
+          "attribution",
+          "outcome",
+          "providersQueried",
+          "providersCancelled",
+          "partial",
+          "deadlineMs",
+          "providerElapsedMs",
+          "credentialSources",
+          "rounds",
+          "roundsStarted",
+          "closeout"
+        ],
+        "textHead": "{\n  \"question\": \"What is the latest Node.js LTS release line?\",\n  \"depth\": \"brief\",\n  \"roundsStarted\": 1,\n  \"rounds\": [\n    {\n      \"round\": 1,\n      \"query\": \"What is the latest Node.js LTS release line?\",\n      \"arms\": {\n        \"queried\": [\n          \"tavily\",\n          \"exa\",\n          \"anysearch\"\n        ],\n        \"answered\": [\n          \"tavily\",\n          \"exa\",\n          \"anysearch\"\n     ",
+        "textLen": 12100
+      },
+      {
+        "name": "ans_chat",
+        "ms": 9621,
+        "isError": false,
+        "structured": [
+          "usage",
+          "context",
+          "toolCalls",
+          "sessionId",
+          "closeout"
+        ],
+        "textHead": "pong\nAgent completed (tokens: 1036 in + 59 out = 1095 total)\n{\"sessionId\":\"3732bb18-dcff-4046-9049-cb6769e4aa6c\"}",
+        "textLen": 113
+      }
+    ],
+    "procsDuringCalls": [
+      {
+        "ProcessId": 13024,
+        "ParentProcessId": 19624,
+        "Name": "node.exe",
+        "CommandLine": "D:\\nodejs\\node.exe C:\\Users\\Administrator\\.capy\\worktrees\\jam_01MB78W379C2MBES5WA77228H5\\anysearch-cli\\apps\\cli\\bin\\ans-mcp.cjs --bridge",
+        "PrivMB": 27.7,
+        "WsMB": 62.3
+      },
+      {
+        "ProcessId": 18276,
+        "ParentProcessId": 13024,
+        "Name": "node.exe",
+        "CommandLine": "D:\\nodejs\\node.exe C:\\Users\\Administrator\\.capy\\worktrees\\jam_01MB78W379C2MBES5WA77228H5\\anysearch-cli\\apps\\cli\\mcp\\dist\\index.js --transport http --daemon",
+        "PrivMB": 608.8,
+        "WsMB": 602.1
+      }
+    ],
+    "dbDuringCalls": {
+      "processRecords": [
+        {
+          "entry": "mcp",
+          "pid": 18276,
+          "build": "0.4.0+5c8d29ad-dirty",
+          "started_at": "2027-01-01 03:09:48",
+          "ended_at": null
+        }
+      ],
+      "tasks": [
+        {
+          "kind": "mcp.ans_chat",
+          "c": 1
+        },
+        {
+          "kind": "mcp.query_knowledge",
+          "c": 2
+        },
+        {
+          "kind": "mcp.recall_memory",
+          "c": 2
+        },
+        {
+          "kind": "mcp.research_web",
+          "c": 1
+        },
+        {
+          "kind": "mcp.search_web",
+          "c": 1
+        }
+      ]
+    },
+    "daemonPid": 18276,
+    "bridge1Exit": {
+      "code": 0,
+      "ms": 15
+    },
+    "daemonAliveAfterIdle": false,
+    "discoveryAfterIdle": null,
+    "dbAfterIdle": {
+      "processRecords": [
+        {
+          "entry": "mcp",
+          "pid": 18276,
+          "build": "0.4.0+5c8d29ad-dirty",
+          "started_at": "2027-01-01 03:09:48",
+          "ended_at": "2027-01-01 03:10:19"
+        }
+      ],
+      "tasks": [
+        {
+          "kind": "mcp.ans_chat",
+          "c": 1
+        },
+        {
+          "kind": "mcp.query_knowledge",
+          "c": 2
+        },
+        {
+          "kind": "mcp.recall_memory",
+          "c": 2
+        },
+        {
+          "kind": "mcp.research_web",
+          "c": 1
+        },
+        {
+          "kind": "mcp.search_web",
+          "c": 1
+        }
+      ]
+    },
+    "procsAfterIdle": [],
+    "respawnInitMs": 1199,
+    "discovery3": {
+      "version": 1,
+      "url": "http://127.0.0.1:46753",
+      "pid": 5760,
+      "startedAt": "2027-01-01T03:10:31.495Z",
+      "buildId": "0.4.0+5c8d29ad-dirty",
+      "domain": "default",
+      "host": "OP",
+      "instanceId": "ba45b49f-4b2b-4c23-984a-b726fabec1c8"
+    },
+    "respawnDaemonAliveAfterIdle": false,
+    "discoveryAfterRespawnIdle": null,
+    "finalDb": {
+      "processRecords": [
+        {
+          "entry": "mcp",
+          "pid": 18276,
+          "build": "0.4.0+5c8d29ad-dirty",
+          "started_at": "2027-01-01 03:09:48",
+          "ended_at": "2027-01-01 03:10:19"
+        },
+        {
+          "entry": "mcp",
+          "pid": 5760,
+          "build": "0.4.0+5c8d29ad-dirty",
+          "started_at": "2027-01-01 03:10:31",
+          "ended_at": "2027-01-01 03:10:36"
+        }
+      ],
+      "tasks": [
+        {
+          "kind": "mcp.ans_chat",
+          "c": 1
+        },
+        {
+          "kind": "mcp.query_knowledge",
+          "c": 2
+        },
+        {
+          "kind": "mcp.recall_memory",
+          "c": 2
+        },
+        {
+          "kind": "mcp.research_web",
+          "c": 1
+        },
+        {
+          "kind": "mcp.search_web",
+          "c": 1
+        }
+      ]
+    },
+    "finishedAt": "2027-01-01T03:10:39.832Z"
+  },
+  "jobObject": {
+    "startedAt": "2027-01-01T03:12:12.753Z",
+    "sandbox": "C:/Users/Administrator/.capy/work/accept/job-sb",
+    "build": "0.4.0+5c8d29ad-dirty",
+    "probe": {
+      "status": null,
+      "timedOut": true,
+      "stderr": ""
+    },
+    "info": {
+      "payloadPid": 9584,
+      "bridgePid": 22692,
+      "daemonPid": 8244,
+      "discovery": {
+        "version": 1,
+        "url": "http://127.0.0.1:41815",
+        "pid": 8244,
+        "startedAt": "2027-01-01T03:12:18.105Z",
+        "buildId": "0.4.0+5c8d29ad-dirty",
+        "domain": "default",
+        "host": "OP",
+        "instanceId": "572e89f1-9bea-4cc8-8b30-ce64afa1540c"
+      },
+      "toolCount": 5,
+      "stderr": ""
+    },
+    "afterJobKill": {
+      "bridgeAlive": false,
+      "daemonAlive": false,
+      "payloadAlive": false,
+      "discoveryStillThere": true,
+      "discovery": {
+        "version": 1,
+        "url": "http://127.0.0.1:41815",
+        "pid": 8244,
+        "startedAt": "2027-01-01T03:12:18.105Z",
+        "buildId": "0.4.0+5c8d29ad-dirty",
+        "domain": "default",
+        "host": "OP",
+        "instanceId": "572e89f1-9bea-4cc8-8b30-ce64afa1540c"
+      }
+    },
+    "respawnMs": 1855,
+    "respawnProtocol": "2025-11-25",
+    "respawnDiscovery": {
+      "version": 1,
+      "url": "http://127.0.0.1:41824",
+      "pid": 25252,
+      "startedAt": "2027-01-01T03:12:30.832Z",
+      "buildId": "0.4.0+5c8d29ad-dirty",
+      "domain": "default",
+      "host": "OP",
+      "instanceId": "678cb975-5268-4eaa-9991-c0b24566510a"
+    },
+    "respawnNewPid": 25252,
+    "respawnDiffersFromDead": true,
+    "afterRespawnIdle": {
+      "daemonAlive": false,
+      "discovery": null
+    },
+    "processRecords": [
+      {
+        "entry": "mcp",
+        "pid": 8244,
+        "started_at": "2027-01-01 03:12:18",
+        "ended_at": null
+      },
+      {
+        "entry": "mcp",
+        "pid": 25252,
+        "started_at": "2027-01-01 03:12:30",
+        "ended_at": "2027-01-01 03:12:36"
+      }
+    ],
+    "finishedAt": "2027-01-01T03:12:39.209Z"
+  },
+  "memoryAttribution": {
+    "startedAt": "2027-01-01T03:19:57.031Z",
+    "steps": [
+      {
+        "name": "after-init+tools/list",
+        "daemon": {
+          "privMB": 99.8,
+          "wsMB": 123.8
+        },
+        "bridge": {
+          "privMB": 28.2,
+          "wsMB": 62.3
+        }
+      },
+      {
+        "name": "query_knowledge",
+        "ms": 80,
+        "daemon": {
+          "privMB": 68.1,
+          "wsMB": 102.7
+        },
+        "bridge": {
+          "privMB": 28.6,
+          "wsMB": 62
+        },
+        "isError": null,
+        "error": null,
+        "textHead": "无可查询知识适配器（adapter=none）"
+      },
+      {
+        "name": "recall_memory",
+        "ms": 10079,
+        "daemon": {
+          "privMB": 609.2,
+          "wsMB": 605.8
+        },
+        "bridge": {
+          "privMB": 28.6,
+          "wsMB": 53.3
+        },
+        "isError": null,
+        "error": null,
+        "textHead": "{\n  \"query\": \"memory attribution\",\n  \"qdfClassification\": \"standard\",\n  \"decayActive\": true,\n  \"hitsCount\": 0,\n  \"internal\": [],\n  \"projectIndex\": [],\n  \"projec"
+      },
+      {
+        "name": "search_web",
+        "ms": 4398,
+        "daemon": {
+          "privMB": 427.7,
+          "wsMB": 427.9
+        },
+        "bridge": {
+          "privMB": 28.6,
+          "wsMB": 53.8
+        },
+        "isError": null,
+        "error": null,
+        "textHead": "{\n  \"query\": \"TypeScript 5.9 release notes\",\n  \"totalResults\": 26,\n  \"showing\": 10,\n  \"results\": [\n    {\n      \"url\": \"devblogs.microsoft.com/typescript/announc"
+      },
+      {
+        "name": "research_web",
+        "ms": 3170,
+        "daemon": {
+          "privMB": 429.9,
+          "wsMB": 429.5
+        },
+        "bridge": {
+          "privMB": 29.6,
+          "wsMB": 54.3
+        },
+        "isError": null,
+        "error": null,
+        "textHead": "{\n  \"question\": \"What is the Node.js release schedule?\",\n  \"depth\": \"brief\",\n  \"roundsStarted\": 1,\n  \"rounds\": [\n    {\n      \"round\": 1,\n      \"query\": \"What is"
+      },
+      {
+        "name": "ans_chat",
+        "ms": 10881,
+        "daemon": {
+          "privMB": 528.6,
+          "wsMB": 512.9
+        },
+        "bridge": {
+          "privMB": 29.6,
+          "wsMB": 54.6
+        },
+        "isError": null,
+        "error": null,
+        "textHead": "pong\nAgent completed (tokens: 10 in + 3 out = 1037 total)\n{\"sessionId\":\"675d7bf0-8ae9-4f07-9e79-4202f80a9f5b\"}"
+      }
+    ],
+    "daemonPid": 25248,
+    "bridgePid": 20428,
+    "finishedAt": "2027-01-01T03:22:24.978Z"
+  },
+  "idleMemory": {
+    "daemonPid": 9940,
+    "points": [
+      {
+        "at": "after-init",
+        "privMB": 97.3,
+        "wsMB": 135.5
+      },
+      {
+        "at": "after-recall",
+        "privMB": 577.9,
+        "wsMB": 575.1
+      },
+      {
+        "at": "after-search",
+        "privMB": 514.4,
+        "wsMB": 515.8
+      },
+      {
+        "at": "idle-10s",
+        "privMB": 542.5,
+        "wsMB": 544
+      },
+      {
+        "at": "idle-30s",
+        "privMB": 542.5,
+        "wsMB": 544
+      },
+      {
+        "at": "idle-60s",
+        "privMB": 542.5,
+        "wsMB": 544
+      }
+    ],
+    "finishedAt": "2027-01-01T03:24:39.125Z"
+  },
+  "idle30": {
+    "startedAt": "2027-01-01T03:40:26.647Z",
+    "lastActivityAt": "2027-01-01T03:08:55.639Z",
+    "daemonPid": 11308,
+    "elapsedMsSinceLastActivity": 1891009,
+    "afterIdle": {
+      "daemonAlive": false,
+      "discovery": null,
+      "rows": [
+        {
+          "entry": "mcp",
+          "pid": 11308,
+          "build": "0.4.0+5c8d29ad-dirty",
+          "started_at": "2027-01-01 03:08:55",
+          "ended_at": "2027-01-01 03:38:55"
+        }
+      ]
+    },
+    "respawnMs": 3456,
+    "respawnProtocol": "2025-11-25",
+    "respawnTools": 5,
+    "respawnDiscovery": {
+      "version": 1,
+      "url": "http://127.0.0.1:3001",
+      "pid": 21884,
+      "startedAt": "2027-01-01T03:40:29.957Z",
+      "buildId": "0.4.0+5c8d29ad-dirty",
+      "domain": "default",
+      "host": "OP",
+      "instanceId": "08b132ad-7a55-468e-ac02-17fb0559d7b0"
+    },
+    "respawnPidDiffers": true,
+    "afterRespawnIdle": {
+      "daemonAlive": false,
+      "discovery": null,
+      "rows": [
+        {
+          "entry": "mcp",
+          "pid": 11308,
+          "build": "0.4.0+5c8d29ad-dirty",
+          "started_at": "2027-01-01 03:08:55",
+          "ended_at": "2027-01-01 03:38:55"
+        },
+        {
+          "entry": "mcp",
+          "pid": 21884,
+          "build": "0.4.0+5c8d29ad-dirty",
+          "started_at": "2027-01-01 03:40:29",
+          "ended_at": "2027-01-01 03:40:35"
+        }
+      ]
+    },
+    "finishedAt": "2027-01-01T03:40:39.750Z"
+  }
+}
