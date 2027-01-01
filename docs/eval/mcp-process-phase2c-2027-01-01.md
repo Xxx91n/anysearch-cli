@@ -25,15 +25,15 @@ Evidence for **#1137** (parent spec **#1120** §4、§6): Phase 2c 真实环境�
   node C:\Users\Administrator\.capy\work\accept\upgrade-swap-test.mjs
   ```
 
-  做法：把新构建 `apps/cli` 的 `bin` / `dist` / `mcp` / `domains` / `plugin` / `package.json` 复制到临时目录（`node_modules` 用 junction 指回 worktree），临时用户根 / 临时库隔离，`ANS_MCP_IDLE_MS=4000`；先起桥拉起 build A（`buildId=0.4.0+5c8d29ad`），改磁盘 `mcp/dist/build-info.json` 成 build B，等旧 daemon 空闲自退；再起桥拉起 build B，发一个 `research_web`（standard）请求并在请求在途时把磁盘改成 build C，看请求是否在旧 build 上跑完、之后 daemon 是否自退；最后同一个桥再发请求看是否重拉 build C。
+  做法：把新构建 `apps/cli` 的 `bin` / `dist` / `mcp` / `domains` / `plugin` / `package.json` 复制到临时目录（`node_modules` 用 junction 指回 worktree），临时用户根 / 临时库隔离，`ANS_MCP_IDLE_MS=4000`；先起桥拉起 build A（`buildId=0.4.0+5c8d29ad`），改磁盘 `mcp/dist/build-info.json` 成 build B，等旧 daemon 空闲自退；再起桥拉起 build B，发一个 `research_web`（standard）请求，等 157 ms（请求在途）把磁盘改成 build C，看请求是否在旧 build 上跑完、之后 daemon 是否自退；最后同一个桥再发请求看是否重拉 build C。
 - 文件名：`mcp-process-phase2c-2027-01-01.json` 是脚本 `-OutJson` 快照，和卡同名；`mcp-process-phase2c-sandbox-2027-01-01.json` 是补充的沙箱探针原始数据，不是 `-OutJson` 快照。
 - Read-only：沙箱探针只写临时沙箱目录；没改真实 `~/.ans`、没改全局安装、没改 Capy 配置、没改任何真实宿主配置。
 
 ## Raw JSON fields
 
-真实快照关键字段：`capturedAt=2027-01-01T11:41:47.7721048+08:00`、`n=22`、`nSource=derived`、`commit=a2b9403cb4ca9b12b66c1813a58d81752a7428e1`、`buildInfo.version=0.4.0`、`node.version=v24.22.1`、`os.version=10.0.26100`；`median.counts={mcpEntry:0, mcpBridge:0, mcpDaemon:0, cmdWrappers:22, ansMcpPaired:22}`；`median.anysearch={processCount:66, privateMB:2583.8, workingSetMB:1234.6, perJam:{privateMB:117.4, workingSetMB:56.1, processCount:3, cmdPrivateMB:2.5, ansMcpPairedPrivateMB:64.6, ansCjsPrivateMB:50.3}}`；`discovery={dir:"C:\\Users\\Administrator\\.ans\\mcp", exists:false, files:[]}`；`ports=[]`；`processRecords={available:true, dbPath:"C:\\Users\\Administrator\\.ans\\ans.db", openByEntry:{}, mcpOpen:0, totalRows:63, cliOpenMatchesAnysearch:0}`；`warnings=[]`。完整内容在同目录 JSON。
+真实快照关键字段：`capturedAt=2027-01-01T11:41:47.7721048+08:00`、`n=22`、`nSource=derived`、`commit=a2b9403cb4ca9b12b66c1813a58d81752a7428e1`、`buildInfo.version=0.4.0`、`node.version=v24.22.1`、`os.version=10.0.26100`；`median.counts={mcpEntry:0, mcpBridge:0, mcpDaemon:0, cmdWrappers:22, ansMcpPaired:22}`；`median.anysearch={processCount:66, privateMB:2583.8, workingSetMB:1234.6, perJam:{privateMB:117.4, workingSetMB:56.1, processCount:3, cmdPrivateMB:2.5, ansMcpPairedPrivateMB:64.6, ansCjsPrivateMB:50.3}}`；`sums={cmdWrappersPrivMB:55.3, ansCjsMcpPrivMB:1106.7, ansMcpPairedPrivMB:1421.8, contextModePrivMB:1340.2, ...}`；`averages={cmdWrappersPrivMB:2.5, ansCjsMcpPrivMB:50.3, ansMcpPairedPrivMB:64.6, ...}`；`excluded={contextMode:{count:22, privateMB:1340.2, workingSetMB:620.7}}`，其余 5 项都是 0；`serverJson={url:"http://127.0.0.1:33333", pid:8436}`、`serverJsonPidAlive=false`；`capyMain={pid:9604, created:"2027-01-01T07:59:02.4521840+08:00", privMB:271.3}`；`discovery={dir:"C:\\Users\\Administrator\\.ans\\mcp", exists:false, files:[]}`；`ports=[]`；`processRecords={available:true, dbPath:"C:\\Users\\Administrator\\.ans\\ans.db", openByEntry:{}, mcpOpen:0, totalRows:63, cliOpenMatchesAnysearch:0}`；`warnings=[]`。完整内容在同目录 JSON。
 
-沙箱换版模拟关键字段：build A `daemonA={pid:25476, buildId:"0.4.0+5c8d29ad"}`；改 `build-info.json` 后 `idleSelfExit={exited:true, msAfterSwap:8119, daemonAlive:false, discovery:null, rows:[{entry:"mcp", pid:25476, started_at:"2027-01-01 03:15:00", ended_at:"2027-01-01 03:15:09"}]}`；build B `daemonB={initMs:2869, discovery.buildId:"0.4.0+11111111"}`；忙时调用 `busyCall={ms:3425, isError:false, textLen:12101, daemonBAliveRightAfter:true}`；调用后 `daemonBIdleExit={exited:true, msAfterCall:8123, discovery:null, rows[1].ended_at:"2027-01-01 03:15:24"}`；重拉 build C `daemonC={respawnMs:2093, discovery.buildId:"0.4.0+22222222", toolCount:5}`；最后 `final.daemonCAlive=false`、发现清掉、三条 `process_records` 行都写了 `ended_at`。完整内容在沙箱 JSON。
+沙箱换版模拟关键字段：build A `daemonA={pid:19940, buildId:"0.4.0+5c8d29ad"}`；改 `build-info.json` 后 `idleSelfExit={exited:true, msAfterSwap:8249, daemonAlive:false, discovery:null, rows:[{entry:"mcp", pid:19940, started_at:"2027-01-01 04:01:14", ended_at:"2027-01-01 04:01:23"}]}`；build B `daemonB={initMs:3840, discovery.buildId:"0.4.0+11111111"}`；忙时调用 `busyCall={ms:5391, swappedDuringCallMs:157, isError:false, textLen:13047, daemonBAliveRightAfter:true}`；调用后 `daemonBIdleExit={exited:true, msAfterCall:8077, discovery:null, rows[1].ended_at:"2027-01-01 04:01:40"}`；重拉 build C `daemonC={respawnMs:1671, discovery.buildId:"0.4.0+22222222", toolCount:5}`；最后 `final.daemonCAlive=false`、发现清掉、三条 `process_records` 行都写了 `ended_at`。完整内容在沙箱 JSON。
 
 宿主清单（沙箱 JSON `hostsOnMachine`）：Capy 0.14.2、Claude Code 2.1.251、Antigravity `agy` 1.6.1、dsh 0.2.1-rc.2；codex、codebuddy 没装；`ans doctor` 宿主行全部“未配置”。
 
@@ -45,12 +45,13 @@ Evidence for **#1137** (parent spec **#1120** §4、§6): Phase 2c 真实环境�
 | 真实环境 anysearch 进程数 | 66（22 cmd + 22 `ans.cjs mcp` + 22 `ans-mcp.cjs`） | — | 记录（旧构建） |
 | 真实环境每 jam 私有内存 / 总私有内存 | 117.4 MB / 2583.8 MB | — | 记录（旧构建） |
 | 真实环境 `mcpDaemon` / `mcpBridge` / `mcpEntry` / `ansMcpPaired` | 0 / 0 / 0 / 22 | — | 记录（真实环境没切到桥 / 共享 child） |
+| 真实环境排除项 | context-mode 22（1340.2 MB）、1mcp 0、ans-plugin-server 0、ans-hook-* 0、ansMcpStandalone 0、mcpHttpStandalone 0 | 不计入 anysearch | 记录 |
 | Capy 共享 child 受控实测（2 jam、固定端口 3011、显式 cwd） | 没跑（Capy 配置在服务端，本机改不了；当前 Capy 还是每 jam `ans.cmd mcp`，不是共享 child） | 完成受控实测，记录是否升级 1 共享 bridge/daemon child | 没跑 |
 | 真实宿主接线 | 没跑（本机装了 Capy 0.14.2 / Claude Code 2.1.251 / Antigravity 1.6.1 / dsh 0.2.1-rc.2；codex、codebuddy 没装；`ans doctor` 宿主行全部“未配置”；全局 ans 还是旧构建，没接新构建） | 真实宿主接线验收完成 | 没跑 |
 | dsh 发现 / token / 重连（真实 daemon 重启 / 空闲退出后） | 没跑（dsh 没接 anysearch，没在真实 dsh 里跑） | 真实 daemon 重启 / 空闲退出后通过 | 没跑 |
-| 真实升级换版后旧 daemon 空闲自退 | 沙箱模拟通过（改 `build-info.json` 换版，旧 daemon 8119 ms 后自退、发现清掉、`ended_at` 非 NULL）；真实 npm 升级没跑 | 旧 daemon 空闲自退 | 部分通过（沙箱模拟）；真实升级没跑 |
-| 忙时跑完旧 build | 沙箱模拟通过（`research_web` standard 在换版期间 3425 ms 完成，`isError=false`，12 KB 结果；请求结束后 daemon 8123 ms 自退） | 忙时跑完旧 build | 通过（沙箱模拟） |
-| 重连 | 沙箱模拟通过（同一个桥下一次请求重拉新 build，2093 ms，≤ 2.5 s；新 `buildId=0.4.0+22222222`；发现更新；空闲退出正常） | 重连正常 | 通过（沙箱模拟） |
+| 真实升级换版后旧 daemon 空闲自退 | 沙箱模拟通过（改 `build-info.json` 换版，旧 daemon 8249 ms 后自退、发现清掉、`ended_at` 非 NULL）；真实 npm 升级没跑 | 旧 daemon 空闲自退 | 部分通过（沙箱模拟）；真实升级没跑 |
+| 忙时跑完旧 build | 沙箱模拟通过（`research_web` standard 请求发出后 157 ms 在途时把磁盘改成 build C；请求 5391 ms 完成，`isError=false`，13 KB 结果；请求结束后旧 daemon 8077 ms 自退） | 忙时跑完旧 build | 通过（沙箱模拟） |
+| 重连 | 沙箱模拟通过（同一个桥下一次请求重拉新 build，1671 ms，≤ 2.5 s；新 `buildId=0.4.0+22222222`；发现更新；空闲退出正常） | 重连正常 | 通过（沙箱模拟） |
 | 真实升级换版 | 没跑（没有新 npm 版本可装；沙箱只改 `build-info.json`，不是真实 npm 升级） | 真实升级通过 | 没跑 |
 
 结论：不通过，没跑全。真实 Capy 共享 child、真实宿主接线、真实升级都没跑（Capy 配置在服务端、没有新版本可装、宿主没接新构建）；只有“换版后旧 daemon 空闲自退、忙时跑完旧 build、重连”在沙箱里用真实新构建 + 改 `build-info.json` 模拟通过。

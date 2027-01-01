@@ -1,84 +1,85 @@
 {
   "schema": "acceptance-sandbox@1",
   "note": "Isolated sandbox probe of the prebuilt new build (0.4.0+5c8d29ad-dirty): simulated build swap (build-info.json changed on disk, not an npm upgrade), plus host inventory on this machine. Not the real Capy shared-child or real-host acceptance; see mcp-process-phase2c-2027-01-01.json for the real environment snapshot.",
-  "capturedAt": "2027-01-01T03:14:55.588Z",
+  "capturedAt": "2027-01-01T04:01:10.864Z",
   "buildSwap": {
-    "startedAt": "2027-01-01T03:14:55.588Z",
+    "startedAt": "2027-01-01T04:01:10.864Z",
     "sandbox": "C:/Users/Administrator/.capy/work/accept/swap-sb",
     "buildSwap": "build-info only (not npm upgrade)",
     "daemonA": {
-      "pid": 25476,
+      "pid": 19940,
       "buildId": "0.4.0+5c8d29ad"
     },
-    "bridge1InitMs": 6247,
+    "bridge1InitMs": 4207,
     "idleSelfExit": {
       "exited": true,
-      "msAfterSwap": 8119,
+      "msAfterSwap": 8249,
       "daemonAlive": false,
       "discovery": null,
       "rows": [
         {
           "entry": "mcp",
-          "pid": 25476,
+          "pid": 19940,
           "build": "0.4.0+5c8d29ad",
-          "started_at": "2027-01-01 03:15:00",
-          "ended_at": "2027-01-01 03:15:09"
+          "started_at": "2027-01-01 04:01:14",
+          "ended_at": "2027-01-01 04:01:23"
         }
       ]
     },
     "daemonB": {
-      "initMs": 2869,
+      "initMs": 3840,
       "discovery": {
         "version": 1,
-        "url": "http://127.0.0.1:52002",
-        "pid": 10220,
-        "startedAt": "2027-01-01T03:15:12.804Z",
+        "url": "http://127.0.0.1:3001",
+        "pid": 3000,
+        "startedAt": "2027-01-01T04:01:27.145Z",
         "buildId": "0.4.0+11111111",
         "domain": "default",
         "host": "OP",
-        "instanceId": "95124106-25d2-4acf-a2b7-ec69b0f132e9"
+        "instanceId": "4c1e9b67-b2ac-4d90-80c9-e92f073d3278"
       }
     },
     "busyCall": {
-      "ms": 3425,
+      "ms": 5391,
+      "swappedDuringCallMs": 157,
       "isError": false,
-      "textLen": 12101,
+      "textLen": 13047,
       "textHead": "{\n  \"question\": \"What is the Node.js release schedule?\",\n  \"depth\": \"standard\",\n  \"roundsStarted\": 1,\n  \"rounds\": [\n    {\n      \"round\": 1,\n      \"query\": \"What is the Node.js release schedule?\",\n    ",
       "daemonBAliveRightAfter": true
     },
     "daemonBIdleExit": {
       "exited": true,
-      "msAfterCall": 8123,
+      "msAfterCall": 8077,
       "daemonAlive": false,
       "discovery": null,
       "rows": [
         {
           "entry": "mcp",
-          "pid": 25476,
+          "pid": 19940,
           "build": "0.4.0+5c8d29ad",
-          "started_at": "2027-01-01 03:15:00",
-          "ended_at": "2027-01-01 03:15:09"
+          "started_at": "2027-01-01 04:01:14",
+          "ended_at": "2027-01-01 04:01:23"
         },
         {
           "entry": "mcp",
-          "pid": 10220,
+          "pid": 3000,
           "build": "0.4.0+11111111",
-          "started_at": "2027-01-01 03:15:12",
-          "ended_at": "2027-01-01 03:15:24"
+          "started_at": "2027-01-01 04:01:27",
+          "ended_at": "2027-01-01 04:01:40"
         }
       ]
     },
     "daemonC": {
-      "respawnMs": 2093,
+      "respawnMs": 1671,
       "discovery": {
         "version": 1,
-        "url": "http://127.0.0.1:52023",
-        "pid": 24764,
-        "startedAt": "2027-01-01T03:15:26.714Z",
+        "url": "http://127.0.0.1:3001",
+        "pid": 15872,
+        "startedAt": "2027-01-01T04:01:42.473Z",
         "buildId": "0.4.0+22222222",
         "domain": "default",
         "host": "OP",
-        "instanceId": "78af5d33-ce86-4f5b-8107-42694ee1113f"
+        "instanceId": "fd057ea6-1f6f-4ef2-bf33-305a5eb21d34"
       },
       "toolCount": 5
     },
@@ -88,28 +89,28 @@
       "rows": [
         {
           "entry": "mcp",
-          "pid": 25476,
+          "pid": 19940,
           "build": "0.4.0+5c8d29ad",
-          "started_at": "2027-01-01 03:15:00",
-          "ended_at": "2027-01-01 03:15:09"
+          "started_at": "2027-01-01 04:01:14",
+          "ended_at": "2027-01-01 04:01:23"
         },
         {
           "entry": "mcp",
-          "pid": 10220,
+          "pid": 3000,
           "build": "0.4.0+11111111",
-          "started_at": "2027-01-01 03:15:12",
-          "ended_at": "2027-01-01 03:15:24"
+          "started_at": "2027-01-01 04:01:27",
+          "ended_at": "2027-01-01 04:01:40"
         },
         {
           "entry": "mcp",
-          "pid": 24764,
+          "pid": 15872,
           "build": "0.4.0+22222222",
-          "started_at": "2027-01-01 03:15:26",
-          "ended_at": "2027-01-01 03:15:31"
+          "started_at": "2027-01-01 04:01:42",
+          "ended_at": "2027-01-01 04:01:46"
         }
       ]
     },
-    "finishedAt": "2027-01-01T03:15:38.122Z"
+    "finishedAt": "2027-01-01T04:01:53.830Z"
   },
   "hostsOnMachine": {
     "capy": "0.14.2 (Capy.exe FileVersion 0.14.2, ProductVersion 0.14.2.0)",
@@ -127,7 +128,7 @@
     "discoveryDirExists": false
   },
   "probeScripts": {
-    "upgrade-swap-test.mjs": "// Simulated upgrade build swap with the prebuilt new build: a running shared\n// daemon sees a different disk build-info.json and self-exits when idle, keeps\n// serving an in-flight call on the old build, and the bridge respawns the new\n// build afterwards. (Not a real npm upgrade; the swap is build-info only.)\nimport { mkdirSync, rmSync, existsSync, readFileSync, writeFileSync } from \"node:fs\";\nimport { join } from \"node:path\";\nimport { spawnSync } from \"node:child_process\";\nimport { spawnStdio, initialize } from \"./mcp-stdio-drive.mjs\";\n\nconst ROOT = \"C:/Users/Administrator/.capy/work/accept/swap-root/apps/cli\";\nconst SB = \"C:/Users/Administrator/.capy/work/accept/swap-sb\";\nconst OUT = \"C:/Users/Administrator/.capy/work/accept/upgrade-swap-result.json\";\nconst BI_MCP = join(ROOT, \"mcp\", \"dist\", \"build-info.json\");\nconst BI_CLI = join(ROOT, \"dist\", \"build-info.json\");\nrmSync(SB, { recursive: true, force: true });\nmkdirSync(join(SB, \".ans\"), { recursive: true });\nconst env = { ...process.env, USERPROFILE: SB, HOME: SB, ANS_MCP_IDLE_MS: \"4000\" };\nconst entry = join(ROOT, \"bin/ans-mcp.cjs\");\nconst discPath = join(SB, \".ans\", \"mcp\", \"default.json\");\nconst dbPath = join(SB, \".ans\", \"ans.db\");\nconst out = { startedAt: new Date().toISOString(), sandbox: SB, buildSwap: \"build-info only (not npm upgrade)\" };\n\nconst sleep = (ms) => new Promise((r) => setTimeout(r, ms));\nconst pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };\nconst readDisc = () => (existsSync(discPath) ? JSON.parse(readFileSync(discPath, \"utf8\")) : null);\nfunction setBuild(tag, builtAt) {\n  const info = {\n    schema: \"anysearch/installation@1\", packageName: \"@anysearch-cli/cli\", version: \"0.4.0\",\n    commit: tag, dirty: false, builtAt,\n  };\n  writeFileSync(BI_MCP, JSON.stringify(info, null, 2) + \"\\n\");\n  writeFileSync(BI_CLI, JSON.stringify(info, null, 2) + \"\\n\");\n}\nfunction dbRows() {\n  const r = spawnSync(process.execPath, [\"-e\", `\n    const Database = require('C:/Users/Administrator/.capy/worktrees/jam_01MB78W379C2MBES5WA77228H5/anysearch-cli/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3');\n    const db = new Database(${JSON.stringify(dbPath)}, { readonly: true });\n    console.log(JSON.stringify(db.prepare('select entry, pid, build, started_at, ended_at from process_records order by id').all()));\n  `], { encoding: \"utf8\" });\n  return JSON.parse(r.stdout || \"[]\");\n}\n\nconst A = \"5c8d29addf5189f0d2544a4fe16848fc49a6aa81\";\nconst B = \"1111111111111111111111111111111111111111\";\nconst C = \"2222222222222222222222222222222222222222\";\nsetBuild(A, \"2027-01-01T01:38:43.682Z\");\n\n// 1. daemon on build A\nconst bridge1 = spawnStdio(entry, [\"--bridge\"], { env, cwd: SB });\nawait bridge1.ready;\nconst init1 = await initialize(bridge1);\nawait bridge1.request(\"tools/list\", {});\nconst discA = readDisc();\nout.daemonA = { pid: discA?.pid, buildId: discA?.buildId };\nout.bridge1InitMs = Math.round(init1.handshakeMs);\n\n// 2. swap disk build to B; idle daemon A must self-exit after two idle checks\nsetBuild(B, \"2027-01-01T03:20:00.000Z\");\nconst swapAt = Date.now();\nlet exitedAt = null;\nfor (let i = 0; i < 40; i++) {\n  await sleep(500);\n  if (!pidAlive(discA.pid)) { exitedAt = Date.now(); break; }\n}\nout.idleSelfExit = {\n  exited: exitedAt !== null,\n  msAfterSwap: exitedAt ? exitedAt - swapAt : null,\n  daemonAlive: pidAlive(discA.pid),\n  discovery: readDisc(),\n  rows: dbRows(),\n};\nbridge1.close();\nawait bridge1.exited;\n\n// 3. next bridge spawns build B\nconst bridge2 = spawnStdio(entry, [\"--bridge\"], { env, cwd: SB });\nconst tB = performance.now();\nawait bridge2.ready;\nconst initB = await initialize(bridge2);\nout.daemonB = { initMs: Math.round(initB.at - tB), discovery: readDisc() };\nawait bridge2.request(\"tools/list\", {});\n\n// 4. busy call on B while disk swaps to C: call must finish on B\nsetBuild(C, \"2027-01-01T03:25:00.000Z\");\nconst callAt = performance.now();\nconst pending = bridge2.request(\"tools/call\", { name: \"research_web\", arguments: { question: \"What is the Node.js release schedule?\", depth: \"standard\" } }, 120000);\nconst callResult = await pending;\nconst callMs = Math.round(callResult.at - callAt);\nconst r = callResult.msg?.result;\nconst text = (r?.content || []).map((c) => c.text || \"\").join(\"\\n\");\nout.busyCall = {\n  ms: callMs,\n  isError: r?.isError ?? false,\n  textLen: text.length,\n  textHead: text.slice(0, 200),\n  daemonBAliveRightAfter: pidAlive(out.daemonB.discovery.pid),\n};\n// wait for idle exit after the call\nconst afterCall = Date.now();\nlet exitedB = null;\nfor (let i = 0; i < 40; i++) {\n  await sleep(500);\n  if (!pidAlive(out.daemonB.discovery.pid)) { exitedB = Date.now(); break; }\n}\nout.daemonBIdleExit = {\n  exited: exitedB !== null,\n  msAfterCall: exitedB ? exitedB - afterCall : null,\n  daemonAlive: pidAlive(out.daemonB.discovery.pid),\n  discovery: readDisc(),\n  rows: dbRows(),\n};\n\n// 5. same bridge spawns build C on the next request\nconst tC = performance.now();\nconst listC = await bridge2.request(\"tools/list\", {});\nout.daemonC = {\n  respawnMs: Math.round(listC.at - tC),\n  discovery: readDisc(),\n  toolCount: listC.msg?.result?.tools?.length,\n};\nbridge2.close();\nawait bridge2.exited;\nawait sleep(11000);\nout.final = {\n  daemonCAlive: out.daemonC.discovery?.pid ? pidAlive(out.daemonC.discovery.pid) : null,\n  discovery: readDisc(),\n  rows: dbRows(),\n};\nout.finishedAt = new Date().toISOString();\nwriteFileSync(OUT, JSON.stringify(out, null, 1));\nconsole.log(JSON.stringify(out, null, 1));\n",
+    "upgrade-swap-test.mjs": "// Simulated upgrade build swap with the prebuilt new build: a running shared\r\n// daemon sees a different disk build-info.json and self-exits when idle, keeps\r\n// serving an in-flight call on the old build, and the bridge respawns the new\r\n// build afterwards. (Not a real npm upgrade; the swap is build-info only.)\r\nimport { mkdirSync, rmSync, existsSync, readFileSync, writeFileSync } from \"node:fs\";\r\nimport { join } from \"node:path\";\r\nimport { spawnSync } from \"node:child_process\";\r\nimport { spawnStdio, initialize } from \"./mcp-stdio-drive.mjs\";\r\n\r\nconst ROOT = \"C:/Users/Administrator/.capy/work/accept/swap-root/apps/cli\";\r\nconst SB = \"C:/Users/Administrator/.capy/work/accept/swap-sb\";\r\nconst OUT = \"C:/Users/Administrator/.capy/work/accept/upgrade-swap-result.json\";\r\nconst BI_MCP = join(ROOT, \"mcp\", \"dist\", \"build-info.json\");\r\nconst BI_CLI = join(ROOT, \"dist\", \"build-info.json\");\r\nrmSync(SB, { recursive: true, force: true });\r\nmkdirSync(join(SB, \".ans\"), { recursive: true });\r\nconst env = { ...process.env, USERPROFILE: SB, HOME: SB, ANS_MCP_IDLE_MS: \"4000\" };\r\nconst entry = join(ROOT, \"bin/ans-mcp.cjs\");\r\nconst discPath = join(SB, \".ans\", \"mcp\", \"default.json\");\r\nconst dbPath = join(SB, \".ans\", \"ans.db\");\r\nconst out = { startedAt: new Date().toISOString(), sandbox: SB, buildSwap: \"build-info only (not npm upgrade)\" };\r\n\r\nconst sleep = (ms) => new Promise((r) => setTimeout(r, ms));\r\nconst pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };\r\nconst readDisc = () => (existsSync(discPath) ? JSON.parse(readFileSync(discPath, \"utf8\")) : null);\r\nfunction setBuild(tag, builtAt) {\r\n  const info = {\r\n    schema: \"anysearch/installation@1\", packageName: \"@anysearch-cli/cli\", version: \"0.4.0\",\r\n    commit: tag, dirty: false, builtAt,\r\n  };\r\n  writeFileSync(BI_MCP, JSON.stringify(info, null, 2) + \"\\n\");\r\n  writeFileSync(BI_CLI, JSON.stringify(info, null, 2) + \"\\n\");\r\n}\r\nfunction dbRows() {\r\n  const r = spawnSync(process.execPath, [\"-e\", `\r\n    const Database = require('C:/Users/Administrator/.capy/worktrees/jam_01MB78W379C2MBES5WA77228H5/anysearch-cli/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3');\r\n    const db = new Database(${JSON.stringify(dbPath)}, { readonly: true });\r\n    console.log(JSON.stringify(db.prepare('select entry, pid, build, started_at, ended_at from process_records order by id').all()));\r\n  `], { encoding: \"utf8\" });\r\n  return JSON.parse(r.stdout || \"[]\");\r\n}\r\n\r\nconst A = \"5c8d29addf5189f0d2544a4fe16848fc49a6aa81\";\r\nconst B = \"1111111111111111111111111111111111111111\";\r\nconst C = \"2222222222222222222222222222222222222222\";\r\nsetBuild(A, \"2027-01-01T01:38:43.682Z\");\r\n\r\n// 1. daemon on build A\r\nconst bridge1 = spawnStdio(entry, [\"--bridge\"], { env, cwd: SB });\r\nawait bridge1.ready;\r\nconst init1 = await initialize(bridge1);\r\nawait bridge1.request(\"tools/list\", {});\r\nconst discA = readDisc();\r\nout.daemonA = { pid: discA?.pid, buildId: discA?.buildId };\r\nout.bridge1InitMs = Math.round(init1.handshakeMs);\r\n\r\n// 2. swap disk build to B; idle daemon A must self-exit after two idle checks\r\nsetBuild(B, \"2027-01-01T03:20:00.000Z\");\r\nconst swapAt = Date.now();\r\nlet exitedAt = null;\r\nfor (let i = 0; i < 40; i++) {\r\n  await sleep(500);\r\n  if (!pidAlive(discA.pid)) { exitedAt = Date.now(); break; }\r\n}\r\nout.idleSelfExit = {\r\n  exited: exitedAt !== null,\r\n  msAfterSwap: exitedAt ? exitedAt - swapAt : null,\r\n  daemonAlive: pidAlive(discA.pid),\r\n  discovery: readDisc(),\r\n  rows: dbRows(),\r\n};\r\nbridge1.close();\r\nawait bridge1.exited;\r\n\r\n// 3. next bridge spawns build B\r\nconst bridge2 = spawnStdio(entry, [\"--bridge\"], { env, cwd: SB });\r\nconst tB = performance.now();\r\nawait bridge2.ready;\r\nconst initB = await initialize(bridge2);\r\nout.daemonB = { initMs: Math.round(initB.at - tB), discovery: readDisc() };\r\nawait bridge2.request(\"tools/list\", {});\r\n\r\n// 4. busy call on B while disk swaps to C: call must finish on B\r\nconst callAt = performance.now();\r\nconst pending = bridge2.request(\"tools/call\", { name: \"research_web\", arguments: { question: \"What is the Node.js release schedule?\", depth: \"standard\" } }, 120000);\r\nawait sleep(150);\r\nsetBuild(C, \"2027-01-01T03:25:00.000Z\");\r\nconst swappedDuringCallMs = Math.round(performance.now() - callAt);\r\nconst callResult = await pending;\r\nconst callMs = Math.round(callResult.at - callAt);\r\nconst r = callResult.msg?.result;\r\nconst text = (r?.content || []).map((c) => c.text || \"\").join(\"\\n\");\r\nout.busyCall = {\r\n  ms: callMs,\r\n  swappedDuringCallMs,\r\n  isError: r?.isError ?? false,\r\n  textLen: text.length,\r\n  textHead: text.slice(0, 200),\r\n  daemonBAliveRightAfter: pidAlive(out.daemonB.discovery.pid),\r\n};\r\n// wait for idle exit after the call\r\nconst afterCall = Date.now();\r\nlet exitedB = null;\r\nfor (let i = 0; i < 40; i++) {\r\n  await sleep(500);\r\n  if (!pidAlive(out.daemonB.discovery.pid)) { exitedB = Date.now(); break; }\r\n}\r\nout.daemonBIdleExit = {\r\n  exited: exitedB !== null,\r\n  msAfterCall: exitedB ? exitedB - afterCall : null,\r\n  daemonAlive: pidAlive(out.daemonB.discovery.pid),\r\n  discovery: readDisc(),\r\n  rows: dbRows(),\r\n};\r\n\r\n// 5. same bridge spawns build C on the next request\r\nconst tC = performance.now();\r\nconst listC = await bridge2.request(\"tools/list\", {});\r\nout.daemonC = {\r\n  respawnMs: Math.round(listC.at - tC),\r\n  discovery: readDisc(),\r\n  toolCount: listC.msg?.result?.tools?.length,\r\n};\r\nbridge2.close();\r\nawait bridge2.exited;\r\nawait sleep(11000);\r\nout.final = {\r\n  daemonCAlive: out.daemonC.discovery?.pid ? pidAlive(out.daemonC.discovery.pid) : null,\r\n  discovery: readDisc(),\r\n  rows: dbRows(),\r\n};\r\nout.finishedAt = new Date().toISOString();\r\nwriteFileSync(OUT, JSON.stringify(out, null, 1));\r\nconsole.log(JSON.stringify(out, null, 1));\r\n",
     "mcp-stdio-drive.mjs": "// Drive a newline-delimited JSON-RPC stdio MCP child and record timings.\n// Scratch helper for manual acceptance; not part of the repo.\nimport { spawn } from \"node:child_process\";\n\nexport function spawnStdio(entry, args, { env, cwd, label = \"mcp\" } = {}) {\n  const t0 = performance.now();\n  const child = spawn(process.execPath, [entry, ...args], {\n    env, cwd, stdio: [\"pipe\", \"pipe\", \"pipe\"], windowsHide: true,\n  });\n  const events = [];\n  let stderr = \"\";\n  child.stderr.on(\"data\", (c) => { stderr += c.toString(); });\n  let buf = \"\";\n  const pending = new Map();\n  let nextId = 1;\n  let spawnedAt = null;\n  const ready = new Promise((resolve) => { child.once(\"spawn\", () => { spawnedAt = performance.now(); resolve(); }); });\n  const exited = new Promise((resolve) => child.once(\"exit\", (code, signal) => resolve({ code, signal, at: performance.now() })));\n  child.stdout.on(\"data\", (c) => {\n    buf += c.toString();\n    let i;\n    while ((i = buf.indexOf(\"\\n\")) >= 0) {\n      const line = buf.slice(0, i); buf = buf.slice(i + 1);\n      if (!line.trim()) continue;\n      let msg; try { msg = JSON.parse(line); } catch { continue; }\n      if (msg.id !== undefined && pending.has(msg.id)) {\n        const p = pending.get(msg.id); pending.delete(msg.id);\n        p.resolve({ msg, at: performance.now() });\n      }\n    }\n  });\n  function request(method, params, timeoutMs = 60000) {\n    const id = nextId++;\n    const body = JSON.stringify({ jsonrpc: \"2.0\", id, method, ...(params ? { params } : {}) }) + \"\\n\";\n    return new Promise((resolve, reject) => {\n      const timer = setTimeout(() => { pending.delete(id); reject(new Error(\"timeout \" + method)); }, timeoutMs);\n      pending.set(id, { resolve: (v) => { clearTimeout(timer); resolve(v); } });\n      child.stdin.write(body);\n    });\n  }\n  function notify(method, params) {\n    child.stdin.write(JSON.stringify({ jsonrpc: \"2.0\", method, ...(params ? { params } : {}) }) + \"\\n\");\n  }\n  return {\n    child, events, ready, exited, request, notify,\n    get stderr() { return stderr; },\n    get spawnedAt() { return spawnedAt; },\n    get t0() { return t0; },\n    close() { try { child.stdin.end(); } catch {} },\n    kill() { try { child.kill(); } catch {} },\n  };\n}\n\nexport async function initialize(client, { protocolVersion = \"2025-11-25\", clientName = \"acceptance\" } = {}) {\n  const sentAt = performance.now();\n  const { msg, at } = await client.request(\"initialize\", {\n    protocolVersion, capabilities: {}, clientInfo: { name: clientName, version: \"1.0\" },\n  });\n  const handshakeMs = at - sentAt;\n  client.notify(\"notifications/initialized\");\n  return { msg, at, handshakeMs };\n}\n"
   }
 }

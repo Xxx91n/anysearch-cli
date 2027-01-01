@@ -205,30 +205,6 @@
       ]
     }
   ],
-  "earlierRunAt0306Utc": {
-    "note": "First isolated stdio run before other acceptance probes were running; saved only in the session log, not as a separate raw file.",
-    "runs": [
-      {
-        "run": 1,
-        "coldStartMs": 2398,
-        "handshakeMs": 2398,
-        "warmToolsListMs": null
-      },
-      {
-        "run": 2,
-        "coldStartMs": 1375,
-        "handshakeMs": 1375,
-        "warmToolsListMs": null
-      },
-      {
-        "run": 3,
-        "coldStartMs": 1078,
-        "handshakeMs": 1078,
-        "warmToolsListMs": null
-      }
-    ],
-    "medianColdStartMs": 1375
-  },
   "finishedAt": "2027-01-01T03:42:32.561Z",
   "probeScripts": {
     "phase1-check.mjs": "import { mkdirSync, rmSync, existsSync, writeFileSync, readFileSync } from \"node:fs\";\r\nimport { join } from \"node:path\";\r\nimport { spawnSync } from \"node:child_process\";\r\nimport { spawnStdio, initialize } from \"./mcp-stdio-drive.mjs\";\r\n\r\nconst NEW = \"C:/Users/Administrator/.capy/worktrees/jam_01MB78W379C2MBES5WA77228H5/anysearch-cli/apps/cli\";\r\nconst SB = \"C:/Users/Administrator/.capy/work/accept/phase1-sb\";\r\nconst OUT = \"C:/Users/Administrator/.capy/work/accept/phase1-result.json\";\r\nrmSync(SB, { recursive: true, force: true });\r\nmkdirSync(join(SB, \".ans\"), { recursive: true });\r\nconst env = { ...process.env, USERPROFILE: SB, HOME: SB };\r\nconst entry = join(NEW, \"bin/ans.cjs\");\r\nconst out = { label: \"phase1-stdio-sandbox\", startedAt: new Date().toISOString(), entry, buildInfo: JSON.parse(readFileSync(join(NEW, \"dist/build-info.json\"), \"utf8\")), runs: [] };\r\n\r\n// help / version / installation fast paths in a clean sandbox\r\n{\r\n  const sb = join(SB, \"fastpath\");\r\n  mkdirSync(sb, { recursive: true });\r\n  const e = { ...process.env, USERPROFILE: sb, HOME: sb };\r\n  const t = performance.now();\r\n  const help = spawnSync(process.execPath, [entry, \"mcp\", \"--help\"], { env: e, cwd: sb, encoding: \"utf8\" });\r\n  out.help = { ms: Math.round(performance.now() - t), status: help.status, stderrHead: (help.stderr || \"\").split(\"\\n\")[0], dbCreated: existsSync(join(sb, \".ans\", \"ans.db\")) };\r\n  const ver = spawnSync(process.execPath, [entry, \"mcp\", \"--version\"], { env: e, cwd: sb, encoding: \"utf8\" });\r\n  out.version = { status: ver.status, stdout: ver.stdout.trim() };\r\n  const inst = spawnSync(process.execPath, [entry, \"mcp\", \"--installation\"], { env: e, cwd: sb, encoding: \"utf8\" });\r\n  let parsed = null; try { parsed = JSON.parse(inst.stdout); } catch {}\r\n  out.installation = { status: inst.status, entryRole: parsed?.entryRole, executable: parsed?.executable, commit: parsed?.commit, dirty: parsed?.dirty };\r\n}\r\n\r\nfor (let i = 1; i <= 3; i++) {\r\n  const sb = join(SB, \"run\" + i);\r\n  mkdirSync(join(sb, \".ans\"), { recursive: true });\r\n  const runEnv = { ...env, USERPROFILE: sb, HOME: sb };\r\n  const t0 = performance.now();\r\n  const client = spawnStdio(entry, [\"mcp\"], { env: runEnv, cwd: sb });\r\n  await client.ready;\r\n  const init = await initialize(client);\r\n  const coldStartMs = Math.round(init.at - t0);\r\n  const list1 = await client.request(\"tools/list\", {});\r\n  const list1Ms = Math.round(list1.at - t0);\r\n  const tList2 = performance.now();\r\n  const list2 = await client.request(\"tools/list\", {});\r\n  const warmToolsListMs = Math.round(performance.now() - tList2);\r\n  const tList3 = performance.now();\r\n  const list3 = await client.request(\"tools/list\", {});\r\n  const warmToolsListMs2 = Math.round(performance.now() - tList3);\r\n  const ps = spawnSync(\"powershell\", [\"-NoProfile\", \"-Command\",\r\n    `Get-CimInstance Win32_Process | Where-Object { $_.ParentProcessId -eq ${client.child.pid} -or $_.ProcessId -eq ${client.child.pid} } | Select-Object ProcessId,ParentProcessId,Name,@{n='PrivMB';e={[math]::Round($_.PrivatePageCount/1MB,1)}},@{n='WsMB';e={[math]::Round($_.WorkingSetSize/1MB,1)}} | ConvertTo-Json -Compress`],\r\n    { encoding: \"utf8\" });\r\n  client.close();\r\n  const exit = await client.exited;\r\n  out.runs.push({\r\n    run: i, coldStartMs, handshakeMs: Math.round(init.handshakeMs),\r\n    protocolVersion: init.msg?.result?.protocolVersion, toolCount: list2.msg?.result?.tools?.length,\r\n    list1Ms, warmToolsListMs, warmToolsListMs2,\r\n    exitCode: exit.code, tree: ps.stdout.trim() ? JSON.parse(ps.stdout.trim()) : null,\r\n    stderr: client.stderr.slice(0, 300),\r\n  });\r\n}\r\nconst dbFile = join(SB, \"run3\", \".ans\", \"ans.db\");\r\nout.dbExists = existsSync(dbFile);\r\nif (out.dbExists) {\r\n  const Database = (await import(\"file:///C:/Users/Administrator/.capy/worktrees/jam_01MB78W379C2MBES5WA77228H5/anysearch-cli/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/index.js\")).default;\r\n  const db = new Database(dbFile, { readonly: true });\r\n  out.processRecords = db.prepare(\"select entry, pid, build, started_at, ended_at from process_records order by id\").all();\r\n  db.close();\r\n}\r\nout.coldStartMedianMs = [...out.runs.map((r) => r.coldStartMs)].sort((a, b) => a - b)[1];\r\nout.finishedAt = new Date().toISOString();\r\nwriteFileSync(OUT, JSON.stringify(out, null, 1));\r\nconsole.log(JSON.stringify(out, null, 1));\r\n",
