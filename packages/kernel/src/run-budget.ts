@@ -345,8 +345,10 @@ export class RunBudgetCycle {
     let expire: () => void = () => {};
     const expired = new Promise<"still-running">((resolve) => { expire = () => resolve("still-running"); });
     const timer = setTimeout(expire, ms);
-    // A waiting caller must not be the reason a process stays alive.
-    timer.unref?.();
+    // Design: the timer stays ref'd while a caller awaits this race. Unref'd,
+    // an idle loop (a test process, a short-lived CLI) drains before the
+    // bounded window closes and the awaited drain never resolves; it is
+    // cleared in the finally below, so the wait costs at most `ms`.
     // A failed tail is no longer pending, and this method must never throw out of
     // a closeout path. Clear only the tail THIS call captured: a later run may
     // already have installed its own.
