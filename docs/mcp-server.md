@@ -10,9 +10,11 @@ history live in [limitations.md](limitations.md).
 
 ```bash
 ans-mcp                                            # stdio transport (default)
+ans-mcp --bridge                                   # thin stdio bridge to the shared HTTP daemon
 ans-mcp --transport http --port 3001               # Streamable HTTP (standalone)
 ans-mcp --transport http --daemon                  # shared daemon for the Active Domain
 ans mcp                                            # same process, routed by the product launcher
+ans mcp --bridge                                   # same thin stdio bridge through the launcher
 ans mcp --daemon                                   # same shared daemon through the launcher
 ans mcp status                                     # read-only status for the Active Domain
 ```
@@ -38,7 +40,7 @@ starts or stops a server, kills a process, mints a token, or writes the
 database. `ans mcp stop` is not implemented; unknown subcommands exit 2.
 
 From a source checkout, the same entry is
-`node apps/mcp/dist/index.js [--transport http] [--port <n>] [--daemon]`.
+`node apps/mcp/dist/index.js [--bridge | [--transport http] [--port <n>] [--daemon]]`.
 
 The Active Domain is resolved the same way every other entry resolves it
 (`resolveActiveDomain`, `packages/store/src/local-service.ts`): `ANS_DOMAIN`
@@ -147,6 +149,46 @@ stdio never enables idle exit) or when its process is stopped.
   not principal isolation. Multiple principals need separate stores, daemons
   and tokens, or OS/network isolation; a shared bearer only blocks
   unauthenticated callers.
+
+### Thin stdio bridge (`--bridge`)
+
+`ans-mcp --bridge` (or `ans mcp --bridge`, routed in-process by the product
+launcher) speaks newline-delimited JSON-RPC on stdin/stdout for one host
+session and forwards each request to the Active Domain's shared HTTP daemon
+(`POST /mcp`). `--bridge` cannot be combined with `--transport`, `--daemon`,
+or `--port` (exit 2).
+
+- **Thin dependency boundary** — the entry dispatcher loads only the bridge
+  module and Node-builtins-only store/kernel subpaths. It does not load the
+  retrieval engine, SQLite (`better-sqlite3`), the MCP SDK, Express, provider
+  SDKs, or pi-ai; it never opens the database or registers a `process_records`
+  row (the shared daemon owns both).
+- **Discovery, reuse, and on-demand spawn** — before each connection or
+  reconnect, the bridge resolves the Active Domain (`ANS_DOMAIN`, including
+  an explicit empty value, else `~/.ans/config.env`), reads
+  `~/.ans/mcp/<domain>.json`, and probes `/health` with the read-only bearer
+  (`ANS_MCP_KEY > ANS_SERVER_TOKEN > ~/.ans/server-token`, never minting a
+  token file). A healthy daemon matching `instanceId`, `domain`, and `pid` is
+  reused (including an older build that has not idle-exited yet). Otherwise
+  the bridge spawns `ans-mcp --transport http --daemon` detached in
+  `~/.ans/mcp-neutral` (anchoring any relative path env vars against the
+  bridge's cwd first) and waits for `/health`. Repeated startup failures back
+  off exponentially (500 ms up to 30 s, opening a 30 s circuit after 8
+  attempts; 60 s of stable uptime resets the history) and return immediate
+  errors while backed off.
+- **Forwarding, workspace, and cancellation** — the bridge resolves the
+  calling host's project root from its own `cwd` at startup and sends it as a
+  percent-encoded `x-ans-project` header (omitted when `cwd` is not inside a
+  project). It tracks the negotiated `MCP-Protocol-Version` (downgrading
+  `2026-07-28` to `2025-11-25`) on non-initialize requests, and translates
+  `notifications/cancelled` into aborting the matching in-flight HTTP fetch.
+- **Exit and reconnect** — on stdin EOF, the bridge waits for in-flight
+  work and stdout writes to drain and exits without killing the daemon. On
+  `SIGINT` / `SIGTERM`, it flushes buffered stdout (up to 5 s) and exits
+  immediately without waiting for in-flight requests or killing the daemon.
+  If the daemon crashes or idle-exits, every pending request fails with an
+  explicit JSON-RPC error and is never replayed automatically; the next
+  request re-reads discovery and spawns a fresh daemon.
 
 The engine lives for the whole process. DB handles open once, and the
 current domain's provider set and `sources.weights` are fixed when the engine is
@@ -1059,6 +1101,13 @@ listener. The LLM trio configures `ans_chat` and the next-question call in
 `research_web`. stdio has no transport-level auth; it runs as the process that
 spawned it.
 
+For the full daemon vs. standalone HTTP boundary — mandatory Bearer auth on
+`/health` and `/mcp`, loopback `Host`/`Origin` (403 before 401), loopback-only
+CORS, 1 MiB body cap, `ANS_MCP_URL` remote-endpoint caveat, and the
+same-OS-user trust boundary shared by the daemon, bridge, and resident plugin
+service — see [Shared daemon (`--daemon`)](#shared-daemon---daemon) and
+[limitations.md](limitations.md).
+
 ## Upstream provider transport matrix
 
 Two axes are easy to mix up: the **MCP server transport** (stdio or
@@ -1131,18 +1180,19 @@ wall or a dead session — is not called again in the same run (#610).
 
 ## Verification
 
-These commands are the repo's MCP verification ladder. The first two need no
+These commands are the repo's MCP verification ladder. The first four need no
 provider or LLM keys.
 
 | Command | What it proves |
 |---------|----------------|
 | `pnpm -C apps/mcp check` | TypeScript typecheck of the server source (`src/**/*.ts`). The test files run through `tsx` and are not part of this `tsc` pass. |
-| `pnpm -C apps/mcp test` | Source-level suites: tool registration/schemas, abstain, failure semantics, protocol-version negotiation, cancellation (search + `ans_chat`), shared LLM cache, client attribution, provider diagnostics, research depth. |
+| `pnpm -C apps/mcp test` | Source-level suites: tool registration/schemas, abstain, failure semantics, protocol-version negotiation, cancellation (search + `ans_chat`), shared LLM cache, client attribution, provider diagnostics, research depth, `recall_memory` plugin-server fallback degradation, shared daemon lifecycle/security/idle exit, thin stdio bridge forwarding/backoff, and `ans mcp status`. |
+| `pnpm -r build` (or building both `@anysearch-cli/mcp` and `@anysearch-cli/cli`) then `node scripts/mcp-dist-graph.mjs` | Checks both built `apps/mcp/dist` and `apps/cli/mcp/dist` static and dynamic import graphs (both directories are required): `index.js` static imports stay Node-builtins-only for `--help`, stdio/bridge chunks never pull `express` or `@modelcontextprotocol/node`, the HTTP chunk stays isolated and lazy-loaded, and every chunk lives beside `index.js`. |
 | `pnpm --filter @anysearch-cli/mcp build` then `node scripts/mcp-smoke.mjs` | The **built** `dist/index.js`, on both transports: stdio and stateless-HTTP `initialize`, `tools/list` with all five tools and their type descriptions, and protocol-version negotiation (`2026-07-28` → `2025-11-25`, legacy echo). No provider or LLM keys are required because it never calls a tool. Unset `ANS_MCP_KEY` first: the smoke's `/health` probe sends no auth header and would time out. CI runs `--help` separately before this script. |
-| `node scripts/ship-gate.mjs` | The release gate: workspace check/test/build, pack + install verification, a real stdio `initialize`, the packaged CLI/MCP observation round-trip, stdout purity, and boot with a scrubbed environment and no provider backend (the boot still succeeds when providers fail). |
+| `node scripts/ship-gate.mjs` | The release gate: workspace check/test/build, pack + install verification, `mcp-dist-graph` on workspace `apps/mcp/dist` and `apps/cli/mcp/dist`, a real stdio `initialize`, the packaged CLI/MCP observation round-trip, stdout purity (with bridge stdout framing checked separately), and boot with a scrubbed environment and no provider backend (the boot still succeeds when providers fail). |
 | `pnpm check` / `pnpm test` (root scripts; `pnpm -r check` / `pnpm -r test` also work) | Whole-workspace typecheck / test. Before any non-docs merge, rebase onto current `origin/main`, pass `pnpm gate` locally, and verify CI `check-build` is green (see [agents/gate-rules.md](agents/gate-rules.md)). |
 | conformance heartbeat (`.github/workflows/conformance.yml`) | Scheduled `@modelcontextprotocol/conformance` run against the HTTP transport. It targets stable `2025-11-25`, expects no known failures, and is **non-blocking by design** (spec drift is surfaced, not gated). |
-| `ans-mcp --help` (or `ans mcp --help`); `curl 127.0.0.1:3001/health`; `curl -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -X POST 127.0.0.1:3001/mcp -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'` | Manual liveness. The POST needs both content types in `Accept`, or the locked SDK returns 406. With `ANS_MCP_KEY` set, every request (including `/health`) needs the bearer header; a request without it returns 401. |
+| `ans-mcp --help` (or `ans mcp --help`); `ans mcp status`; `curl 127.0.0.1:3001/health`; `curl -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -X POST 127.0.0.1:3001/mcp -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'` | Manual liveness and read-only daemon status. The POST needs both content types in `Accept`, or the locked SDK returns 406. In `--daemon` mode (or standalone with `ANS_MCP_KEY` set), every request including `/health` requires `Authorization: Bearer <token>`; a missing or wrong token returns 401. |
 
 `node scripts/ship-gate.mjs` is the release verdict. A green `apps/mcp`
 suite alone does not prove the packaged artifact boots or that the protocol
@@ -1154,4 +1204,4 @@ channel stays clean.
 - [vertical-domains.md](vertical-domains.md) — vertical vocabulary snapshot and upstream semantics.
 - [rag-adapters.md](rag-adapters.md) — `none` / `note` / `fts` adapters, injection shape, and budgets.
 - [agents/domain.md](agents/domain.md) — single-context documentation convention.
-- Host-specific registration and hooks: [claude-integration.md](claude-integration.md), [codex-integration.md](codex-integration.md), [codebuddy-integration.md](codebuddy-integration.md), [antigravity-integration.md](antigravity-integration.md), [deepseek-harness-integration.md](deepseek-harness-integration.md).
+- Host-specific registration and hooks: [claude-integration.md](claude-integration.md), [codex-integration.md](codex-integration.md), [codebuddy-integration.md](codebuddy-integration.md), [antigravity-integration.md](antigravity-integration.md), [deepseek-harness-integration.md](deepseek-harness-integration.md), [capy-integration.md](capy-integration.md).

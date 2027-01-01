@@ -28,7 +28,7 @@ Resolution rules (`resolveActiveDomain` in `packages/store/src/local-service.ts`
 - Process `ANS_DOMAIN` wins over `~/.ans/config.env`.
 - An explicitly empty `ANS_DOMAIN=""` means "no domain selected" and does **not** fall back to `~/.ans/config.env`.
 - `ans domain <name>` validates the name, inheritance chain, and TOML schema before writing anything. If validation fails, the previous selection stays untouched and the command exits nonzero.
-- `ans-mcp` reads the same resolution chain at startup (process `ANS_DOMAIN` first, then `~/.ans/config.env`) and snapshots the domain for the lifetime of the server process.
+- `ans-mcp` reads the same resolution chain at startup (process `ANS_DOMAIN` first, then `~/.ans/config.env`) and snapshots the domain for the lifetime of the server process. The thin stdio bridge (`ans-mcp --bridge`) re-resolves the active domain before each new connection or reconnect, and `ans mcp` never copies `ANS_DOMAIN` from `~/.ans/config.env` into the child environment, so a later `ans domain` switch lets new connections reach the new domain's shared daemon.
 - `ans domain` warns on stderr about domains that exist only in `<project>/.ans/domains/` (the CLI can load them, but the shared daemon's neutral cwd cannot) and still exits 0.
 
 ## Strict Failure on Declared Domains (`DomainConstraintError`)

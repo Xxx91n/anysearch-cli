@@ -22,7 +22,7 @@ Instead, you and your package manager handle file replacement, while `ans upgrad
 Read-only check of whether it is safe to start an upgrade. It reports three things:
 
 1. **Admission state**: open (new tasks are accepted) or closed (a pause from an earlier `wait` is still active).
-2. **In-flight tasks**: every open row in `task_records`, stating whether this host can confirm the owning process is still alive (`alive`, `process gone while row stayed open`, or `different host, cannot confirm`). Open `process_records` rows alone do **not** block an upgrade — a long-lived MCP server stays alive continuously, so treating its PID as an unfinished task would make `wait` hang forever.
+2. **In-flight tasks**: every open row in `task_records`, stating whether this host can confirm the owning process is still alive (`alive`, `process gone while row stayed open`, or `different host, cannot confirm`). Open `process_records` rows alone do **not** block an upgrade — a long-lived MCP server stays alive continuously, so treating its PID as an unfinished task would make `wait` hang forever. Note that an `alive` status only confirms the PID is currently in use on this host; the OS can recycle PIDs after a crash, so check `startedAt` when a row looks unusually old.
 3. **Installed vs. running versions**: which build is on disk and which entries are still running an older build (see [Why Two Versions Are Reported Separately](#why-two-versions-are-reported-separately)).
 
 `status` also displays the most recent switch record (timestamp, previous/new version, and how many entries needed reconnection) so you do not have to open `~/.ans/.upgrade-history.json` manually.
@@ -40,7 +40,7 @@ ans upgrade wait --timeout 120000
 - While admission is closed, new paid/work requests are refused immediately — the CLI exits **`4`** and MCP tools return `errorKind: "upgrade-in-progress"` — and they are **never queued or replayed**. Just rerun them after the upgrade.
 - Status, diagnostics (`ans doctor`), the `ans upgrade` subcommands themselves, and the tail work of already-accepted requests (indexing, audit, summaries, settlement) keep running so nothing loses data.
 - Once every open task drains, `wait` writes a **pause record** (`~/.ans/.upgrade-pause.json`) recording the version currently on disk and prints that it is safe to install new files. It **keeps admission closed**; `finish` reopens admission so there is no unguarded window between "ready to swap" and "swap finished".
-- If tasks do not drain before `--timeout` (default `120000` ms), `wait` exits `1`, names every remaining blocker, and changes no files. It never reports the program as updated.
+- If tasks do not drain before `--timeout` (default `120000` ms), `wait` exits `1`, names every remaining blocker, and changes no files. It never reports the program as updated. Note that the 120 s default is shorter than a worst-case `ans_chat` call (300 s client turn budget plus up to 90 s for background summary drain, roughly 390 s); when a long `ans_chat` turn is in flight, pass a larger `--timeout` (for example `--timeout 420000`).
 
 ### Handling Stuck Tasks or Aborting a Pause
 
@@ -78,7 +78,7 @@ If you are moving off an older pre-0.2.0 multi-package global install, see [Migr
 Run this after installing the new package:
 
 1. Compares the current on-disk version against the pause record. **If they match, `finish` refuses**: the install step did not replace the files, so claiming the upgrade succeeded would be false. Admission stays closed.
-2. When the version changed, `finish` appends a **switch record** to `~/.ans/.upgrade-history.json` (keeping the last 20 entries): from-version, to-version, timestamp, which entries are still running the old version, and which entries did not record their version. Those last two categories stay separate so "unknown" is never misreported as "old".
+2. When the version changed, `finish` appends a **switch record** to `~/.ans/.upgrade-history.json` (keeping the last 20 entries): from-version, to-version, timestamp, which entries are still running the old version (`pendingReconnect`), and which entries did not record their version (`unknownReconnect`). Those last two categories stay separate so "unknown" is never misreported as "old". Both lists are **point-in-time snapshots** recorded when `finish` runs and are not updated later: an HTTP MCP daemon listed in `pendingReconnect` may exit on its own once idle (see [Why Two Versions Are Reported Separately](#why-two-versions-are-reported-separately)), while the saved switch record keeps the snapshot from `finish`.
 3. Reopens admission and removes the pause record.
 4. Lists entries that still need a restart or reconnect, and prints the path to any pre-upgrade database backup (**report only** — restoring an older snapshot would discard post-upgrade writes, so no command does it automatically).
 
@@ -120,7 +120,13 @@ A long-lived MCP server can stay up across an entire upgrade: disk already has `
 
 When the on-disk copy has no `dist/build-info.json` (for example, running straight from source), there is no baseline to compare against: every entry reports as indeterminate, and `finish` refuses to write a fabricated switch record.
 
-Upgrades take effect via **restart or reconnect**, not transparent hot swap. AnySearch never restarts processes behind your back; you choose when to restart each host.
+Upgrades take effect via **restart or reconnect**, not transparent hot swap. AnySearch never restarts or force-kills processes behind your back; you choose when to restart each host.
+
+HTTP MCP servers (both `--daemon` and standalone `--transport http`) still respect idle exit and build changes safely:
+
+- While upgrade admission is closed or `~/.ans/.upgrade-pause.json` exists, an HTTP MCP server does **not** idle-exit; new tool calls are refused with `upgrade-in-progress` (never queued or replayed), while already-accepted work finishes on the running build.
+- After `ans upgrade finish` reopens admission and removes the pause record, an idle HTTP MCP server with idle exit enabled (`ANS_MCP_IDLE_MS > 0`, default 30 minutes; `0` disables the timer completely) checks on-disk `build-info.json` when its idle timer fires: if it sees a new valid `buildId` different from its own, it waits one additional idle cycle and exits only after reading the same new `buildId` twice in a row (avoiding half-installed windows); when `build-info.json` is missing, corrupt, or still the same build, it exits on the normal idle window. Busy calls finish on the old build first.
+- When using the thin stdio bridge (`ans-mcp --bridge`), the bridge keeps forwarding to a healthy old daemon until it exits, then spawns the new on-disk build automatically on the next request. A `pendingReconnect` entry in `~/.ans/.upgrade-history.json` remains a snapshot from `finish` time even after that old daemon exits on its own.
 
 ## Migrating from the Legacy Multi-Package Layout
 

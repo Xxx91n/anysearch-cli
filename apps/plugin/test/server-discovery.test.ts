@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -143,3 +143,58 @@ test("published address: a probe that cannot classify the pid keeps the record",
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("published address: writes via a unique temp file without touching a fixed .tmp sibling", () => {
+  const { home, env } = homeEnv("registry-unique-tmp");
+  try {
+    const target = serverRegistryPath(env);
+    const fixedTmp = target + ".tmp";
+    writeServerRegistry("http://127.0.0.1:45684", env);
+    writeFileSync(fixedTmp, "sentinel", "utf8");
+
+    writeServerRegistry("http://127.0.0.1:45685", env);
+
+    assert.equal(readServerRegistry(env)?.url, "http://127.0.0.1:45685");
+    assert.equal(existsSync(fixedTmp), true, "a pre-existing fixed .tmp file must not be overwritten or renamed");
+    assert.equal(readFileSync(fixedTmp, "utf8"), "sentinel");
+    assert.deepEqual(
+      readdirSync(join(home, ".ans")).sort(),
+      [".permissions.json", "server.json", "server.json.tmp"],
+      "no stray unique temp files remain after writeServerRegistry (permission record is the only extra)",
+    );
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("published address: ANS_SERVER_REGISTRY override does not touch ~/.ans", () => {
+  const { home, env } = homeEnv("registry-override");
+  try {
+    const override = join(home, "custom", "server.json");
+    writeServerRegistry("http://127.0.0.1:45686", { ...env, ANS_SERVER_REGISTRY: override });
+    assert.equal(readServerRegistry({ ...env, ANS_SERVER_REGISTRY: override })?.url, "http://127.0.0.1:45686");
+    assert.equal(existsSync(join(home, ".ans")), false, "override path must not create ~/.ans");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test(
+  "published address: server.json inherits the owner-only ~/.ans ACL on Windows",
+  { skip: process.platform !== "win32" ? "Windows ACLs are only real on Windows" : false },
+  () => {
+    const { home, env } = homeEnv("registry-acl");
+    try {
+      const path = writeServerRegistry("http://127.0.0.1:45687", env);
+      const icacls = join(process.env.SystemRoot || "C:\\Windows", "System32", "icacls.exe");
+      const rootListed = execFileSync(icacls, [join(home, ".ans")], { encoding: "utf8", windowsHide: true });
+      assert.doesNotMatch(rootListed, /\(I\)/, "user root must disable broad inheritance: " + rootListed);
+      const listed = execFileSync(icacls, [path], { encoding: "utf8", windowsHide: true });
+      assert.doesNotMatch(listed, /BUILTIN\\Users|Authenticated Users|Everyone/i, listed);
+      assert.match(listed, /SYSTEM/i, listed);
+      assert.match(listed, /Administrators/i, listed);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  },
+);

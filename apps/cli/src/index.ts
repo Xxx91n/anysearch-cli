@@ -50,7 +50,7 @@ const help = [
   "            两种模式的进度写到标准错误，失败时退出非零",
   "  recommend Suggest a domain for a free-text task (top-3 + confidence, never auto-switches)",
   " domain Switch Active Domain (cc-persona TOML)",
-  "  mcp       Start the anysearch MCP server via the ans launcher (stdio or HTTP transport; see ans-mcp --help)",
+  "  mcp       Start or inspect the anysearch MCP server via the ans launcher (stdio, --bridge, HTTP/--daemon, or status; see ans-mcp --help)",
   HOST_HELP_LINE,
   " pref Manage T0 durable preferences (remember, pref review - /0025)",
   " memory Memory embeddings maintenance (" + BACKFILL_VECTORS_SUBCOMMAND + ")",

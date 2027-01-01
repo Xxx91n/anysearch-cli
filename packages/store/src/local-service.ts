@@ -16,7 +16,7 @@
 // directory: one file per user root, read by every project's hooks.
 // ANS_SERVER_URL and ANS_SERVER_TOKEN stay the explicit override channel.
 import { randomBytes } from "node:crypto";
-import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   ansConfigEnvPath,
@@ -26,10 +26,11 @@ import {
   ansServerTokenPath,
   isPathInside,
 } from "./ans-paths.js";
+import { writeJsonAtomic } from "./atomic-json.js";
 import { loopbackUrl } from "./loopback.js";
 import { applyOwnerOnly, currentUserSid, errorText, verifyOwnerOnly, warnOwnerOnlyOnce } from "./file-protection.js";
 import { pidIsAlive } from "./process-liveness.js";
-import { ensureUserRootProtected, permissionsRecordUsable, readPermissionsRecord } from "./user-root-permissions.js";
+import { ensureProtectedParentDir, ensureUserRootProtected, permissionsRecordUsable, readPermissionsRecord } from "./user-root-permissions.js";
 
 export const DEFAULT_SERVER_URL = "http://127.0.0.1:33333";
 
@@ -361,10 +362,8 @@ export function writeServerRegistry(url: string, env: NodeJS.ProcessEnv = proces
   if (!origin) throw new Error("server registry only accepts a loopback http(s) URL");
   const path = serverRegistryPath(env);
   const entry: ServerRegistryEntry = { url: origin, pid: process.pid, startedAt: new Date().toISOString() };
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = path + ".tmp";
-  writeFileSync(tmp, JSON.stringify(entry) + "\n", { encoding: "utf8", mode: 0o600 });
-  renameSync(tmp, path);
+  ensureProtectedParentDir(path, env, { protectUserRoot: !env.ANS_SERVER_REGISTRY?.trim() });
+  writeJsonAtomic(path, entry);
   return path;
 }
 

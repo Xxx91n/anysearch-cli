@@ -6,9 +6,9 @@
 // outside `ans`. See docs/research/windows-acl-owner-only.md.
 
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { hostname, userInfo } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { ansHomeDir, samePath } from "./ans-paths.js";
 import { applyOwnerOnly, currentUserSid, errorText, verifyOwnerOnly, type OwnerOnlyResult } from "./file-protection.js";
 
@@ -221,6 +221,23 @@ export function ensureUserRootProtected(
       "同机其他账户可能读到或改写里面的数据库和令牌。");
   }
   return { ok: outcome.ok, ...(warned ? { warned: true } : {}), ...(outcome.ok ? {} : { reason: outcome.reason }) };
+}
+
+/**
+ * 保证本地发现文件的父目录存在（POSIX 下 0700）。
+ * `protectUserRoot` 为 true 时，先建并收紧 `~/.ans`，让 Windows 下新文件继承私有 ACL。
+ */
+export function ensureProtectedParentDir(
+  filePath: string,
+  env: NodeJS.ProcessEnv,
+  opts: { protectUserRoot: boolean },
+): void {
+  if (opts.protectUserRoot) {
+    const home = ansHomeDir(env);
+    if (!existsSync(home)) mkdirSync(home, { recursive: true, mode: 0o700 });
+    ensureUserRootProtected(env);
+  }
+  mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
 }
 
 /** Tests only: forget warning dedupe between cases. */
