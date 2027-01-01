@@ -14,6 +14,10 @@
 
 ## Unreleased
 
+## 0.5.0 — 2027-01-01（共享 MCP daemon 与薄桥；数据文件名改名）
+
+一句话说清：**`ans mcp` 不再多起一个 node，多个 jam 共用一套薄桥 + 共享 daemon（默认空闲 30 分钟自退、换版后旧 daemon 自退、新请求自动重拉）；同时把数据文件名和环境变量改成 `ans` 前缀（破坏性变更，不兼容旧名）。**
+
 ### Added
 
 - **Capy 集成文档（#1134）**：新增 `docs/capy-integration.md`，写清 Capy 服务端配置位置、Phase 1 零配置同进程路由与 Phase 2 薄 stdio 桥（`ans-mcp --bridge`）+ 共享 daemon 表单填法、「Also listens on」/ token / headers 限制、共享 child 尚未实测（归 Phase 2c 人工验收）、常驻插件服务手动启动、协议兼容与测量脚本入口。
