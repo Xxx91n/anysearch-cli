@@ -46,15 +46,15 @@ Evidence for **#1135** (parent spec **#1120** §6): Phase 1 MCP 进程与内存�
 | 每 jam 工作集（辅助） | 56.1 MB（中位数；同一时刻总计 1234.6 MB） | 不设跨时间门槛 | 记录 |
 | `ansMcpPaired` | 22 | Phase 1 起应为 0 | 不通过（真实环境）；沙箱新构建 0（没有配对子进程）→ 通过（沙箱） |
 | `mcpEntry` | 0 | Phase 1：= N（22） | 不通过（真实环境）；沙箱新构建每次 1 个 node → 通过（沙箱） |
-| `process_records` open `entry=mcp` | 0（脚本读 `~/.ans/ans.db`；真实旧构建的 jam 写在 `~/.ans/anysearch.db`，`ans.db` 里没有当前 jam 的行） | Phase 1：每 jam 1 条 | 不可比 / 没跑（真实环境）；沙箱新构建每次 1 条 → 通过（沙箱） |
-| `process_records` open `entry=cli` 且 pid 是 anysearch MCP 进程 | 0（同上，旧构建写在 `anysearch.db`） | Phase 1 起应为 0 | 不可比 / 没跑（真实环境）；沙箱新构建 0 条 → 通过（沙箱） |
+| `process_records` open `entry=mcp` | 0（脚本读 `~/.ans/ans.db`；真实旧构建的 jam 写在 `~/.ans/anysearch.db`，`ans.db` 里没有当前 jam 的行） | Phase 1：每 jam 1 条 | 不可比 / 没跑（真实环境）；沙箱新构建第 3 次运行查库 1 条（三次运行各用独立库，只查了第 3 次的库）→ 通过（沙箱单次查库） |
+| `process_records` open `entry=cli` 且 pid 是 anysearch MCP 进程 | 0（同上，旧构建写在 `anysearch.db`） | Phase 1 起应为 0 | 不可比 / 没跑（真实环境）；沙箱新构建第 3 次运行 0 条 → 通过（沙箱单次查库） |
 | 排除项 | context-mode 22（1340.2 MB）、1mcp 0、ans-plugin-server 0、ans-hook-* 0、ansMcpStandalone 0、mcpHttpStandalone 0 | 不计入 anysearch | 记录 |
 | 冷启动 `ans-mcp`（沙箱新构建，3 次中位数） | 2299 ms（2831 / 1219 / 2299）；更早一次 1375 ms（2398 / 1375 / 1078） | Phase 1：≤ 2 s | 不通过 / 波动（当前机器 CPU 满载时中位数 2299 ms；空闲时 1375 ms，需在空闲机器复测） |
-| 握手（热进程） | 热桥 spawn→initialize 198 ms（Phase 2b 沙箱 JSON `bridgeDaemon.warmBridgeInitMs`）；stdio 热 `tools/list` 往返 2–3 ms；stdio 沙箱 JSON 的 `handshakeMs` 2817 / 1213 / 2290 ms 含冷启动时间 | Phase 1：≤ 200 ms | 热握手通过（桥 198 ms；stdio 热 `tools/list` 2–3 ms 往返）；stdio 冷 `initialize` 含启动时间，记录 |
+| 握手（热进程） | Phase 1 stdio 的热 `initialize` 没单独测（stdio 连接只有一次 `initialize`，要等进程启动完才读 stdin；沙箱 `handshakeMs` 2817 / 1213 / 2290 ms 含冷启动）；热 `tools/list` 往返 2–3 ms 只是 `tools/list`，不是 `initialize`；热桥 `initialize` 198 ms 是 Phase 2b 的 `ans-mcp --bridge`（Phase 2b 沙箱 JSON `bridgeDaemon.warmBridgeInitMs`），不是 Phase 1 的 `ans.cjs mcp` | Phase 1：≤ 200 ms | 没测 / 不可比（Phase 1 stdio 热握手没测；Phase 2b 桥 198 ms 仅作参考） |
 | Capy 零配置 | 没跑（真实环境全局安装还是旧构建，没法验证现有 `ans.cmd mcp` 在新构建下零配置生效） | 现有配置不改就生效 | 没跑 |
 | 88 jam 快照 | 没跑（采样时本机 22 个 jam） | 通过 | 没跑 |
 
-结论：不通过，没跑全。真实 Capy 环境还是 Phase 1 之前的 0.4.0+a2b9403c：每 jam 仍是 3 个进程、`ansMcpPaired=22`、`mcpEntry=0`、每 jam 私有 117.4 MB，三条硬线都没过；预构建新构建在隔离沙箱里验到单 node、1 条 `entry=mcp`、无 `entry=cli`、稳态私有约 63 MB、热 `tools/list` 2–3 ms，但冷启动中位数 2299 ms 超过 2 s（机器满载；空闲时 1375 ms），真实 Capy 零配置和 88 jam 没跑。
+结论：不通过，没跑全。真实 Capy 环境还是 Phase 1 之前的 0.4.0+a2b9403c：每 jam 仍是 3 个进程、`ansMcpPaired=22`、`mcpEntry=0`、每 jam 私有 117.4 MB，三条硬线都没过；预构建新构建在隔离沙箱里验到单 node、第 3 次运行查库 1 条 `entry=mcp`、无 `entry=cli`、稳态私有约 63 MB、热 `tools/list` 2–3 ms；Phase 1 stdio 的热 `initialize` 握手没单独测，冷启动中位数 2299 ms 超过 2 s（机器满载；空闲时 1375 ms），真实 Capy 零配置和 88 jam 没跑。
 
 ## Scope
 

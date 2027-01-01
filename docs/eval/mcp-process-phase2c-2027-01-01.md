@@ -25,7 +25,7 @@ Evidence for **#1137** (parent spec **#1120** §4、§6): Phase 2c 真实环境�
   node C:\Users\Administrator\.capy\work\accept\upgrade-swap-test.mjs
   ```
 
-  做法：把新构建 `apps/cli` 的 `bin` / `dist` / `mcp` / `domains` / `plugin` / `package.json` 复制到临时目录（`node_modules` 用 junction 指回 worktree），沙箱 HOME/DB 隔离，`ANS_MCP_IDLE_MS=4000`；先起桥拉起 build A（`buildId=0.4.0+5c8d29ad`），改磁盘 `mcp/dist/build-info.json` 成 build B，等旧 daemon 空闲自退；再起桥拉起 build B，发一个 `research_web`（standard）请求并在请求在途时把磁盘改成 build C，看请求是否在旧 build 上跑完、之后 daemon 是否自退；最后同一个桥再发请求看是否重拉 build C。
+  做法：把新构建 `apps/cli` 的 `bin` / `dist` / `mcp` / `domains` / `plugin` / `package.json` 复制到临时目录（`node_modules` 用 junction 指回 worktree），临时用户根 / 临时库隔离，`ANS_MCP_IDLE_MS=4000`；先起桥拉起 build A（`buildId=0.4.0+5c8d29ad`），改磁盘 `mcp/dist/build-info.json` 成 build B，等旧 daemon 空闲自退；再起桥拉起 build B，发一个 `research_web`（standard）请求并在请求在途时把磁盘改成 build C，看请求是否在旧 build 上跑完、之后 daemon 是否自退；最后同一个桥再发请求看是否重拉 build C。
 - 文件名：`mcp-process-phase2c-2027-01-01.json` 是脚本 `-OutJson` 快照，和卡同名；`mcp-process-phase2c-sandbox-2027-01-01.json` 是补充的沙箱探针原始数据，不是 `-OutJson` 快照。
 - Read-only：沙箱探针只写临时沙箱目录；没改真实 `~/.ans`、没改全局安装、没改 Capy 配置、没改任何真实宿主配置。
 
@@ -33,7 +33,7 @@ Evidence for **#1137** (parent spec **#1120** §4、§6): Phase 2c 真实环境�
 
 真实快照关键字段：`capturedAt=2027-01-01T11:41:47.7721048+08:00`、`n=22`、`nSource=derived`、`commit=a2b9403cb4ca9b12b66c1813a58d81752a7428e1`、`buildInfo.version=0.4.0`、`node.version=v24.22.1`、`os.version=10.0.26100`；`median.counts={mcpEntry:0, mcpBridge:0, mcpDaemon:0, cmdWrappers:22, ansMcpPaired:22}`；`median.anysearch={processCount:66, privateMB:2583.8, workingSetMB:1234.6, perJam:{privateMB:117.4, workingSetMB:56.1, processCount:3, cmdPrivateMB:2.5, ansMcpPairedPrivateMB:64.6, ansCjsPrivateMB:50.3}}`；`discovery={dir:"C:\\Users\\Administrator\\.ans\\mcp", exists:false, files:[]}`；`ports=[]`；`processRecords={available:true, dbPath:"C:\\Users\\Administrator\\.ans\\ans.db", openByEntry:{}, mcpOpen:0, totalRows:63, cliOpenMatchesAnysearch:0}`；`warnings=[]`。完整内容在同目录 JSON。
 
-沙箱换版模拟关键字段：build A `daemonA={pid:25476, buildId:"0.4.0+5c8d29ad"}`；改 `build-info.json` 后 `idleSelfExit={exited:true, msAfterSwap:8119, daemonAlive:false, discovery:null, rows:[{entry:"mcp", pid:25476, started_at:"2027-01-01 03:15:00", ended_at:"2027-01-01 03:15:09"}]}`；build B `daemonB={initMs:2869, buildId:"0.4.0+11111111"}`；忙时调用 `busyCall={ms:3425, isError:false, textLen:12101, daemonBAliveRightAfter:true}`；调用后 `daemonBIdleExit={exited:true, msAfterCall:8123, discovery:null, ended_at:"2027-01-01 03:15:24"}`；重拉 build C `daemonC={respawnMs:2093, buildId:"0.4.0+22222222", toolCount:5}`；最后 `final.daemonCAlive=false`、发现清掉、三条 `process_records` 行都写了 `ended_at`。完整内容在沙箱 JSON。
+沙箱换版模拟关键字段：build A `daemonA={pid:25476, buildId:"0.4.0+5c8d29ad"}`；改 `build-info.json` 后 `idleSelfExit={exited:true, msAfterSwap:8119, daemonAlive:false, discovery:null, rows:[{entry:"mcp", pid:25476, started_at:"2027-01-01 03:15:00", ended_at:"2027-01-01 03:15:09"}]}`；build B `daemonB={initMs:2869, discovery.buildId:"0.4.0+11111111"}`；忙时调用 `busyCall={ms:3425, isError:false, textLen:12101, daemonBAliveRightAfter:true}`；调用后 `daemonBIdleExit={exited:true, msAfterCall:8123, discovery:null, rows[1].ended_at:"2027-01-01 03:15:24"}`；重拉 build C `daemonC={respawnMs:2093, discovery.buildId:"0.4.0+22222222", toolCount:5}`；最后 `final.daemonCAlive=false`、发现清掉、三条 `process_records` 行都写了 `ended_at`。完整内容在沙箱 JSON。
 
 宿主清单（沙箱 JSON `hostsOnMachine`）：Capy 0.14.2、Claude Code 2.1.251、Antigravity `agy` 1.6.1、dsh 0.2.1-rc.2；codex、codebuddy 没装；`ans doctor` 宿主行全部“未配置”。
 
