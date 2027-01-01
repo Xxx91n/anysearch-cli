@@ -36,9 +36,13 @@ jobs:
       # Not --experimental-test-coverage: stdout table only, no cross-process
       # merge, cannot feed Codecov. No --all: under tsx a src file no run
       # loads has no runtime source map for c8.
+      # Design: --merge-async reads and merges the temp coverage files one at
+      # a time. Without it c8 parses every process's report into memory up
+      # front and the full suite overflows the default 4 GB heap after all
+      # tests pass; c8 documents the flag as the fix for that OOM.
       - name: Run tests with coverage
         if: ${{ steps.setup.outputs.run-coverage != 'false' }}
-        run: pnpm exec c8 --reporter=lcov --report-dir=coverage --src "packages/*/src/**" --src "apps/*/src/**" -- pnpm test
+        run: pnpm exec c8 --merge-async --reporter=lcov --report-dir=coverage --src "packages/*/src/**" --src "apps/*/src/**" -- pnpm test
 
       # Design: a missing or empty report is a broken lane; the assert
       # guarantees "no file => red" — fail_ci_if_error alone does not.
