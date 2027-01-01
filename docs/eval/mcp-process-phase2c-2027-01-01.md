@@ -63,6 +63,9 @@ Evidence for **#1137** (parent spec **#1120** §4、§6): Phase 2c 真实环境�
 - 沙箱换版不是真实 npm 升级：只改 `mcp/dist/build-info.json`（和 `dist/build-info.json`）的 commit / builtAt，让 buildId 变化；`ans upgrade` 的 `pendingReconnect` / `unknownReconnect` 流程没验。
 - 沙箱构建是 0.4.0+5c8d29ad-dirty（另一个 worktree 的预构建产物，没重新编译），比 main HEAD 427f978b 少一个 kernel `run-budget` 定时器修复。
 - 沙箱用 `ANS_MCP_IDLE_MS=4000` 让两次空闲检查在约 8 秒内跑完；默认 30 分钟下，旧 daemon 需要最多两个空闲周期（最长约 60 分钟）才会自退，没有实测。
+- 换版脚本 `setBuild()` 写 `dirty: false`，所以 build A 的 buildId 是 `0.4.0+5c8d29ad`（代码还是预构建的 `0.4.0+5c8d29ad-dirty` 产物）；build C 与磁盘 buildId 相同，关桥后一次空闲检查（约 4 秒）自退，`final` 是关桥后等 11 秒读的最终状态，不是计时数据。
+- 耗时口径：`bridge1InitMs` 和 `daemonB.initMs` 从桥 spawn 算到 `initialize`，`daemonC.respawnMs` 是已有桥上 `tools/list` 请求到响应（含 daemon C 拉起和初始化）；三个数不要横向直接比。
+- 探针脚本是这次实际运行的临时脚本（路径写死本机），原样嵌在沙箱 JSON 的 `probeScripts` 里只作留档，不是仓库脚本。
 - Capy 共享 child 受控实测需要改 Capy 服务端 MCP 配置（固定端口 3011、显式 cwd、2 jam），本机做不到；真实宿主接线需要把新构建装进全局环境并在真实宿主里连接，没做；真实升级需要新版本发布，没做。
 - 本机宿主清单只证明装了哪些宿主，不代表接线通过。
 - 参考时点固定写这两个：27 对（2026-12-26 03:46，3.17 GB private）和 88 对（2026-12-26 21:21，10.33 GB private）；别拿不同 jam 数的绝对总量直接比。

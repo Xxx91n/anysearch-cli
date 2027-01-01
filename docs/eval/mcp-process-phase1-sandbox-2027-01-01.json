@@ -116,6 +116,7 @@
     }
   ],
   "coldStartMedianMs": 2299,
+  "dbExists": true,
   "processRecords": [
     {
       "entry": "mcp",
