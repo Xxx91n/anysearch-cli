@@ -73,7 +73,7 @@ Evidence for **#1136** (parent spec **#1120** §6): Phase 2b MCP 进程与内存
 
 - 沙箱不是真实 Capy 多 jam：没有 88 个 jam、没有 Capy 的 `mcp_sync` / 宿主生命周期、没有真实升级换版。
 - 沙箱构建是 0.4.0+5c8d29ad-dirty（另一个 worktree 的预构建产物，没重新编译），比 main HEAD 427f978b 少一个 kernel `run-budget` 定时器修复。
-- 沙箱用临时用户根（`USERPROFILE` / `HOME`）和临时库，模型缓存从 `~/.ans/models` 拷贝；真实联网调用用了本机环境变量里的 key（没写进证据）；`recall_memory` 首调包含模型加载（5–10 秒），热调 23 ms。
+- 沙箱用临时用户根（`USERPROFILE` / `HOME`）和临时库，模型缓存从 `~/.ans/models` 拷贝；真实联网调用用了本机环境变量里的 key（没写进证据）；`recall_memory` 首调包含模型加载（2.3–10.1 秒：两次首调 2300 ms 和 10079 ms），热调 23 ms。
 - daemon 内存是 PrivatePageCount 点测；`recall_memory` 加载 embedding 模型后 daemon 常驻约 430–610 MB，静置 60 秒不回落（与“daemon 空闲 ≤ 80 MB”通过线冲突，需要决定是改通过线还是做内存回收）。
 - 延迟受机器负载影响大：采样时 CPU 100%（Capy 22 个 jam、context-mode、浏览器等同时跑），冷启动和重拉时间波动大；工作集只做同一时刻辅助。
 - 参考时点固定写这两个：27 对（2026-12-26 03:46，3.17 GB private）和 88 对（2026-12-26 21:21，10.33 GB private）；别拿不同 jam 数的绝对总量直接比。
