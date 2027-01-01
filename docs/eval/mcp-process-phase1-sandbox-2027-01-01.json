@@ -1,0 +1,233 @@
+{
+  "schema": "acceptance-sandbox@1",
+  "note": "Isolated sandbox probe of the prebuilt new build (0.4.0+5c8d29ad-dirty). This is not the installed product and not the real Capy multi-jam environment; the real environment snapshot is in mcp-process-phase1-2027-01-01.json.",
+  "capturedAt": "2027-01-01T03:42:09.612Z",
+  "build": {
+    "schema": "anysearch/installation@1",
+    "packageName": "@anysearch-cli/cli",
+    "version": "0.4.0",
+    "commit": "5c8d29addf5189f0d2544a4fe16848fc49a6aa81",
+    "dirty": true,
+    "builtAt": "2027-01-01T01:38:43.682Z"
+  },
+  "helpVersionInstallation": {
+    "help": {
+      "ms": 524,
+      "status": 0,
+      "stderrHead": "Usage: ans-mcp [command] [options]",
+      "dbCreated": false
+    },
+    "version": {
+      "status": 0,
+      "stdout": "0.4.0"
+    },
+    "installation": {
+      "status": 0,
+      "entryRole": "ans-mcp",
+      "executable": "C:\\Users\\Administrator\\.capy\\worktrees\\jam_01MB78W379C2MBES5WA77228H5\\anysearch-cli\\apps\\cli\\mcp\\dist\\index.js",
+      "commit": "5c8d29addf5189f0d2544a4fe16848fc49a6aa81",
+      "dirty": true
+    }
+  },
+  "stdioRuns": [
+    {
+      "run": 1,
+      "coldStartMs": 2831,
+      "handshakeMs": 2817,
+      "protocolVersion": "2025-11-25",
+      "toolCount": 5,
+      "list1Ms": 2842,
+      "warmToolsListMs": 2,
+      "warmToolsListMs2": 2,
+      "exitCode": 0,
+      "tree": [
+        {
+          "ProcessId": 1144,
+          "ParentProcessId": 23872,
+          "Name": "node.exe",
+          "PrivMB": 96.6,
+          "WsMB": 125.9
+        },
+        {
+          "ProcessId": 21672,
+          "ParentProcessId": 1144,
+          "Name": "conhost.exe",
+          "PrivMB": 1.2,
+          "WsMB": 7.1
+        }
+      ],
+      "stderr": "anysearch MCP server: stdio transport ready\n"
+    },
+    {
+      "run": 2,
+      "coldStartMs": 1219,
+      "handshakeMs": 1213,
+      "protocolVersion": "2025-11-25",
+      "toolCount": 5,
+      "list1Ms": 1226,
+      "warmToolsListMs": 2,
+      "warmToolsListMs2": 2,
+      "exitCode": 0,
+      "tree": [
+        {
+          "ProcessId": 23200,
+          "ParentProcessId": 23872,
+          "Name": "node.exe",
+          "PrivMB": 97.6,
+          "WsMB": 126.3
+        },
+        {
+          "ProcessId": 16140,
+          "ParentProcessId": 23200,
+          "Name": "conhost.exe",
+          "PrivMB": 1.2,
+          "WsMB": 7.1
+        }
+      ],
+      "stderr": "anysearch MCP server: stdio transport ready\n"
+    },
+    {
+      "run": 3,
+      "coldStartMs": 2299,
+      "handshakeMs": 2290,
+      "protocolVersion": "2025-11-25",
+      "toolCount": 5,
+      "list1Ms": 2308,
+      "warmToolsListMs": 3,
+      "warmToolsListMs2": 3,
+      "exitCode": 0,
+      "tree": [
+        {
+          "ProcessId": 22096,
+          "ParentProcessId": 23872,
+          "Name": "node.exe",
+          "PrivMB": 97.6,
+          "WsMB": 126.2
+        },
+        {
+          "ProcessId": 23624,
+          "ParentProcessId": 22096,
+          "Name": "conhost.exe",
+          "PrivMB": 1.2,
+          "WsMB": 7.1
+        }
+      ],
+      "stderr": "anysearch MCP server: stdio transport ready\n"
+    }
+  ],
+  "coldStartMedianMs": 2299,
+  "processRecords": [
+    {
+      "entry": "mcp",
+      "pid": 22096,
+      "build": "0.4.0+5c8d29ad-dirty",
+      "started_at": "2027-01-01 03:42:27",
+      "ended_at": "2027-01-01 03:42:32"
+    }
+  ],
+  "memoryComparison": [
+    {
+      "label": "new-ans-mcp-stdio",
+      "pid": 20184,
+      "points": [
+        {
+          "at": "init",
+          "privMB": 95,
+          "wsMB": 125
+        },
+        {
+          "at": "2s",
+          "privMB": 63.1,
+          "wsMB": 104.2
+        },
+        {
+          "at": "5s",
+          "privMB": 63.1,
+          "wsMB": 104.2
+        },
+        {
+          "at": "10s",
+          "privMB": 63,
+          "wsMB": 104.2
+        }
+      ]
+    },
+    {
+      "label": "new-ans-mcp-direct",
+      "pid": 13944,
+      "points": [
+        {
+          "at": "init",
+          "privMB": 97,
+          "wsMB": 125.5
+        },
+        {
+          "at": "2s",
+          "privMB": 97,
+          "wsMB": 125.5
+        },
+        {
+          "at": "5s",
+          "privMB": 63.4,
+          "wsMB": 104.2
+        },
+        {
+          "at": "10s",
+          "privMB": 63.4,
+          "wsMB": 104.2
+        }
+      ]
+    },
+    {
+      "label": "old-ans-mcp",
+      "pid": 19144,
+      "points": [
+        {
+          "at": "init",
+          "privMB": 64.8,
+          "wsMB": 90.5
+        },
+        {
+          "at": "2s",
+          "privMB": 64.8,
+          "wsMB": 90.5
+        },
+        {
+          "at": "5s",
+          "privMB": 64.8,
+          "wsMB": 90.5
+        },
+        {
+          "at": "10s",
+          "privMB": 64.8,
+          "wsMB": 90.5
+        }
+      ]
+    }
+  ],
+  "earlierRunAt0306Utc": {
+    "note": "First isolated stdio run before other acceptance probes were running; saved only in the session log, not as a separate raw file.",
+    "runs": [
+      {
+        "run": 1,
+        "coldStartMs": 2398,
+        "handshakeMs": 2398,
+        "warmToolsListMs": null
+      },
+      {
+        "run": 2,
+        "coldStartMs": 1375,
+        "handshakeMs": 1375,
+        "warmToolsListMs": null
+      },
+      {
+        "run": 3,
+        "coldStartMs": 1078,
+        "handshakeMs": 1078,
+        "warmToolsListMs": null
+      }
+    ],
+    "medianColdStartMs": 1375
+  },
+  "finishedAt": "2027-01-01T03:42:32.561Z"
+}
