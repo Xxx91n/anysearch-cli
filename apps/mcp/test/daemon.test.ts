@@ -113,7 +113,12 @@ function waitForDaemonReady(child: ChildProcess, stderr: () => string): Promise<
   return promise;
 }
 
-function waitForExit(child: ChildProcess, timeoutMs = 30000): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
+// A cold tsx daemon start on a busy Windows runner has taken >30 s (and the
+// probe never fired before the old limit killed it); give spawn+exit 60 s
+// while the per-test timeouts stay at 90–120 s.
+const DAEMON_EXIT_TIMEOUT_MS = 60000;
+
+function waitForExit(child: ChildProcess, timeoutMs = DAEMON_EXIT_TIMEOUT_MS): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
   const { promise, resolve } = Promise.withResolvers<{ code: number | null; signal: NodeJS.Signals | null }>();
   if (child.exitCode !== null || child.signalCode !== null) {
     resolve({ code: child.exitCode, signal: child.signalCode });
@@ -131,16 +136,16 @@ async function stopDaemon(child: ChildProcess): Promise<{ code: number | null; s
   if (child.exitCode !== null || child.signalCode !== null) {
     return { code: child.exitCode, signal: child.signalCode };
   }
-  const exited = waitForExit(child, 30000);
+  const exited = waitForExit(child, DAEMON_EXIT_TIMEOUT_MS);
   child.kill("SIGTERM");
   return exited;
 }
 
 async function runDaemonToExit(args: string[], env: NodeJS.ProcessEnv): Promise<{ code: number | null; signal: NodeJS.Signals | null; stderr: string }> {
   const { child, stderr } = spawnDaemon(args, env);
-  const timer = setTimeout(() => { child.kill(); }, 30000);
+  const timer = setTimeout(() => { child.kill(); }, DAEMON_EXIT_TIMEOUT_MS);
   try {
-    const result = await waitForExit(child, 30000);
+    const result = await waitForExit(child, DAEMON_EXIT_TIMEOUT_MS);
     return { ...result, stderr: stderr() };
   } finally {
     clearTimeout(timer);
