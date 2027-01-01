@@ -1,6 +1,6 @@
 {
   "schema": "acceptance-sandbox@1",
-  "note": "沙箱换版模拟：预构建新构建（0.4.0+5c8d29ad-dirty）复制到临时目录，改磁盘 build-info.json 模拟换版（不是 npm 升级）；脚本 setBuild() 写 dirty:false，所以 build A 的 buildId 是 0.4.0+5c8d29ad，B / C 是 0.4.0+11111111 / 0.4.0+22222222；final 是关桥后等 11 秒读的最终状态，不是计时。真机快照见 mcp-process-phase2c-2027-01-01.json。",
+  "note": "沙箱换版模拟：预构建新构建放临时目录，改磁盘 build-info.json 切版本；final 只记关桥 11 秒后的最终状态，不算耗时。真机快照见 mcp-process-phase2c-2027-01-01.json。",
   "capturedAt": "2027-01-01T04:01:10.864Z",
   "buildSwap": {
     "startedAt": "2027-01-01T04:01:10.864Z",
