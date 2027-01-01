@@ -1,4 +1,4 @@
-Evidence for **#1137** (parent spec **#1120** §4、§6): Phase 2c 真实环境验收（Capy 共享 child、真实宿主接线、真实升级换版）；真实环境当前 22 个 jam，安装的还是 0.4.0+a2b9403c。Raw JSON: [docs/eval/mcp-process-phase2c-2027-01-01.json](mcp-process-phase2c-2027-01-01.json)（真实环境只读快照）、[docs/eval/mcp-process-phase2c-sandbox-2027-01-01.json](mcp-process-phase2c-sandbox-2027-01-01.json)（沙箱换版模拟 + 本机宿主清单）。
+Evidence for **#1137** (parent spec **#1120** §4、§6): Phase 2c 真实环境验收（Capy 共享 child、真实宿主接线、真实升级换版）；真实环境当前 22 个 jam，安装的还是 0.4.0+a2b9403c；entry family: `mcpBridge` / `mcpDaemon` / `cmdWrappers` / `ansMcpPaired`。Raw JSON: [docs/eval/mcp-process-phase2c-2027-01-01.json](mcp-process-phase2c-2027-01-01.json)（真实环境只读快照，和卡同名）、[docs/eval/mcp-process-phase2c-sandbox-2027-01-01.json](mcp-process-phase2c-sandbox-2027-01-01.json)（补充的沙箱换版模拟 + 本机宿主清单）。
 
 ## Trigger
 
@@ -9,9 +9,24 @@ Evidence for **#1137** (parent spec **#1120** §4、§6): Phase 2c 真实环境�
 ## Method
 
 - Date: 2027-01-01（UTC+8）。
-- 真实环境快照：`scripts/collect-mcp-processes.ps1 -Samples 3 -IntervalMs 1000 -OutJson docs/eval/mcp-process-phase2c-2027-01-01.json`；只读；`capturedAt=2027-01-01T11:41:47.7721048+08:00`，N=22，`0.4.0+a2b9403c`，Node `v24.22.1`，Windows 11 26100；Capy 0.14.2。
+- Script: `scripts/collect-mcp-processes.ps1`（只读；只写本卡旁边的原始 JSON，没有改代码、数据库或配置）。
+- Endpoint / request body: 真实环境快照不适用（本地只读 PowerShell 脚本，没有网络请求）；沙箱换版模拟里有一个 `research_web` 调用（`{question:"What is the Node.js release schedule?", depth:"standard"}`），经桥转发到 daemon。
+- Command:
+
+  ```powershell
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts\collect-mcp-processes.ps1 -Samples 3 -IntervalMs 1000 -OutJson docs\eval\mcp-process-phase2c-2027-01-01.json
+  ```
+
+- 真实环境快照：`capturedAt=2027-01-01T11:41:47.7721048+08:00`，N=22（来源 `derived`），安装构建 `0.4.0+a2b9403c`，Node `v24.22.1`，OS `Windows 11 IoT 企业版订阅 LTSC 10.0.26100`（AMD64）；Capy 0.14.2。
 - 本机宿主清单：`claude --version`（2.1.251）、`agy --version`（1.6.1）、`dsh --version`（0.2.1-rc.2）；`codex`、`codebuddy` 不在 PATH；`ans doctor`（旧构建 0.4.0）里 claude / codebuddy / codex / antigravity / windsurf / kiro 的宿主行全是“未配置”，换版后待重连是“还没有换版记录”。
-- 沙箱换版模拟：把新构建 `apps/cli` 的 `bin` / `dist` / `mcp` / `domains` / `plugin` / `package.json` 复制到临时目录（`node_modules` 用 junction 指回 worktree），沙箱 HOME/DB 隔离，`ANS_MCP_IDLE_MS=4000`；先起桥拉起 build A（`buildId=0.4.0+5c8d29ad`），改磁盘 `mcp/dist/build-info.json` 成 build B，等旧 daemon 空闲自退；再起桥拉起 build B，发一个 `research_web`（standard）请求并在请求在途时把磁盘改成 build C，看请求是否在旧 build 上跑完、之后 daemon 是否自退；最后同一个桥再发请求看是否重拉 build C。原始数据在 `mcp-process-phase2c-sandbox-2027-01-01.json` 的 `buildSwap`。
+- 沙箱换版模拟命令（脚本源码嵌在 `mcp-process-phase2c-sandbox-2027-01-01.json` 的 `probeScripts` 里；探针在临时用户根（`USERPROFILE` / `HOME`）和临时库里跑，不读写真实 `~/.ans`）：
+
+  ```text
+  node C:\Users\Administrator\.capy\work\accept\upgrade-swap-test.mjs
+  ```
+
+  做法：把新构建 `apps/cli` 的 `bin` / `dist` / `mcp` / `domains` / `plugin` / `package.json` 复制到临时目录（`node_modules` 用 junction 指回 worktree），沙箱 HOME/DB 隔离，`ANS_MCP_IDLE_MS=4000`；先起桥拉起 build A（`buildId=0.4.0+5c8d29ad`），改磁盘 `mcp/dist/build-info.json` 成 build B，等旧 daemon 空闲自退；再起桥拉起 build B，发一个 `research_web`（standard）请求并在请求在途时把磁盘改成 build C，看请求是否在旧 build 上跑完、之后 daemon 是否自退；最后同一个桥再发请求看是否重拉 build C。
+- 文件名：`mcp-process-phase2c-2027-01-01.json` 是脚本 `-OutJson` 快照，和卡同名；`mcp-process-phase2c-sandbox-2027-01-01.json` 是补充的沙箱探针原始数据，不是 `-OutJson` 快照。
 - Read-only：沙箱探针只写临时沙箱目录；没改真实 `~/.ans`、没改全局安装、没改 Capy 配置、没改任何真实宿主配置。
 
 ## Raw JSON fields
@@ -47,3 +62,5 @@ Evidence for **#1137** (parent spec **#1120** §4、§6): Phase 2c 真实环境�
 - 沙箱用 `ANS_MCP_IDLE_MS=4000` 让两次空闲检查在约 8 秒内跑完；默认 30 分钟下，旧 daemon 需要最多两个空闲周期（最长约 60 分钟）才会自退，没有实测。
 - Capy 共享 child 受控实测需要改 Capy 服务端 MCP 配置（固定端口 3011、显式 cwd、2 jam），本机做不到；真实宿主接线需要把新构建装进全局环境并在真实宿主里连接，没做；真实升级需要新版本发布，没做。
 - 本机宿主清单只证明装了哪些宿主，不代表接线通过。
+- 参考时点固定写这两个：27 对（2026-12-26 03:46，3.17 GB private）和 88 对（2026-12-26 21:21，10.33 GB private）；别拿不同 jam 数的绝对总量直接比。
+- 模板里和 Phase 2c 无关的行省略；没跑的项在表里写明“没跑”。这张卡没改代码；按 #1137 的验收要求，真实环境通过前不能把本票当成通过。
