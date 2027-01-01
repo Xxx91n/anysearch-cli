@@ -11,6 +11,9 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { BudgetCaps } from "@anysearch-cli/store";
 import type { BudgetLedgerPort } from "../src/ports";
 import { emptyUsageTotals, type UsageTotals } from "../src/usage";
@@ -293,6 +296,44 @@ test("drainLateSettlement keeps a still-running tail pending for the next caller
     { reserved: 1500, actual: 800 },
     { reserved: 0, actual: 100 },
   ]);
+});
+
+test("drainLateSettlement resolves when the stalled tail is the only thing left on the loop", () => {
+  // Run in a child with nothing else on its event loop: inside the test
+  // runner's process another handle can mask an unref'd window timer, while
+  // an idle process drains before the race settles (exit 13, or node:test's
+  // "Promise resolution is still pending but the event loop has already
+  // resolved" — seen on the mcp interrupted-turn test).
+  const kernelRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
+  const runBudget = pathToFileURL(join(kernelRoot, "src", "run-budget.ts")).href;
+  const usagePort = pathToFileURL(join(kernelRoot, "src", "usage.ts")).href;
+  const script = `
+    import { RunBudgetCycle } from ${JSON.stringify(runBudget)};
+    import { emptyUsageTotals } from ${JSON.stringify(usagePort)};
+    const ledger = {
+      reserveCalls: () => true, settleCalls() {}, reserveTokens: () => true, settleTokens() {},
+      reserveUsd: () => true, settleUsd() {}, initBudget() {}, clearBudgetCaps() {},
+      reclaimDeadReservations: () => 0, hasUnownedReservedTokens: () => false,
+    };
+    const budget = new RunBudgetCycle({
+      scope: { taskId: "task-1", ledger },
+      form: "session",
+      questionWritten: () => true,
+    });
+    budget.reserveRun(() => ({ inputTokens: 10, outputReserveTokens: 10 }));
+    budget.finalize(
+      { abortedEarly: false, usageReported: true, promptStopped: false, latePrompt: new Promise(() => {}) },
+      () => ({ run: emptyUsageTotals(), compaction: emptyUsageTotals() }),
+    );
+    console.log(await budget.drainLateSettlement(50));
+  `;
+  const r = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], {
+    cwd: kernelRoot,
+    encoding: "utf8",
+    timeout: 15000,
+  });
+  assert.equal(r.status, 0, "the child exits cleanly: " + r.stderr);
+  assert.equal(r.stdout.trim(), "still-running", "the bounded drain resolves even with an idle loop");
 });
 
 test("a failed late write keeps the books until a drain reports it once", async () => {

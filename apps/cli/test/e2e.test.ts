@@ -22,15 +22,20 @@ const UNUSABLE_EXA_KEY = "sk-unusable\nheader-fault";
 let passed = 0;
 let failed = 0;
 
+// A cold CLI spawn on a busy Windows runner can take well over 15 s; keep the
+// budget loose and clear the timer on every settle so a passing test does not
+// leave a 30 s handle behind.
+const CLI_RUN_TIMEOUT_MS = 30000;
+
 async function run(args: string[], env?: NodeJS.ProcessEnv, cwd?: string): Promise<{ code: number; out: string }> {
   return new Promise((resolve, reject) => {
     const p = spawn(process.execPath, [DIST, ...args], { stdio: ["ignore", "pipe", "pipe"], ...(env ? { env } : {}), ...(cwd ? { cwd } : {}) });
     let out = "";
     p.stdout.on("data", (d) => (out += d));
     p.stderr.on("data", (d) => (out += d));
-    p.on("close", (code) => resolve({ code: code ?? 1, out }));
-    p.on("error", reject);
-    setTimeout(() => { p.kill(); reject(new Error("timeout " + args[0])); }, 15000);
+    const timer = setTimeout(() => { p.kill(); reject(new Error("timeout " + args[0])); }, CLI_RUN_TIMEOUT_MS);
+    p.on("close", (code) => { clearTimeout(timer); resolve({ code: code ?? 1, out }); });
+    p.on("error", (e) => { clearTimeout(timer); reject(e); });
   });
 }
 
@@ -53,7 +58,7 @@ async function runUntil(args: string[], env: NodeJS.ProcessEnv, pattern: RegExp)
       p.kill();
       reject(err);
     };
-    timer = setTimeout(() => fail(new Error("timeout " + args[0])), 15000);
+    timer = setTimeout(() => fail(new Error("timeout " + args[0])), CLI_RUN_TIMEOUT_MS);
     const onData = (d: Buffer) => {
       out += d.toString();
       if (!settled && !matched && pattern.test(out)) {
@@ -61,7 +66,7 @@ async function runUntil(args: string[], env: NodeJS.ProcessEnv, pattern: RegExp)
         p.kill();
         // The marker was observed; only the post-kill close needs a bound now.
         clearTimeout(timer);
-        timer = setTimeout(() => fail(new Error("child did not close: " + args[0])), 5000);
+        timer = setTimeout(() => fail(new Error("child did not close: " + args[0])), 10000);
       }
     };
     p.stdout.on("data", onData);
@@ -89,9 +94,9 @@ async function runSplit(args: string[], env?: NodeJS.ProcessEnv): Promise<{ code
     let stderr = "";
     p.stdout.on("data", (d) => (stdout += d));
     p.stderr.on("data", (d) => (stderr += d));
-    p.on("close", (code) => resolve({ code: code ?? 1, stdout, stderr }));
-    p.on("error", reject);
-    setTimeout(() => { p.kill(); reject(new Error("timeout " + args[0])); }, 15000);
+    const timer = setTimeout(() => { p.kill(); reject(new Error("timeout " + args[0])); }, CLI_RUN_TIMEOUT_MS);
+    p.on("close", (code) => { clearTimeout(timer); resolve({ code: code ?? 1, stdout, stderr }); });
+    p.on("error", (e) => { clearTimeout(timer); reject(e); });
   });
 }
 
@@ -264,7 +269,7 @@ async function t(name: string, fn: () => Promise<void>) {
 
   await t("mcp --help exits 0 and prints MCP usage to stderr", async () => {
     const r = spawnSync(process.execPath, [path.resolve(here, "..", "bin", "ans.cjs"), "mcp", "--help"], {
-      cwd: path.resolve(here, ".."), encoding: "utf8", timeout: 15000,
+      cwd: path.resolve(here, ".."), encoding: "utf8", timeout: CLI_RUN_TIMEOUT_MS,
     });
     assert.equal(r.status, 0, r.stderr || String(r.error));
     assert.match(r.stderr, /Usage: ans-mcp/);

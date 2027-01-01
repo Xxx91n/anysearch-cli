@@ -99,7 +99,8 @@ async function main() {
         Authorization: "Bearer ",
         ...headers,
       },
-      signal: AbortSignal.timeout(5000),
+      // Localhost, but a loaded Windows runner can hold a fetch for seconds.
+      signal: AbortSignal.timeout(15000),
     });
     check("server reachable: HTTP 200", resp.status === 200);
 
