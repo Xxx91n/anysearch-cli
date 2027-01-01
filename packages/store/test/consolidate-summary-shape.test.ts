@@ -156,25 +156,33 @@ function assert(cond: boolean, msg: string): void {
 {
   // #716: a reply can carry thousands of unclosed <quotes>. The old lazy
   // replace scanned to the end of the string for each opening tag and failed
-  // (O(openings × length)): 5,000 of them took about 100 ms. One linear pass
-  // keeps the same result — everything from the first opening tag on is quoted
-  // page text — in the low single digits.
+  // (O(openings × length)): 5,000 of them took about 100 ms, 20,000 about
+  // 1.4 s. One linear pass keeps the same result — everything from the first
+  // opening tag on is quoted page text — in the low single digits.
   const manyOrphans = "<quotes>".repeat(5000);
-  const t0 = performance.now();
   const orphaned = splitConsolidateSummary(manyOrphans);
-  const elapsedMs = performance.now() - t0;
   assert(orphaned.conclusion === "", "many unclosed <quotes>: nothing to persist");
   assert(orphaned.conclusionMissing === true, "many unclosed <quotes>: reported as no conclusion");
   assert(orphaned.quotesMalformed === true, "many unclosed <quotes>: still flagged as malformed");
-  assert(elapsedMs < 100,
-    "many unclosed <quotes>: linear scan, not quadratic (" + elapsedMs.toFixed(1) + " ms)");
-  // 5,000 openings sit close to the old path's ~90–100 ms, so on a fast machine
-  // that timing alone could pass after a regression. 20,000 makes the quadratic
-  // cost obvious (old ≈ 1.4 s) while a linear pass stays in single digits.
-  const t1 = performance.now();
-  splitConsolidateSummary("<quotes>".repeat(20000));
-  const bigMs = performance.now() - t1;
-  assert(bigMs < 100, "20,000 unclosed <quotes>: still linear (" + bigMs.toFixed(1) + " ms)");
+  // A busy CI runner can be 10x slower than a dev box (a Windows runner once
+  // measured 107 ms for the 20,000 case against a 100 ms budget), so do not
+  // gate on an absolute millisecond budget: compare the growth against the
+  // smaller input. 4x the input costs ~4x linearly, ~16x quadratically. The
+  // fastest of three runs drops GC pauses, and the 50 ms floor keeps
+  // sub-millisecond timer noise out of the ratio.
+  const fastestMs = (text: string): number => {
+    let best = Infinity;
+    for (let i = 0; i < 3; i++) {
+      const t = performance.now();
+      splitConsolidateSummary(text);
+      best = Math.min(best, performance.now() - t);
+    }
+    return best;
+  };
+  const smallMs = fastestMs(manyOrphans);
+  const bigMs = fastestMs("<quotes>".repeat(20000));
+  assert(bigMs < Math.max(smallMs * 8, 50),
+    "unclosed <quotes>: 4x input stays linear (" + smallMs.toFixed(1) + " ms -> " + bigMs.toFixed(1) + " ms)");
 }
 
 console.log("consolidate-summary-shape: " + passed + " passed, " + failed + " failed");
