@@ -1,0 +1,129 @@
+{
+  "schema": "acceptance-sandbox@1",
+  "note": "Isolated sandbox probe of the prebuilt new build (0.4.0+5c8d29ad-dirty): simulated build swap (build-info.json changed on disk, not an npm upgrade), plus host inventory on this machine. Not the real Capy shared-child or real-host acceptance; see mcp-process-phase2c-2027-01-01.json for the real environment snapshot.",
+  "capturedAt": "2027-01-01T03:14:55.588Z",
+  "buildSwap": {
+    "startedAt": "2027-01-01T03:14:55.588Z",
+    "sandbox": "C:/Users/Administrator/.capy/work/accept/swap-sb",
+    "buildSwap": "build-info only (not npm upgrade)",
+    "daemonA": {
+      "pid": 25476,
+      "buildId": "0.4.0+5c8d29ad"
+    },
+    "bridge1InitMs": 6247,
+    "idleSelfExit": {
+      "exited": true,
+      "msAfterSwap": 8119,
+      "daemonAlive": false,
+      "discovery": null,
+      "rows": [
+        {
+          "entry": "mcp",
+          "pid": 25476,
+          "build": "0.4.0+5c8d29ad",
+          "started_at": "2027-01-01 03:15:00",
+          "ended_at": "2027-01-01 03:15:09"
+        }
+      ]
+    },
+    "daemonB": {
+      "initMs": 2869,
+      "discovery": {
+        "version": 1,
+        "url": "http://127.0.0.1:52002",
+        "pid": 10220,
+        "startedAt": "2027-01-01T03:15:12.804Z",
+        "buildId": "0.4.0+11111111",
+        "domain": "default",
+        "host": "OP",
+        "instanceId": "95124106-25d2-4acf-a2b7-ec69b0f132e9"
+      }
+    },
+    "busyCall": {
+      "ms": 3425,
+      "isError": false,
+      "textLen": 12101,
+      "textHead": "{\n  \"question\": \"What is the Node.js release schedule?\",\n  \"depth\": \"standard\",\n  \"roundsStarted\": 1,\n  \"rounds\": [\n    {\n      \"round\": 1,\n      \"query\": \"What is the Node.js release schedule?\",\n    ",
+      "daemonBAliveRightAfter": true
+    },
+    "daemonBIdleExit": {
+      "exited": true,
+      "msAfterCall": 8123,
+      "daemonAlive": false,
+      "discovery": null,
+      "rows": [
+        {
+          "entry": "mcp",
+          "pid": 25476,
+          "build": "0.4.0+5c8d29ad",
+          "started_at": "2027-01-01 03:15:00",
+          "ended_at": "2027-01-01 03:15:09"
+        },
+        {
+          "entry": "mcp",
+          "pid": 10220,
+          "build": "0.4.0+11111111",
+          "started_at": "2027-01-01 03:15:12",
+          "ended_at": "2027-01-01 03:15:24"
+        }
+      ]
+    },
+    "daemonC": {
+      "respawnMs": 2093,
+      "discovery": {
+        "version": 1,
+        "url": "http://127.0.0.1:52023",
+        "pid": 24764,
+        "startedAt": "2027-01-01T03:15:26.714Z",
+        "buildId": "0.4.0+22222222",
+        "domain": "default",
+        "host": "OP",
+        "instanceId": "78af5d33-ce86-4f5b-8107-42694ee1113f"
+      },
+      "toolCount": 5
+    },
+    "final": {
+      "daemonCAlive": false,
+      "discovery": null,
+      "rows": [
+        {
+          "entry": "mcp",
+          "pid": 25476,
+          "build": "0.4.0+5c8d29ad",
+          "started_at": "2027-01-01 03:15:00",
+          "ended_at": "2027-01-01 03:15:09"
+        },
+        {
+          "entry": "mcp",
+          "pid": 10220,
+          "build": "0.4.0+11111111",
+          "started_at": "2027-01-01 03:15:12",
+          "ended_at": "2027-01-01 03:15:24"
+        },
+        {
+          "entry": "mcp",
+          "pid": 24764,
+          "build": "0.4.0+22222222",
+          "started_at": "2027-01-01 03:15:26",
+          "ended_at": "2027-01-01 03:15:31"
+        }
+      ]
+    },
+    "finishedAt": "2027-01-01T03:15:38.122Z"
+  },
+  "hostsOnMachine": {
+    "capy": "0.14.2 (Capy.exe FileVersion 0.14.2, ProductVersion 0.14.2.0)",
+    "claude": "2.1.251 (Claude Code)",
+    "antigravity": "1.6.1 (agy)",
+    "dsh": "0.2.1-rc.2",
+    "codex": "not installed",
+    "codebuddy": "not installed",
+    "ansDoctorHostRows": "claude/codebuddy/codex/antigravity/windsurf/kiro all 未配置 (not connected); 换版后待重连: 还没有换版记录"
+  },
+  "realCapyConfigObserved": {
+    "command": "\"node\" \"C:\\Users\\Administrator\\AppData\\Roaming\\npm\\node_modules\\@anysearch-cli\\cli\\bin\\ans.cjs\" mcp",
+    "installedBuild": "0.4.0+a2b9403c (pre-Phase 1)",
+    "bridgeOrSharedChildConfigured": false,
+    "discoveryDirExists": false
+  }
+}
