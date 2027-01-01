@@ -7,7 +7,7 @@ import { existsSync, linkSync, mkdirSync, readFileSync, unlinkSync, writeFileSyn
 import { hostname } from "node:os";
 import { dirname } from "node:path";
 import { ansHomeDir, ansMcpServerRegistryPath } from "./ans-paths.js";
-import { uniqueTempBeside, writeJsonAtomic } from "./atomic-json.js";
+import { withJsonTempFile, writeJsonAtomic } from "./atomic-json.js";
 import { assertDomainName } from "./domain-name.js";
 import { loopbackUrl } from "./loopback.js";
 import { pidIsAlive } from "./process-liveness.js";
@@ -202,9 +202,7 @@ const HARD_LINK_UNSUPPORTED: Record<string, true> = {
 
 /** Atomic exclusive publish: hard-link a full temp file, else exclusive create. */
 function createExclusiveRecord(path: string, record: McpServerLockRecord): "created" | "exists" {
-  const tmp = uniqueTempBeside(path);
-  try {
-    writeFileSync(tmp, JSON.stringify(record) + "\n", { encoding: "utf8", mode: 0o600, flag: "wx" });
+  return withJsonTempFile(path, record, (tmp, serialized) => {
     try {
       linkSync(tmp, path);
       return "created";
@@ -215,15 +213,13 @@ function createExclusiveRecord(path: string, record: McpServerLockRecord): "crea
     }
     // Filesystems without hard links: fall back to exclusive create.
     try {
-      writeFileSync(path, JSON.stringify(record) + "\n", { encoding: "utf8", mode: 0o600, flag: "wx" });
+      writeFileSync(path, serialized + "\n", { encoding: "utf8", mode: 0o600, flag: "wx" });
       return "created";
     } catch (fallbackError) {
       if (errorCode(fallbackError) === "EEXIST") return "exists";
       throw fallbackError;
     }
-  } finally {
-    try { unlinkSync(tmp); } catch { /* linked or never created */ }
-  }
+  });
 }
 
 function reaperPathFor(path: string): string {
