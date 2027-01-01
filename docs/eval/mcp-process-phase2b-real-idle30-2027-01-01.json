@@ -1,0 +1,139 @@
+{
+ "startedAt": "2027-01-01T07:38:39.135Z",
+ "probePid": 6168,
+ "initialDiscovery": {
+  "version": 1,
+  "url": "http://127.0.0.1:3001",
+  "pid": 22068,
+  "startedAt": "2027-01-01T07:03:30.305Z",
+  "buildId": "0.5.0+971b4835",
+  "domain": "default",
+  "host": "OP",
+  "instanceId": "2ae8bb22-bed0-4851-be76-cf143bf0bf3e"
+ },
+ "initialRows": [
+  {
+   "id": 94,
+   "pid": 22068,
+   "entry": "mcp",
+   "build": "0.5.0+971b4835",
+   "started_at": "2027-01-01 07:03:30",
+   "ended_at": null
+  },
+  {
+   "id": 93,
+   "pid": 11668,
+   "entry": "mcp",
+   "build": "0.5.0+971b4835",
+   "started_at": "2027-01-01 06:17:31",
+   "ended_at": "2027-01-01 07:02:36"
+  },
+  {
+   "id": 92,
+   "pid": 13160,
+   "entry": "mcp",
+   "build": "0.5.0+971b4835",
+   "started_at": "2027-01-01 06:14:09",
+   "ended_at": "2027-01-01 06:27:22"
+  },
+  {
+   "id": 91,
+   "pid": 13680,
+   "entry": "mcp",
+   "build": "0.5.0+971b4835",
+   "started_at": "2027-01-01 06:14:06",
+   "ended_at": "2027-01-01 06:27:22"
+  }
+ ],
+ "observedExit": {
+  "at": "2027-01-01T09:06:17.925Z",
+  "kind": "discovery-missing",
+  "elapsedMsFromProbeStart": 5258790
+ },
+ "respawn": {
+  "respawnInitMs": 3403,
+  "toolsListMs": 3426,
+  "tools": 5,
+  "discoveryAfter": {
+   "version": 1,
+   "url": "http://127.0.0.1:3001",
+   "pid": 26752,
+   "startedAt": "2027-01-01T09:06:22.595Z",
+   "buildId": "0.5.0+971b4835",
+   "domain": "default",
+   "host": "OP",
+   "instanceId": "3a179975-114e-4430-9da0-2fb3e0f837a3"
+  },
+  "newPidDiffers": true,
+  "rowsAfter": [
+   {
+    "id": 95,
+    "pid": 26752,
+    "entry": "mcp",
+    "build": "0.5.0+971b4835",
+    "started_at": "2027-01-01 09:06:22",
+    "ended_at": null
+   },
+   {
+    "id": 94,
+    "pid": 22068,
+    "entry": "mcp",
+    "build": "0.5.0+971b4835",
+    "started_at": "2027-01-01 07:03:30",
+    "ended_at": "2027-01-01 09:06:17"
+   },
+   {
+    "id": 93,
+    "pid": 11668,
+    "entry": "mcp",
+    "build": "0.5.0+971b4835",
+    "started_at": "2027-01-01 06:17:31",
+    "ended_at": "2027-01-01 07:02:36"
+   },
+   {
+    "id": 92,
+    "pid": 13160,
+    "entry": "mcp",
+    "build": "0.5.0+971b4835",
+    "started_at": "2027-01-01 06:14:09",
+    "ended_at": "2027-01-01 06:27:22"
+   }
+  ]
+ },
+ "rowsAtExit": [
+  {
+   "id": 94,
+   "pid": 22068,
+   "entry": "mcp",
+   "build": "0.5.0+971b4835",
+   "started_at": "2027-01-01 07:03:30",
+   "ended_at": "2027-01-01 09:06:17"
+  },
+  {
+   "id": 93,
+   "pid": 11668,
+   "entry": "mcp",
+   "build": "0.5.0+971b4835",
+   "started_at": "2027-01-01 06:17:31",
+   "ended_at": "2027-01-01 07:02:36"
+  },
+  {
+   "id": 92,
+   "pid": 13160,
+   "entry": "mcp",
+   "build": "0.5.0+971b4835",
+   "started_at": "2027-01-01 06:14:09",
+   "ended_at": "2027-01-01 06:27:22"
+  },
+  {
+   "id": 91,
+   "pid": 13680,
+   "entry": "mcp",
+   "build": "0.5.0+971b4835",
+   "started_at": "2027-01-01 06:14:06",
+   "ended_at": "2027-01-01 06:27:22"
+  }
+ ],
+ "discoveryAtExit": null,
+ "finishedAt": "2027-01-01T09:06:23.003Z"
+}
