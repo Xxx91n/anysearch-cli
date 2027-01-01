@@ -23,7 +23,8 @@ function trimUtf8Prefix(text: string, maxBytes: number = MAX_TEMP_PREFIX_BYTES):
   return out;
 }
 
-function errorCode(error: unknown): string | undefined {
+/** Extract the string errno `code` from an unknown error, if present. */
+export function errorCode(error: unknown): string | undefined {
   if (error && typeof error === "object" && "code" in error && typeof error.code === "string") {
     return error.code;
   }
@@ -50,7 +51,7 @@ export function withJsonTempPath<T>(
 ): T {
   const serialized = JSON.stringify(value);
   if (typeof serialized !== "string") {
-    throw new TypeError("writeJsonAtomic: value is not JSON-serializable");
+    throw new TypeError("value is not JSON-serializable");
   }
   let ownTemp = true;
   try {

@@ -6,9 +6,9 @@
 // outside `ans`. See docs/research/windows-acl-owner-only.md.
 
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { hostname, userInfo } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { ansHomeDir, samePath } from "./ans-paths.js";
 import { applyOwnerOnly, currentUserSid, errorText, verifyOwnerOnly, type OwnerOnlyResult } from "./file-protection.js";
 
@@ -221,6 +221,20 @@ export function ensureUserRootProtected(
       "同机其他账户可能读到或改写里面的数据库和令牌。");
   }
   return { ok: outcome.ok, ...(warned ? { warned: true } : {}), ...(outcome.ok ? {} : { reason: outcome.reason }) };
+}
+
+/**
+ * Ensure the parent directory for a local discovery file exists (0700 on POSIX).
+ * Unless the caller passed a custom path override, create and protect `~/.ans`
+ * first so the file inherits the owner-only boundary on Windows too.
+ */
+export function ensureProtectedParentDir(filePath: string, env: NodeJS.ProcessEnv, overridden: boolean): void {
+  if (!overridden) {
+    const home = ansHomeDir(env);
+    if (!existsSync(home)) mkdirSync(home, { recursive: true, mode: 0o700 });
+    try { ensureUserRootProtected(env); } catch { /* best effort */ }
+  }
+  mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
 }
 
 /** Tests only: forget warning dedupe between cases. */

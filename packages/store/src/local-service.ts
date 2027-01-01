@@ -30,7 +30,7 @@ import { writeJsonAtomic } from "./atomic-json.js";
 import { loopbackUrl } from "./loopback.js";
 import { applyOwnerOnly, currentUserSid, errorText, verifyOwnerOnly, warnOwnerOnlyOnce } from "./file-protection.js";
 import { pidIsAlive } from "./process-liveness.js";
-import { ensureUserRootProtected, permissionsRecordUsable, readPermissionsRecord } from "./user-root-permissions.js";
+import { ensureProtectedParentDir, ensureUserRootProtected, permissionsRecordUsable, readPermissionsRecord } from "./user-root-permissions.js";
 
 export const DEFAULT_SERVER_URL = "http://127.0.0.1:33333";
 
@@ -362,13 +362,7 @@ export function writeServerRegistry(url: string, env: NodeJS.ProcessEnv = proces
   if (!origin) throw new Error("server registry only accepts a loopback http(s) URL");
   const path = serverRegistryPath(env);
   const entry: ServerRegistryEntry = { url: origin, pid: process.pid, startedAt: new Date().toISOString() };
-  const override = env.ANS_SERVER_REGISTRY?.trim();
-  if (!override) {
-    const home = ansHomeDir(env);
-    if (!existsSync(home)) mkdirSync(home, { recursive: true, mode: 0o700 });
-    try { ensureUserRootProtected(env); } catch { /* best effort */ }
-  }
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  ensureProtectedParentDir(path, env, Boolean(env.ANS_SERVER_REGISTRY?.trim()));
   writeJsonAtomic(path, entry);
   return path;
 }

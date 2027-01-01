@@ -3,15 +3,14 @@
 // Design: `~/.ans/mcp/<domain>.json` is the only discovery path; a record is
 // usable only for this host, a loopback URL, the requested domain, and a pid
 // not proven dead. Builtins only so callers avoid loading SQLite.
-import { existsSync, linkSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { linkSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { dirname } from "node:path";
-import { ansHomeDir, ansMcpServerRegistryPath } from "./ans-paths.js";
-import { withJsonTempFile, writeJsonAtomic } from "./atomic-json.js";
+import { ansMcpServerRegistryPath } from "./ans-paths.js";
+import { errorCode, withJsonTempFile, writeJsonAtomic } from "./atomic-json.js";
 import { assertDomainName } from "./domain-name.js";
 import { loopbackUrl } from "./loopback.js";
 import { pidIsAlive } from "./process-liveness.js";
-import { ensureUserRootProtected } from "./user-root-permissions.js";
+import { ensureProtectedParentDir } from "./user-root-permissions.js";
 
 const MCP_SERVER_REGISTRY_VERSION = 1;
 
@@ -93,14 +92,7 @@ export function readMcpServerRegistry(
 }
 
 function ensureDiscoveryDir(path: string, env: NodeJS.ProcessEnv): void {
-  const dir = dirname(path);
-  const override = env.ANS_MCP_SERVER_REGISTRY?.trim();
-  if (!override) {
-    const home = ansHomeDir(env);
-    if (!existsSync(home)) mkdirSync(home, { recursive: true, mode: 0o700 });
-    try { ensureUserRootProtected(env); } catch { /* best effort */ }
-  }
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  ensureProtectedParentDir(path, env, Boolean(env.ANS_MCP_SERVER_REGISTRY?.trim()));
 }
 
 /**
@@ -153,11 +145,6 @@ export function clearMcpServerRegistry(env: NodeJS.ProcessEnv = process.env, dom
 
 function lockPathFor(env: NodeJS.ProcessEnv, domain: string): string {
   return ansMcpServerRegistryPath(env, domain) + ".lock";
-}
-
-function errorCode(error: unknown): string | undefined {
-  if (error && typeof error === "object" && "code" in error && typeof error.code === "string") return error.code;
-  return undefined;
 }
 
 function parseLockRecord(raw: unknown): McpServerLockRecord | null {
