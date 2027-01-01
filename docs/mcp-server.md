@@ -1180,7 +1180,7 @@ wall or a dead session — is not called again in the same run (#610).
 
 ## Verification
 
-These commands are the repo's MCP verification ladder. The first two need no
+These commands are the repo's MCP verification ladder. The first four need no
 provider or LLM keys.
 
 | Command | What it proves |
