@@ -59,7 +59,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\collect-mcp-processe
 | `excluded` | 不计入 anysearch 的进程：`contextMode`、`oneMcp`、`pluginServer`、`hooks`、`ansMcpStandalone`、`mcpHttpStandalone`。 |
 | `pairs` | Phase 0 的配对明细：每个 jam 的 cmd、`ans.cjs mcp`、`ans-mcp.cjs` 三个进程的 pid、创建时间、年龄和各自的内存。 |
 | `entries` | Phase 1 / 2b 的每 jam 一行：MCP 入口或桥进程的 pid、父进程、命令行和内存。 |
-| `daemons` | 共享 daemon 进程（`ans-mcp --transport http --daemon`）的列表，每个的 pid、命令行和内存。 |
+| `daemons` | 共享 daemon 进程（`ans-mcp --transport http --daemon`，或桥拉起的 `cli/mcp/dist/index.js --transport http --daemon`）的列表，每个的 pid、命令行和内存。 |
 | `bridges` | 薄桥进程（`ans-mcp --bridge`）的列表，每个的 pid、父进程和内存。 |
 | `standalone` | 单独起的 `ans-mcp`（探针或手工起的），不计入 anysearch。 |
 | `httpStandalone` | 单独起的 HTTP `ans-mcp`（`--transport http` 不带 `--daemon`）明细，不计入 anysearch。 |

@@ -136,6 +136,28 @@ test("phase 2b direct bridges and daemon without cmd wrappers", { skip }, () => 
   assert.equal(j.anysearch.perJam.privateMB, 65);
 });
 
+test("daemon spawned from the mcp entry script counts as mcpDaemon", { skip }, () => {
+  const j = runMock("phase2b-entry-script");
+  assert.equal(j.n, 2);
+  assert.equal(j.counts.cmdWrappers, 2);
+  assert.equal(j.counts.mcpBridge, 2);
+  assert.equal(j.counts.mcpDaemon, 1);
+  assert.equal(j.anysearch.processCount, 5);
+  assert.equal(j.anysearch.perJam.privateMB, 67.5);
+  assert.equal(j.daemons.length, 1);
+  assert.equal(j.daemons[0].pid, 301);
+});
+
+test("dev tsx bridge and daemon entry script counts", { skip }, () => {
+  const j = runMock("phase2b-dev-tsx");
+  assert.equal(j.n, 2);
+  assert.equal(j.counts.cmdWrappers, 0);
+  assert.equal(j.counts.mcpBridge, 2);
+  assert.equal(j.counts.mcpDaemon, 1);
+  assert.equal(j.anysearch.processCount, 3);
+  assert.equal(j.anysearch.perJam.privateMB, 65);
+});
+
 test("direct stdio entry under a cmd wrapper is counted once", { skip }, () => {
   const j = runMock("direct-stdio");
   assert.equal(j.n, 2);

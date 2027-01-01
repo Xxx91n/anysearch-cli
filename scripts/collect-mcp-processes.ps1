@@ -356,6 +356,11 @@ function Test-AnsMcpCommandLine([string]$CommandLine) {
   return ($CommandLine -match '(?i)(?:^|[\s"\\/])ans-mcp(?:\.cmd|\.cjs)?(?=["\s]|$)')
 }
 
+function Test-AnsMcpEntryScriptCommandLine([string]$CommandLine) {
+  if ([string]::IsNullOrEmpty($CommandLine)) { return $false }
+  return ($CommandLine -match '(?i)(?:^|[\s"\\/])(?:apps[\\/]mcp[\\/](?:dist[\\/]index\.js|src[\\/]index\.ts)|cli[\\/]mcp[\\/]dist[\\/]index\.js)(?=["\s]|$)')
+}
+
 function Test-AnsCmdMcpCommandLine([string]$CommandLine) {
   if ([string]::IsNullOrEmpty($CommandLine)) { return $false }
   return ($CommandLine -match '(?i)(?:^|[\s"\\/])ans\.cmd"?\s+mcp(?:\s|"|$)')
@@ -1078,6 +1083,7 @@ function Get-Snapshot($AnsDir, $NOverride, $CachedProcessRecords) {
     if ($cl -match '(?i)context-mode') { $contextModeList += $p; continue }
     if (Test-AnsCjsMcpCommandLine $cl) { $ansCjsList += $p; continue }
     if (Test-AnsMcpCommandLine $cl) { $ansMcpAll += $p; continue }
+    if (Test-AnsMcpEntryScriptCommandLine $cl) { $ansMcpAll += $p; continue }
   }
 
   $ansCjsPidSet = New-PidSet $ansCjsList

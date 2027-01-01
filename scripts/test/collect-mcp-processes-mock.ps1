@@ -127,6 +127,24 @@ switch ($Scenario) {
       (New-FakeProc 'node.exe' 301 1 ($ansMcp + ' --transport http --daemon') 20 70)
     )
   }
+  'phase2b-entry-script' {
+    $global:FakeProcs = @(
+      $capy,
+      (New-FakeProc 'cmd.exe' 100 1 'cmd.exe /d /s /c "C:\npm\ans-mcp.cmd --bridge"' 1 2.5),
+      (New-FakeProc 'node.exe' 101 100 ($ansMcp + ' --bridge') 10 30),
+      (New-FakeProc 'cmd.exe' 200 1 'cmd.exe /d /s /c "C:\npm\ans-mcp.cmd --bridge"' 1 2.5),
+      (New-FakeProc 'node.exe' 201 200 ($ansMcp + ' --bridge') 10 30),
+      (New-FakeProc 'node.exe' 301 101 'node "C:\npm\node_modules\@anysearch-cli\cli\mcp\dist\index.js" --transport http --daemon' 20 70)
+    )
+  }
+  'phase2b-dev-tsx' {
+    $global:FakeProcs = @(
+      $capy,
+      (New-FakeProc 'node.exe' 101 1 'node --import tsx D:\repo\apps\mcp\src\index.ts --bridge' 10 30),
+      (New-FakeProc 'node.exe' 201 1 'node --import tsx D:\repo\apps\mcp\src\index.ts --bridge' 10 30),
+      (New-FakeProc 'node.exe' 301 101 'node --import tsx D:\repo\apps\mcp\src\index.ts --transport http --daemon' 20 70)
+    )
+  }
   'direct-stdio' {
     $global:FakeProcs = @(
       $capy,
