@@ -362,7 +362,7 @@ export function writeServerRegistry(url: string, env: NodeJS.ProcessEnv = proces
   if (!origin) throw new Error("server registry only accepts a loopback http(s) URL");
   const path = serverRegistryPath(env);
   const entry: ServerRegistryEntry = { url: origin, pid: process.pid, startedAt: new Date().toISOString() };
-  ensureProtectedParentDir(path, env, Boolean(env.ANS_SERVER_REGISTRY?.trim()));
+  ensureProtectedParentDir(path, env, { protectUserRoot: !env.ANS_SERVER_REGISTRY?.trim() });
   writeJsonAtomic(path, entry);
   return path;
 }

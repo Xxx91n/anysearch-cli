@@ -224,15 +224,18 @@ export function ensureUserRootProtected(
 }
 
 /**
- * Ensure the parent directory for a local discovery file exists (0700 on POSIX).
- * Unless the caller passed a custom path override, create and protect `~/.ans`
- * first so the file inherits the owner-only boundary on Windows too.
+ * 保证本地发现文件的父目录存在（POSIX 下 0700）。
+ * `protectUserRoot` 为 true 时，先建并收紧 `~/.ans`，让 Windows 下新文件继承私有 ACL。
  */
-export function ensureProtectedParentDir(filePath: string, env: NodeJS.ProcessEnv, overridden: boolean): void {
-  if (!overridden) {
+export function ensureProtectedParentDir(
+  filePath: string,
+  env: NodeJS.ProcessEnv,
+  opts: { protectUserRoot: boolean },
+): void {
+  if (opts.protectUserRoot) {
     const home = ansHomeDir(env);
     if (!existsSync(home)) mkdirSync(home, { recursive: true, mode: 0o700 });
-    try { ensureUserRootProtected(env); } catch { /* best effort */ }
+    ensureUserRootProtected(env);
   }
   mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
 }

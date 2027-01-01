@@ -91,10 +91,6 @@ export function readMcpServerRegistry(
   }
 }
 
-function ensureDiscoveryDir(path: string, env: NodeJS.ProcessEnv): void {
-  ensureProtectedParentDir(path, env, Boolean(env.ANS_MCP_SERVER_REGISTRY?.trim()));
-}
-
 /**
  * Write the discovery record atomically. Throws when the write fails; the
  * daemon catches the error, warns once, and keeps serving.
@@ -107,7 +103,7 @@ export function writeMcpServerRegistry(entry: McpServerRegistryEntry, env: NodeJ
   if (!origin) throw new Error("MCP server registry only accepts a loopback http(s) URL");
   const canonical = assertDomainName(entry.domain);
   const path = ansMcpServerRegistryPath(env, canonical);
-  ensureDiscoveryDir(path, env);
+  ensureProtectedParentDir(path, env, { protectUserRoot: !env.ANS_MCP_SERVER_REGISTRY?.trim() });
   const record: McpServerRegistryEntry = { ...entry, version: MCP_SERVER_REGISTRY_VERSION, url: origin, domain: canonical };
   writeJsonAtomic(path, record);
   return path;
@@ -253,7 +249,7 @@ export function acquireMcpServerLock(
   opts: McpServerLockOptions = {},
 ): boolean {
   const path = lockPathFor(env, domain);
-  ensureDiscoveryDir(path, env);
+  ensureProtectedParentDir(path, env, { protectUserRoot: !env.ANS_MCP_SERVER_REGISTRY?.trim() });
   for (let attempt = 0; attempt < 3; attempt++) {
     if (createExclusiveRecord(path, record) === "created") {
       const verify = readLockRecord(path);

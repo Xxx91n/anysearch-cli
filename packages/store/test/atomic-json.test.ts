@@ -91,6 +91,10 @@ test("uniqueTempBeside: caps long ASCII and multi-byte UTF-8 basenames safely be
     const cjkTmp = uniqueTempBeside(longCjk);
     assert.ok(Buffer.byteLength(basename(cjkTmp), "utf8") < 180, basename(cjkTmp));
 
+    // Empty basename falls back to a non-empty "tmp" prefix.
+    const emptyTmp = uniqueTempBeside("");
+    assert.match(basename(emptyTmp), /^\.tmp\.\d+\.[0-9a-f]{12}\.tmp$/);
+
     // Actual write with a long-prefix temp file succeeds on disk.
     const shortTarget = join(dir, "a".repeat(160) + ".json");
     writeJsonAtomic(shortTarget, { long: true });
