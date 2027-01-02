@@ -351,7 +351,7 @@ function Test-AnsCjsMcpCommandLine([string]$CommandLine) {
   return ($CommandLine -match '(?i)(?:^|[\s"\\/])ans\.cjs"?\s+mcp(?:\s|"|$)')
 }
 
-# Design: match only known AnySearch layouts; a generic mcp/dist/index.js would count other packages' processes.
+# Match only known AnySearch layouts; a generic mcp/dist/index.js would count other packages' processes.
 function Test-AnsMcpCommandLine([string]$CommandLine) {
   if ([string]::IsNullOrEmpty($CommandLine)) { return $false }
   return ($CommandLine -match '(?i)(?:^|[\s"\\/])(?:ans-mcp(?:\.cmd|\.cjs)?|@anysearch-cli[\\/](?:cli[\\/])?mcp[\\/]dist[\\/]index\.js|apps[\\/](?:cli[\\/])?mcp[\\/](?:dist[\\/]index\.js|src[\\/]index\.ts))(?=["\s]|$)')
@@ -582,9 +582,9 @@ function Get-CliRootFromEntryScript([string]$CommandLine) {
     if ($clean -notmatch '^(?:[A-Za-z]:[\\/]|\\\\)') { continue }
     if ($clean -notmatch '(?i)[\\/]mcp[\\/]dist[\\/]index\.js$') { continue }
     try { $clean = [System.IO.Path]::GetFullPath($clean) } catch { continue }
-    $dir = Split-Path -Parent $clean
-    $dir = Split-Path -Parent $dir
-    $root = Split-Path -Parent $dir
+    $distDir = Split-Path -Parent $clean
+    $mcpDir = Split-Path -Parent $distDir
+    $root = Split-Path -Parent $mcpDir
     if (-not [string]::IsNullOrEmpty($root) -and (Test-CliRoot $root)) { return $root }
   }
   return $null
