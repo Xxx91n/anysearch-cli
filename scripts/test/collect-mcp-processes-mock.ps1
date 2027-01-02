@@ -79,6 +79,14 @@ $ansCjs = 'node "C:\npm\node_modules\@anysearch-cli\cli\bin\ans.cjs" mcp'
 $ansMcp = 'node "C:\npm\node_modules\@anysearch-cli\cli\bin\ans-mcp.cjs"'
 $cmdLine = 'cmd.exe /d /s /c "C:\npm\ans.cmd mcp"'
 
+function New-BridgeDaemonProcs([string]$BridgeCmd, [string]$DaemonCmd) {
+  return @(
+    (New-FakeProc 'node.exe' 101 1 $BridgeCmd 10 30),
+    (New-FakeProc 'node.exe' 201 1 $BridgeCmd 10 30),
+    (New-FakeProc 'node.exe' 301 101 $DaemonCmd 20 70)
+  )
+}
+
 switch ($Scenario) {
   'phase0-cmd' {
     $global:FakeProcs = @(
@@ -138,44 +146,24 @@ switch ($Scenario) {
     )
   }
   'phase2b-dev-tsx' {
-    $global:FakeProcs = @(
-      $capy,
-      (New-FakeProc 'node.exe' 101 1 'node --import tsx D:\repo\apps\mcp\src\index.ts --bridge' 10 30),
-      (New-FakeProc 'node.exe' 201 1 'node --import tsx D:\repo\apps\mcp\src\index.ts --bridge' 10 30),
-      (New-FakeProc 'node.exe' 301 101 'node --import tsx D:\repo\apps\mcp\src\index.ts --transport http --daemon' 20 70)
-    )
+    $entry = 'node --import tsx D:\repo\apps\mcp\src\index.ts'
+    $global:FakeProcs = @($capy) + @(New-BridgeDaemonProcs ($entry + ' --bridge') ($entry + ' --transport http --daemon'))
   }
   'phase2b-entry-script-pure' {
-    $global:FakeProcs = @(
-      $capy,
-      (New-FakeProc 'node.exe' 101 1 'node "C:\npm\node_modules\@anysearch-cli\cli\mcp\dist\index.js" --bridge' 10 30),
-      (New-FakeProc 'node.exe' 201 1 'node "C:\npm\node_modules\@anysearch-cli\cli\mcp\dist\index.js" --bridge' 10 30),
-      (New-FakeProc 'node.exe' 301 101 'node "C:\npm\node_modules\@anysearch-cli\cli\mcp\dist\index.js" --transport http --daemon' 20 70)
-    )
+    $entry = 'node "C:\npm\node_modules\@anysearch-cli\cli\mcp\dist\index.js"'
+    $global:FakeProcs = @($capy) + @(New-BridgeDaemonProcs ($entry + ' --bridge') ($entry + ' --transport http --daemon'))
   }
   'phase2b-mcp-package' {
-    $global:FakeProcs = @(
-      $capy,
-      (New-FakeProc 'node.exe' 101 1 'node "C:\npm\node_modules\@anysearch-cli\mcp\dist\index.js" --bridge' 10 30),
-      (New-FakeProc 'node.exe' 201 1 'node "C:\npm\node_modules\@anysearch-cli\mcp\dist\index.js" --bridge' 10 30),
-      (New-FakeProc 'node.exe' 301 101 'node "C:\npm\node_modules\@anysearch-cli\mcp\dist\index.js" --transport http --daemon' 20 70)
-    )
+    $entry = 'node "C:\npm\node_modules\@anysearch-cli\mcp\dist\index.js"'
+    $global:FakeProcs = @($capy) + @(New-BridgeDaemonProcs ($entry + ' --bridge') ($entry + ' --transport http --daemon'))
   }
   'phase2b-dev-dist' {
-    $global:FakeProcs = @(
-      $capy,
-      (New-FakeProc 'node.exe' 101 1 'node D:\repo\apps\mcp\dist\index.js --bridge' 10 30),
-      (New-FakeProc 'node.exe' 201 1 'node D:\repo\apps\mcp\dist\index.js --bridge' 10 30),
-      (New-FakeProc 'node.exe' 301 101 'node D:\repo\apps\mcp\dist\index.js --transport http --daemon' 20 70)
-    )
+    $entry = 'node D:\repo\apps\mcp\dist\index.js'
+    $global:FakeProcs = @($capy) + @(New-BridgeDaemonProcs ($entry + ' --bridge') ($entry + ' --transport http --daemon'))
   }
   'phase2b-anscjs-bridge' {
-    $global:FakeProcs = @(
-      $capy,
-      (New-FakeProc 'node.exe' 101 1 ($ansCjs + ' --bridge') 10 30),
-      (New-FakeProc 'node.exe' 201 1 ($ansCjs + ' --bridge') 10 30),
-      (New-FakeProc 'node.exe' 301 101 'node "C:\npm\node_modules\@anysearch-cli\cli\mcp\dist\index.js" --transport http --daemon' 20 70)
-    )
+    $entry = 'node "C:\npm\node_modules\@anysearch-cli\cli\mcp\dist\index.js"'
+    $global:FakeProcs = @($capy) + @(New-BridgeDaemonProcs ($ansCjs + ' --bridge') ($entry + ' --transport http --daemon'))
   }
   'phase2b-anscjs-bridge-cmd' {
     $global:FakeProcs = @(

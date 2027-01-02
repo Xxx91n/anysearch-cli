@@ -351,7 +351,6 @@ function Test-AnsCjsMcpCommandLine([string]$CommandLine) {
   return ($CommandLine -match '(?i)(?:^|[\s"\\/])ans\.cjs"?\s+mcp(?:\s|"|$)')
 }
 
-# Design: match only known AnySearch layouts (a generic mcp/dist/index.js would count other packages' processes).
 function Test-AnsMcpCommandLine([string]$CommandLine) {
   if ([string]::IsNullOrEmpty($CommandLine)) { return $false }
   return ($CommandLine -match '(?i)(?:^|[\s"\\/])(?:ans-mcp(?:\.cmd|\.cjs)?|@anysearch-cli[\\/](?:cli[\\/])?mcp[\\/]dist[\\/]index\.js|apps[\\/](?:cli[\\/])?mcp[\\/](?:dist[\\/]index\.js|src[\\/]index\.ts))(?=["\s]|$)')
