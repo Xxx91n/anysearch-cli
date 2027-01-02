@@ -136,6 +136,65 @@ test("phase 2b direct bridges and daemon without cmd wrappers", { skip }, () => 
   assert.equal(j.anysearch.perJam.privateMB, 65);
 });
 
+test("daemon spawned from the mcp entry script counts as mcpDaemon", { skip }, () => {
+  const j = runMock("phase2b-entry-script");
+  assert.equal(j.n, 2);
+  assert.equal(j.counts.cmdWrappers, 2);
+  assert.equal(j.counts.mcpBridge, 2);
+  assert.equal(j.counts.mcpDaemon, 1);
+  assert.equal(j.anysearch.processCount, 5);
+  assert.equal(j.anysearch.perJam.privateMB, 67.5);
+  assert.equal(j.daemons.length, 1);
+  assert.equal(j.daemons[0].pid, 301);
+});
+
+const directBridgeDaemonCases = [
+  { scenario: "phase2b-dev-tsx", name: "dev tsx bridge and daemon entry script counts" },
+  { scenario: "phase2b-entry-script-pure", name: "installed cli entry script bridge and daemon count without ans-mcp in the command line" },
+  { scenario: "phase2b-mcp-package", name: "standalone mcp package entry script counts as bridge and daemon" },
+  { scenario: "phase2b-dev-dist", name: "dev built entry script counts as bridge and daemon" },
+  { scenario: "phase2b-anscjs-bridge", name: "ans.cjs mcp --bridge counts as bridge and its entry-script daemon as daemon", plainOnly: true },
+];
+
+for (const c of directBridgeDaemonCases) {
+  test(c.name, { skip }, () => {
+    const j = runMock(c.scenario);
+    assert.equal(j.n, 2);
+    assert.equal(j.counts.cmdWrappers, 0);
+    if (c.plainOnly) assert.equal(j.counts.ansMcpPaired, 0);
+    assert.equal(j.counts.mcpBridge, 2);
+    assert.equal(j.counts.mcpDaemon, 1);
+    assert.equal(j.anysearch.processCount, 3);
+    assert.equal(j.anysearch.perJam.privateMB, 65);
+    assert.equal(j.bridges.length, 2);
+    assert.equal(j.daemons.length, 1);
+    assert.equal(j.daemons[0].pid, 301);
+  });
+}
+
+test("cmd-wrapped ans.cmd mcp --bridge counts as wrapper, bridge, and daemon", { skip }, () => {
+  const j = runMock("phase2b-anscjs-bridge-cmd");
+  assert.equal(j.n, 1);
+  assert.equal(j.counts.cmdWrappers, 1);
+  assert.equal(j.counts.ansMcpPaired, 0);
+  assert.equal(j.counts.mcpBridge, 1);
+  assert.equal(j.counts.mcpDaemon, 1);
+  assert.equal(j.anysearch.processCount, 3);
+  assert.equal(j.anysearch.perJam.privateMB, 101);
+  assert.equal(j.daemons.length, 1);
+  assert.equal(j.daemons[0].pid, 301);
+});
+
+test("entry script bridge resolves cli root build-info", { skip }, () => {
+  const j = runMock("entry-script-root");
+  assert.equal(j.n, 1);
+  assert.equal(j.counts.mcpBridge, 1);
+  assert.equal(j.counts.mcpDaemon, 1);
+  assert.equal(j.buildInfo.version, "1.2.3");
+  assert.equal(j.commit, "abc123");
+  assert.equal(j.buildInfoError, null);
+});
+
 test("direct stdio entry under a cmd wrapper is counted once", { skip }, () => {
   const j = runMock("direct-stdio");
   assert.equal(j.n, 2);
@@ -213,6 +272,7 @@ test("excluded processes stay out of anysearch", { skip }, () => {
   assert.equal(j.counts.contextMode, 1);
   assert.equal(j.counts.pluginServer, 1);
   assert.equal(j.counts.hooks, 1);
+  assert.equal(j.counts.mcpDaemon, 0);
   assert.equal(j.anysearch.processCount, 2);
 });
 

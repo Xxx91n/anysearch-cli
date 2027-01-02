@@ -353,7 +353,7 @@ function Test-AnsCjsMcpCommandLine([string]$CommandLine) {
 
 function Test-AnsMcpCommandLine([string]$CommandLine) {
   if ([string]::IsNullOrEmpty($CommandLine)) { return $false }
-  return ($CommandLine -match '(?i)(?:^|[\s"\\/])ans-mcp(?:\.cmd|\.cjs)?(?=["\s]|$)')
+  return ($CommandLine -match '(?i)(?:^|[\s"\\/])(?:ans-mcp(?:\.cmd|\.cjs)?|@anysearch-cli[\\/](?:cli[\\/])?mcp[\\/]dist[\\/]index\.js|apps[\\/](?:cli[\\/])?mcp[\\/](?:dist[\\/]index\.js|src[\\/]index\.ts))(?=["\s]|$)')
 }
 
 function Test-AnsCmdMcpCommandLine([string]$CommandLine) {
@@ -543,16 +543,21 @@ function Add-UniquePath($List, $Seen, [string]$Path) {
   }
 }
 
-function Get-CliRootFromCommandLine([string]$CommandLine, [string]$Leaf) {
-  if ([string]::IsNullOrEmpty($CommandLine)) { return $null }
+function Get-CommandLineTokens([string]$CommandLine) {
   $tokens = @()
+  if ([string]::IsNullOrEmpty($CommandLine)) { return @() }
   foreach ($m in [regex]::Matches($CommandLine, '"([^"]*)"|(\S+)')) {
     $tok = if ($m.Groups[1].Success) { $m.Groups[1].Value } else { $m.Groups[2].Value }
     if (-not [string]::IsNullOrEmpty($tok)) { $tokens += $tok }
   }
+  return @($tokens)
+}
+
+function Get-CliRootFromCommandLine([string]$CommandLine, [string]$Leaf) {
+  if ([string]::IsNullOrEmpty($CommandLine)) { return $null }
   $leafPattern = '(?i)[\\/]' + [regex]::Escape($Leaf) + '$'
   $candidate = $null
-  foreach ($tok in $tokens) {
+  foreach ($tok in @(Get-CommandLineTokens $CommandLine)) {
     $clean = $tok.Trim('"')
     if ($clean -match $leafPattern -and $clean -match '^(?:[A-Za-z]:[\\/]|\\\\)') {
       # Only absolute paths ending with the entry leaf are accepted; relative ans.cjs in arguments is ignored.
@@ -569,6 +574,21 @@ function Get-CliRootFromCommandLine([string]$CommandLine, [string]$Leaf) {
   return $cliRoot
 }
 
+function Get-CliRootFromEntryScript([string]$CommandLine) {
+  if ([string]::IsNullOrEmpty($CommandLine)) { return $null }
+  foreach ($tok in @(Get-CommandLineTokens $CommandLine)) {
+    $clean = $tok.Trim('"')
+    if ($clean -notmatch '^(?:[A-Za-z]:[\\/]|\\\\)') { continue }
+    if ($clean -notmatch '(?i)[\\/]mcp[\\/]dist[\\/]index\.js$') { continue }
+    try { $clean = [System.IO.Path]::GetFullPath($clean) } catch { continue }
+    $distDir = Split-Path -Parent $clean
+    $mcpDir = Split-Path -Parent $distDir
+    $root = Split-Path -Parent $mcpDir
+    if (-not [string]::IsNullOrEmpty($root) -and (Test-CliRoot $root)) { return $root }
+  }
+  return $null
+}
+
 function Get-CliRoots($AnsCjsList, $AnsMcpList) {
   $roots = New-Object System.Collections.Generic.List[string]
   $seen = @{}
@@ -579,6 +599,8 @@ function Get-CliRoots($AnsCjsList, $AnsMcpList) {
   foreach ($p in @($AnsMcpList)) {
     $root = Get-CliRootFromCommandLine ([string]$p.CommandLine) 'ans-mcp.cjs'
     if ($root -and (Test-CliRoot $root)) { Add-UniquePath $roots $seen $root }
+    $entryRoot = Get-CliRootFromEntryScript ([string]$p.CommandLine)
+    if ($entryRoot) { Add-UniquePath $roots $seen $entryRoot }
   }
   if ($env:APPDATA) {
     $defaultRoot = Join-Path $env:APPDATA 'npm\node_modules\@anysearch-cli\cli'
@@ -1082,20 +1104,20 @@ function Get-Snapshot($AnsDir, $NOverride, $CachedProcessRecords) {
 
   $ansCjsPidSet = New-PidSet $ansCjsList
   $ansMcpAllPidSet = New-PidSet $ansMcpAll
-  $ansMcpParentPidSet = New-ParentPidSet $ansMcpAll
 
+  $ansMcpPaired = @()
+  $ansMcpUnpaired = @()
+  foreach ($p in $ansMcpAll) {
+    if ($ansCjsPidSet.ContainsKey([int]$p.ParentProcessId) -and (Get-McpRole ([string]$p.CommandLine)) -eq 'plain') { $ansMcpPaired += $p }
+    else { $ansMcpUnpaired += $p }
+  }
+
+  $ansMcpParentPidSet = New-ParentPidSet $ansMcpPaired
   $ansCjsWithChild = @()
   $ansCjsInProcess = @()
   foreach ($p in $ansCjsList) {
     if ($ansMcpParentPidSet.ContainsKey([int]$p.ProcessId)) { $ansCjsWithChild += $p }
     else { $ansCjsInProcess += $p }
-  }
-
-  $ansMcpPaired = @()
-  $ansMcpUnpaired = @()
-  foreach ($p in $ansMcpAll) {
-    if ($ansCjsPidSet.ContainsKey([int]$p.ParentProcessId)) { $ansMcpPaired += $p }
-    else { $ansMcpUnpaired += $p }
   }
 
   $ansCjsBridge = @()
