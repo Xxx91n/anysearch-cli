@@ -59,8 +59,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\collect-mcp-processe
 | `excluded` | 不计入 anysearch 的进程：`contextMode`、`oneMcp`、`pluginServer`、`hooks`、`ansMcpStandalone`、`mcpHttpStandalone`。 |
 | `pairs` | Phase 0 的配对明细：每个 jam 的 cmd、`ans.cjs mcp`、`ans-mcp.cjs` 三个进程的 pid、创建时间、年龄和各自的内存。 |
 | `entries` | Phase 1 / 2b 的每 jam 一行：MCP 入口或桥进程的 pid、父进程、命令行和内存。 |
-| `daemons` | 共享 daemon 进程（`ans-mcp --transport http --daemon`，或桥拉起的 `cli/mcp/dist/index.js --transport http --daemon`）的列表，每个的 pid、命令行和内存。 |
-| `bridges` | 薄桥进程（`ans-mcp --bridge`）的列表，每个的 pid、父进程和内存。 |
+| `daemons` | 共享 daemon 进程（`ans-mcp --transport http --daemon`，或桥拉起的 mcp 入口脚本 `--transport http --daemon`，如 `cli/mcp/dist/index.js`、`@anysearch-cli/mcp/dist/index.js`）的列表，每个的 pid、命令行和内存。 |
+| `bridges` | 薄桥进程（`ans-mcp --bridge`、`ans mcp --bridge`，或入口脚本 `--bridge`）的列表，每个的 pid、父进程和内存。 |
 | `standalone` | 单独起的 `ans-mcp`（探针或手工起的），不计入 anysearch。 |
 | `httpStandalone` | 单独起的 HTTP `ans-mcp`（`--transport http` 不带 `--daemon`）明细，不计入 anysearch。 |
 | `processRecords` | 只读查 `ANS_DB_PATH`（没设就查 `~/.ans/ans.db`）的 `process_records`；先把库和 `-wal`/`-shm` 复制到临时目录，用只读连接跑 `PRAGMA quick_check` 再查，查完删掉临时副本，不在 `~/.ans` 里写东西。`-Samples` 大于 1 时第一次查成功后复用，失败会在下一次采样重试；复制时如果源库正在写会重试一次，仍不一致会在 `note` 里提示；`quick_check` 不通过时 `available=false` 并在 `error` 里写原因。`cleanupWarning` 是临时副本删不掉时的残留路径，出现时脚本退出码为 1。`cliOpenMatchesAnysearch` 是 open 的 `entry=cli` 行里 pid 属于当前 anysearch 进程（含 cmd 壳、`ans.cjs`、paired、direct/unpaired bridge/daemon，不含 standalone / httpStandalone）的行数（Phase 1 起应为 0）。只用来交叉核对，不能当进程数。人类摘要里的 `processRecordsIssues` 只是汇总各 sample 的 `error`/`cleanupWarning`，不是 JSON 字段。 |

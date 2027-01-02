@@ -544,16 +544,21 @@ function Add-UniquePath($List, $Seen, [string]$Path) {
   }
 }
 
-function Get-CliRootFromCommandLine([string]$CommandLine, [string]$Leaf) {
-  if ([string]::IsNullOrEmpty($CommandLine)) { return $null }
+function Get-CommandLineTokens([string]$CommandLine) {
   $tokens = @()
+  if ([string]::IsNullOrEmpty($CommandLine)) { return @() }
   foreach ($m in [regex]::Matches($CommandLine, '"([^"]*)"|(\S+)')) {
     $tok = if ($m.Groups[1].Success) { $m.Groups[1].Value } else { $m.Groups[2].Value }
     if (-not [string]::IsNullOrEmpty($tok)) { $tokens += $tok }
   }
+  return @($tokens)
+}
+
+function Get-CliRootFromCommandLine([string]$CommandLine, [string]$Leaf) {
+  if ([string]::IsNullOrEmpty($CommandLine)) { return $null }
   $leafPattern = '(?i)[\\/]' + [regex]::Escape($Leaf) + '$'
   $candidate = $null
-  foreach ($tok in $tokens) {
+  foreach ($tok in @(Get-CommandLineTokens $CommandLine)) {
     $clean = $tok.Trim('"')
     if ($clean -match $leafPattern -and $clean -match '^(?:[A-Za-z]:[\\/]|\\\\)') {
       # Only absolute paths ending with the entry leaf are accepted; relative ans.cjs in arguments is ignored.
@@ -572,16 +577,15 @@ function Get-CliRootFromCommandLine([string]$CommandLine, [string]$Leaf) {
 
 function Get-CliRootFromEntryScript([string]$CommandLine) {
   if ([string]::IsNullOrEmpty($CommandLine)) { return $null }
-  foreach ($m in [regex]::Matches($CommandLine, '"([^"]*)"|(\S+)')) {
-    $tok = if ($m.Groups[1].Success) { $m.Groups[1].Value } else { $m.Groups[2].Value }
+  foreach ($tok in @(Get-CommandLineTokens $CommandLine)) {
     $clean = $tok.Trim('"')
     if ($clean -notmatch '^(?:[A-Za-z]:[\\/]|\\\\)') { continue }
-    if ($clean -notmatch '(?i)[\\/](?:@anysearch-cli[\\/]cli|apps[\\/]cli)[\\/]mcp[\\/]dist[\\/]index\.js$') { continue }
+    if ($clean -notmatch '(?i)[\\/]mcp[\\/]dist[\\/]index\.js$') { continue }
     try { $clean = [System.IO.Path]::GetFullPath($clean) } catch { continue }
     $dir = Split-Path -Parent $clean
     $dir = Split-Path -Parent $dir
     $root = Split-Path -Parent $dir
-    if (-not [string]::IsNullOrEmpty($root)) { return $root }
+    if (-not [string]::IsNullOrEmpty($root) -and (Test-CliRoot $root)) { return $root }
   }
   return $null
 }
@@ -597,7 +601,7 @@ function Get-CliRoots($AnsCjsList, $AnsMcpList) {
     $root = Get-CliRootFromCommandLine ([string]$p.CommandLine) 'ans-mcp.cjs'
     if ($root -and (Test-CliRoot $root)) { Add-UniquePath $roots $seen $root }
     $entryRoot = Get-CliRootFromEntryScript ([string]$p.CommandLine)
-    if ($entryRoot -and (Test-CliRoot $entryRoot)) { Add-UniquePath $roots $seen $entryRoot }
+    if ($entryRoot) { Add-UniquePath $roots $seen $entryRoot }
   }
   if ($env:APPDATA) {
     $defaultRoot = Join-Path $env:APPDATA 'npm\node_modules\@anysearch-cli\cli'
