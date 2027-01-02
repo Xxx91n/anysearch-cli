@@ -169,6 +169,22 @@ switch ($Scenario) {
       (New-FakeProc 'node.exe' 301 101 'node D:\repo\apps\mcp\dist\index.js --transport http --daemon' 20 70)
     )
   }
+  'phase2b-anscjs-bridge' {
+    $global:FakeProcs = @(
+      $capy,
+      (New-FakeProc 'node.exe' 101 1 ($ansCjs + ' --bridge') 10 30),
+      (New-FakeProc 'node.exe' 201 1 ($ansCjs + ' --bridge') 10 30),
+      (New-FakeProc 'node.exe' 301 101 'node "C:\npm\node_modules\@anysearch-cli\cli\mcp\dist\index.js" --transport http --daemon' 20 70)
+    )
+  }
+  'phase2b-anscjs-bridge-cmd' {
+    $global:FakeProcs = @(
+      $capy,
+      (New-FakeProc 'cmd.exe' 100 1 'cmd.exe /d /s /c "C:\npm\ans.cmd mcp --bridge"' 1 1),
+      (New-FakeProc 'node.exe' 101 100 ($ansCjs + ' --bridge') 10 30),
+      (New-FakeProc 'node.exe' 301 101 'node "C:\npm\node_modules\@anysearch-cli\cli\mcp\dist\index.js" --transport http --daemon' 20 70)
+    )
+  }
   'direct-stdio' {
     $global:FakeProcs = @(
       $capy,
@@ -193,7 +209,8 @@ switch ($Scenario) {
       (New-FakeProc '1mcp-win32-x64.exe' 501 1 'C:\tools\1mcp\1mcp-win32-x64.exe' 5 20),
       (New-FakeProc 'node.exe' 601 1 'node C:\npm\node_modules\@anysearch-cli\cli\bin\ans-plugin-server.cjs' 10 30),
       (New-FakeProc 'node.exe' 701 1 'node C:\npm\node_modules\@anysearch-cli\cli\bin\ans-hook-claude.cjs' 5 10),
-      (New-FakeProc 'node.exe' 801 1 'node C:\tools\other\mcp\dist\index.js --transport http --daemon' 10 40)
+      (New-FakeProc 'node.exe' 801 1 'node C:\tools\other\mcp\dist\index.js --transport http --daemon' 10 40),
+      (New-FakeProc 'node.exe' 802 1 'node C:\tools\other\cli\mcp\dist\index.js --transport http --daemon' 10 40)
     )
   }
   'http-standalone' {
@@ -275,6 +292,9 @@ switch ($Scenario) {
   'build-info-conflict' {
     $global:FakeProcs = @($capy)
   }
+  'entry-script-root' {
+    $global:FakeProcs = @($capy)
+  }
   'process-records' {
     $global:FakeProcs = @(
       $capy,
@@ -315,6 +335,18 @@ if ($Scenario -eq 'build-info-conflict') {
   $global:FakeProcs += @(
     (New-FakeProc 'node.exe' 101 1 ('node "' + (Join-Path $rootA 'bin\ans.cjs') + '" mcp') 10 50),
     (New-FakeProc 'node.exe' 201 1 ('node "' + (Join-Path $rootB 'bin\ans.cjs') + '" mcp') 10 50)
+  )
+}
+if ($Scenario -eq 'entry-script-root') {
+  $cliRoot = Join-Path $tempHome 'node_modules\@anysearch-cli\cli'
+  New-Item -ItemType Directory -Path (Join-Path $cliRoot 'dist') -Force | Out-Null
+  New-Item -ItemType Directory -Path (Join-Path $cliRoot 'mcp\dist') -Force | Out-Null
+  [System.IO.File]::WriteAllText((Join-Path $cliRoot 'package.json'), '{"name":"@anysearch-cli/cli"}')
+  [System.IO.File]::WriteAllText((Join-Path $cliRoot 'dist\build-info.json'), '{"version":"1.2.3","commit":"abc123","builtAt":"2026-01-01T00:00:00Z"}')
+  $entry = Join-Path $cliRoot 'mcp\dist\index.js'
+  $global:FakeProcs += @(
+    (New-FakeProc 'node.exe' 101 1 ('node "' + $entry + '" --bridge') 10 30),
+    (New-FakeProc 'node.exe' 301 101 ('node "' + $entry + '" --transport http --daemon') 20 70)
   )
 }
 if ($Scenario -eq 'process-records') {

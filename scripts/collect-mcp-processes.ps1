@@ -351,9 +351,10 @@ function Test-AnsCjsMcpCommandLine([string]$CommandLine) {
   return ($CommandLine -match '(?i)(?:^|[\s"\\/])ans\.cjs"?\s+mcp(?:\s|"|$)')
 }
 
+# Design: match only known AnySearch layouts; a generic mcp/dist/index.js would count other packages' processes.
 function Test-AnsMcpCommandLine([string]$CommandLine) {
   if ([string]::IsNullOrEmpty($CommandLine)) { return $false }
-  return ($CommandLine -match '(?i)(?:^|[\s"\\/])(?:ans-mcp(?:\.cmd|\.cjs)?|@anysearch-cli[\\/]mcp[\\/]dist[\\/]index\.js|apps[\\/]mcp[\\/](?:dist[\\/]index\.js|src[\\/]index\.ts)|cli[\\/]mcp[\\/]dist[\\/]index\.js)(?=["\s]|$)')
+  return ($CommandLine -match '(?i)(?:^|[\s"\\/])(?:ans-mcp(?:\.cmd|\.cjs)?|@anysearch-cli[\\/](?:cli[\\/])?mcp[\\/]dist[\\/]index\.js|apps[\\/](?:cli[\\/])?mcp[\\/](?:dist[\\/]index\.js|src[\\/]index\.ts))(?=["\s]|$)')
 }
 
 function Test-AnsCmdMcpCommandLine([string]$CommandLine) {
@@ -569,6 +570,22 @@ function Get-CliRootFromCommandLine([string]$CommandLine, [string]$Leaf) {
   return $cliRoot
 }
 
+function Get-CliRootFromEntryScript([string]$CommandLine) {
+  if ([string]::IsNullOrEmpty($CommandLine)) { return $null }
+  foreach ($m in [regex]::Matches($CommandLine, '"([^"]*)"|(\S+)')) {
+    $tok = if ($m.Groups[1].Success) { $m.Groups[1].Value } else { $m.Groups[2].Value }
+    $clean = $tok.Trim('"')
+    if ($clean -notmatch '^(?:[A-Za-z]:[\\/]|\\\\)') { continue }
+    if ($clean -notmatch '(?i)[\\/](?:@anysearch-cli[\\/]cli|apps[\\/]cli)[\\/]mcp[\\/]dist[\\/]index\.js$') { continue }
+    try { $clean = [System.IO.Path]::GetFullPath($clean) } catch { continue }
+    $dir = Split-Path -Parent $clean
+    $dir = Split-Path -Parent $dir
+    $root = Split-Path -Parent $dir
+    if (-not [string]::IsNullOrEmpty($root)) { return $root }
+  }
+  return $null
+}
+
 function Get-CliRoots($AnsCjsList, $AnsMcpList) {
   $roots = New-Object System.Collections.Generic.List[string]
   $seen = @{}
@@ -579,6 +596,8 @@ function Get-CliRoots($AnsCjsList, $AnsMcpList) {
   foreach ($p in @($AnsMcpList)) {
     $root = Get-CliRootFromCommandLine ([string]$p.CommandLine) 'ans-mcp.cjs'
     if ($root -and (Test-CliRoot $root)) { Add-UniquePath $roots $seen $root }
+    $entryRoot = Get-CliRootFromEntryScript ([string]$p.CommandLine)
+    if ($entryRoot -and (Test-CliRoot $entryRoot)) { Add-UniquePath $roots $seen $entryRoot }
   }
   if ($env:APPDATA) {
     $defaultRoot = Join-Path $env:APPDATA 'npm\node_modules\@anysearch-cli\cli'
@@ -1082,20 +1101,20 @@ function Get-Snapshot($AnsDir, $NOverride, $CachedProcessRecords) {
 
   $ansCjsPidSet = New-PidSet $ansCjsList
   $ansMcpAllPidSet = New-PidSet $ansMcpAll
-  $ansMcpParentPidSet = New-ParentPidSet $ansMcpAll
 
+  $ansMcpPaired = @()
+  $ansMcpUnpaired = @()
+  foreach ($p in $ansMcpAll) {
+    if ($ansCjsPidSet.ContainsKey([int]$p.ParentProcessId) -and (Get-McpRole ([string]$p.CommandLine)) -eq 'plain') { $ansMcpPaired += $p }
+    else { $ansMcpUnpaired += $p }
+  }
+
+  $ansMcpParentPidSet = New-ParentPidSet $ansMcpPaired
   $ansCjsWithChild = @()
   $ansCjsInProcess = @()
   foreach ($p in $ansCjsList) {
     if ($ansMcpParentPidSet.ContainsKey([int]$p.ProcessId)) { $ansCjsWithChild += $p }
     else { $ansCjsInProcess += $p }
-  }
-
-  $ansMcpPaired = @()
-  $ansMcpUnpaired = @()
-  foreach ($p in $ansMcpAll) {
-    if ($ansCjsPidSet.ContainsKey([int]$p.ParentProcessId)) { $ansMcpPaired += $p }
-    else { $ansMcpUnpaired += $p }
   }
 
   $ansCjsBridge = @()
