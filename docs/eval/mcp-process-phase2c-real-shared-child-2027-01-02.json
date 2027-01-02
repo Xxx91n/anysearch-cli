@@ -1,0 +1,272 @@
+{
+  "capturedAt": "2027-01-02T19:38:40.5242907+08:00",
+  "samples": [
+    {
+      "at": "2027-01-02T19:38:27.4899246+08:00",
+      "procs": [
+        {
+          "pid": 26076,
+          "ppid": 29304,
+          "parentName": "Capy.exe",
+          "parentCmd": "\"C:\\Users\\Administrator\\AppData\\Local\\Programs\\Capy\\Capy.exe\" ",
+          "name": "cmd.exe",
+          "cmd": "C:\\Windows\\System32\\cmd.exe /d /s /c \"C:\\Users\\Administrator\\AppData\\Roaming\\npm\\ans-mcp.cmd --transport http --port 3011\"",
+          "created": "2027-01-02T19:32:25.8937810+08:00",
+          "privMB": 4.5,
+          "wsMB": 6.5
+        },
+        {
+          "pid": 2340,
+          "ppid": 26076,
+          "parentName": "cmd.exe",
+          "parentCmd": "C:\\Windows\\System32\\cmd.exe /d /s /c \"C:\\Users\\Administrator\\AppData\\Roaming\\npm\\ans-mcp.cmd --transport http --port 3011\"",
+          "name": "node.exe",
+          "cmd": "\"node\"   \"C:\\Users\\Administrator\\AppData\\Roaming\\npm\\\\node_modules\\@anysearch-cli\\cli\\bin\\ans-mcp.cjs\" --transport http --port 3011",
+          "created": "2027-01-02T19:32:25.9343360+08:00",
+          "privMB": 66.6,
+          "wsMB": 104.8
+        }
+      ],
+      "ports": [
+        {
+          "port": 3011,
+          "address": "127.0.0.1",
+          "pid": 2340
+        }
+      ],
+      "capyMain": {
+        "pid": 29304,
+        "created": "2027-01-02T18:55:15.8771700+08:00",
+        "privMB": 230.7
+      }
+    },
+    {
+      "at": "2027-01-02T19:38:33.5476979+08:00",
+      "procs": [
+        {
+          "pid": 26076,
+          "ppid": 29304,
+          "parentName": "Capy.exe",
+          "parentCmd": "\"C:\\Users\\Administrator\\AppData\\Local\\Programs\\Capy\\Capy.exe\" ",
+          "name": "cmd.exe",
+          "cmd": "C:\\Windows\\System32\\cmd.exe /d /s /c \"C:\\Users\\Administrator\\AppData\\Roaming\\npm\\ans-mcp.cmd --transport http --port 3011\"",
+          "created": "2027-01-02T19:32:25.8937810+08:00",
+          "privMB": 4.5,
+          "wsMB": 6.5
+        },
+        {
+          "pid": 2340,
+          "ppid": 26076,
+          "parentName": "cmd.exe",
+          "parentCmd": "C:\\Windows\\System32\\cmd.exe /d /s /c \"C:\\Users\\Administrator\\AppData\\Roaming\\npm\\ans-mcp.cmd --transport http --port 3011\"",
+          "name": "node.exe",
+          "cmd": "\"node\"   \"C:\\Users\\Administrator\\AppData\\Roaming\\npm\\\\node_modules\\@anysearch-cli\\cli\\bin\\ans-mcp.cjs\" --transport http --port 3011",
+          "created": "2027-01-02T19:32:25.9343360+08:00",
+          "privMB": 66.6,
+          "wsMB": 104.8
+        }
+      ],
+      "ports": [
+        {
+          "port": 3011,
+          "address": "127.0.0.1",
+          "pid": 2340
+        }
+      ],
+      "capyMain": {
+        "pid": 29304,
+        "created": "2027-01-02T18:55:15.8771700+08:00",
+        "privMB": 228.1
+      }
+    },
+    {
+      "at": "2027-01-02T19:38:40.5242907+08:00",
+      "procs": [
+        {
+          "pid": 26076,
+          "ppid": 29304,
+          "parentName": "Capy.exe",
+          "parentCmd": "\"C:\\Users\\Administrator\\AppData\\Local\\Programs\\Capy\\Capy.exe\" ",
+          "name": "cmd.exe",
+          "cmd": "C:\\Windows\\System32\\cmd.exe /d /s /c \"C:\\Users\\Administrator\\AppData\\Roaming\\npm\\ans-mcp.cmd --transport http --port 3011\"",
+          "created": "2027-01-02T19:32:25.8937810+08:00",
+          "privMB": 4.5,
+          "wsMB": 6.5
+        },
+        {
+          "pid": 2340,
+          "ppid": 26076,
+          "parentName": "cmd.exe",
+          "parentCmd": "C:\\Windows\\System32\\cmd.exe /d /s /c \"C:\\Users\\Administrator\\AppData\\Roaming\\npm\\ans-mcp.cmd --transport http --port 3011\"",
+          "name": "node.exe",
+          "cmd": "\"node\"   \"C:\\Users\\Administrator\\AppData\\Roaming\\npm\\\\node_modules\\@anysearch-cli\\cli\\bin\\ans-mcp.cjs\" --transport http --port 3011",
+          "created": "2027-01-02T19:32:25.9343360+08:00",
+          "privMB": 66.6,
+          "wsMB": 104.8
+        }
+      ],
+      "ports": [
+        {
+          "port": 3011,
+          "address": "127.0.0.1",
+          "pid": 2340
+        }
+      ],
+      "capyMain": {
+        "pid": 29304,
+        "created": "2027-01-02T18:55:15.8771700+08:00",
+        "privMB": 227.3
+      }
+    }
+  ],
+  "classification": {
+    "sharedChildCmd": [
+      26076
+    ],
+    "sharedChildNode": [
+      2340
+    ],
+    "sharedChildCount": 1,
+    "bridgeCount": 0,
+    "bridgeNodePids": [],
+    "daemonCount": 0
+  },
+  "port3011": {
+    "listener": {
+      "port": 3011,
+      "address": "127.0.0.1",
+      "pid": 2340
+    },
+    "ownerIsSharedChild": true
+  },
+  "capyMain": {
+    "pid": 29304,
+    "created": "2027-01-02T18:55:15.8771700+08:00",
+    "privMB": 227.3
+  },
+  "processRecords": {
+    "openByEntry": [
+      {
+        "entry": "mcp",
+        "c": 4
+      }
+    ],
+    "mcpOpen": [
+      {
+        "id": 100,
+        "pid": 19508,
+        "build": "0.5.0+971b4835",
+        "started_at": "2027-01-01 17:59:14",
+        "ended_at": null
+      },
+      {
+        "id": 103,
+        "pid": 3908,
+        "build": "0.5.0+971b4835",
+        "started_at": "2027-01-01 21:50:41",
+        "ended_at": null
+      },
+      {
+        "id": 112,
+        "pid": 4192,
+        "build": "0.5.1+e9f8cf2e",
+        "started_at": "2027-01-02 10:57:24",
+        "ended_at": null
+      },
+      {
+        "id": 113,
+        "pid": 2340,
+        "build": "0.5.1+e9f8cf2e",
+        "started_at": "2027-01-02 11:32:26",
+        "ended_at": null
+      }
+    ],
+    "latest": [
+      {
+        "id": 113,
+        "pid": 2340,
+        "entry": "mcp",
+        "build": "0.5.1+e9f8cf2e",
+        "started_at": "2027-01-02 11:32:26",
+        "ended_at": null
+      },
+      {
+        "id": 112,
+        "pid": 4192,
+        "entry": "mcp",
+        "build": "0.5.1+e9f8cf2e",
+        "started_at": "2027-01-02 10:57:24",
+        "ended_at": null
+      },
+      {
+        "id": 111,
+        "pid": 15412,
+        "entry": "mcp",
+        "build": "0.5.1+e9f8cf2e",
+        "started_at": "2027-01-02 10:18:04",
+        "ended_at": "2027-01-02 11:26:07"
+      },
+      {
+        "id": 110,
+        "pid": 23860,
+        "entry": "mcp",
+        "build": "0.5.1+e9f8cf2e",
+        "started_at": "2027-01-02 09:17:52",
+        "ended_at": "2027-01-02 09:58:24"
+      },
+      {
+        "id": 109,
+        "pid": 14532,
+        "entry": "mcp",
+        "build": "0.5.1+e9f8cf2e",
+        "started_at": "2027-01-02 07:40:52",
+        "ended_at": "2027-01-02 09:10:51"
+      },
+      {
+        "id": 108,
+        "pid": 1320,
+        "entry": "mcp",
+        "build": "0.5.1+e9f8cf2e",
+        "started_at": "2027-01-02 06:49:25",
+        "ended_at": "2027-01-02 07:37:13"
+      }
+    ],
+    "totalRows": 113,
+    "mcpEnded": 103
+  },
+  "mcpOpenAlive": [
+    {
+      "id": 100,
+      "pid": 19508,
+      "build": "0.5.0+971b4835",
+      "started_at": "2027-01-01 17:59:14",
+      "ended_at": null,
+      "alive": false
+    },
+    {
+      "id": 103,
+      "pid": 3908,
+      "build": "0.5.0+971b4835",
+      "started_at": "2027-01-01 21:50:41",
+      "ended_at": null,
+      "alive": false
+    },
+    {
+      "id": 112,
+      "pid": 4192,
+      "build": "0.5.1+e9f8cf2e",
+      "started_at": "2027-01-02 10:57:24",
+      "ended_at": null,
+      "alive": false
+    },
+    {
+      "id": 113,
+      "pid": 2340,
+      "build": "0.5.1+e9f8cf2e",
+      "started_at": "2027-01-02 11:32:26",
+      "ended_at": null,
+      "alive": true
+    }
+  ],
+  "warnings": []
+}

@@ -1,0 +1,194 @@
+{
+ "startedAt": "2027-01-01T22:51:37.462Z",
+ "probePid": 6696,
+ "initialDiscovery": {
+  "version": 1,
+  "url": "http://127.0.0.1:3001",
+  "pid": 28208,
+  "startedAt": "2027-01-01T22:41:18.142Z",
+  "buildId": "0.5.0+971b4835",
+  "domain": "default",
+  "host": "OP",
+  "instanceId": "b1ef56cf-6142-4020-a7d3-b3504af02f90"
+ },
+ "initialRows": [
+  {
+   "id": 105,
+   "pid": 20628,
+   "entry": "cli",
+   "build": "0.5.1+e9f8cf2e",
+   "started_at": "2027-01-01 22:50:34",
+   "ended_at": "2027-01-01 22:50:34"
+  },
+  {
+   "id": 104,
+   "pid": 28208,
+   "entry": "mcp",
+   "build": "0.5.0+971b4835",
+   "started_at": "2027-01-01 22:41:18",
+   "ended_at": null
+  },
+  {
+   "id": 103,
+   "pid": 3908,
+   "entry": "mcp",
+   "build": "0.5.0+971b4835",
+   "started_at": "2027-01-01 21:50:41",
+   "ended_at": null
+  },
+  {
+   "id": 102,
+   "pid": 22496,
+   "entry": "mcp",
+   "build": "0.5.0+971b4835",
+   "started_at": "2027-01-01 20:47:54",
+   "ended_at": "2027-01-01 21:17:54"
+  },
+  {
+   "id": 101,
+   "pid": 17584,
+   "entry": "mcp",
+   "build": "0.5.0+971b4835",
+   "started_at": "2027-01-01 18:40:26",
+   "ended_at": "2027-01-01 20:14:50"
+  },
+  {
+   "id": 100,
+   "pid": 19508,
+   "entry": "mcp",
+   "build": "0.5.0+971b4835",
+   "started_at": "2027-01-01 17:59:14",
+   "ended_at": null
+  }
+ ],
+ "observedExit": {
+  "at": "2027-01-02T04:27:53.714Z",
+  "kind": "discovery-missing",
+  "elapsedMsFromProbeStart": 20176252
+ },
+ "respawn": {
+  "respawnInitMs": 2576,
+  "toolsListMs": 2591,
+  "tools": 5,
+  "toolCall": {
+   "name": "query_knowledge",
+   "ms": 16,
+   "isError": false,
+   "head": "无可查询知识适配器（adapter=none）"
+  },
+  "discoveryAfter": {
+   "version": 1,
+   "url": "http://127.0.0.1:3001",
+   "pid": 19412,
+   "startedAt": "2027-01-02T04:27:57.594Z",
+   "buildId": "0.5.1+e9f8cf2e",
+   "domain": "default",
+   "host": "OP",
+   "instanceId": "947ee135-0353-4700-bbc9-f6dc79020f25"
+  },
+  "newPidDiffers": true,
+  "newBuildDiffers": true,
+  "rowsAfter": [
+   {
+    "id": 106,
+    "pid": 19412,
+    "entry": "mcp",
+    "build": "0.5.1+e9f8cf2e",
+    "started_at": "2027-01-02 04:27:57",
+    "ended_at": null
+   },
+   {
+    "id": 105,
+    "pid": 20628,
+    "entry": "cli",
+    "build": "0.5.1+e9f8cf2e",
+    "started_at": "2027-01-01 22:50:34",
+    "ended_at": "2027-01-01 22:50:34"
+   },
+   {
+    "id": 104,
+    "pid": 28208,
+    "entry": "mcp",
+    "build": "0.5.0+971b4835",
+    "started_at": "2027-01-01 22:41:18",
+    "ended_at": "2027-01-02 04:27:49"
+   },
+   {
+    "id": 103,
+    "pid": 3908,
+    "entry": "mcp",
+    "build": "0.5.0+971b4835",
+    "started_at": "2027-01-01 21:50:41",
+    "ended_at": null
+   },
+   {
+    "id": 102,
+    "pid": 22496,
+    "entry": "mcp",
+    "build": "0.5.0+971b4835",
+    "started_at": "2027-01-01 20:47:54",
+    "ended_at": "2027-01-01 21:17:54"
+   },
+   {
+    "id": 101,
+    "pid": 17584,
+    "entry": "mcp",
+    "build": "0.5.0+971b4835",
+    "started_at": "2027-01-01 18:40:26",
+    "ended_at": "2027-01-01 20:14:50"
+   }
+  ]
+ },
+ "rowsAtExit": [
+  {
+   "id": 105,
+   "pid": 20628,
+   "entry": "cli",
+   "build": "0.5.1+e9f8cf2e",
+   "started_at": "2027-01-01 22:50:34",
+   "ended_at": "2027-01-01 22:50:34"
+  },
+  {
+   "id": 104,
+   "pid": 28208,
+   "entry": "mcp",
+   "build": "0.5.0+971b4835",
+   "started_at": "2027-01-01 22:41:18",
+   "ended_at": "2027-01-02 04:27:49"
+  },
+  {
+   "id": 103,
+   "pid": 3908,
+   "entry": "mcp",
+   "build": "0.5.0+971b4835",
+   "started_at": "2027-01-01 21:50:41",
+   "ended_at": null
+  },
+  {
+   "id": 102,
+   "pid": 22496,
+   "entry": "mcp",
+   "build": "0.5.0+971b4835",
+   "started_at": "2027-01-01 20:47:54",
+   "ended_at": "2027-01-01 21:17:54"
+  },
+  {
+   "id": 101,
+   "pid": 17584,
+   "entry": "mcp",
+   "build": "0.5.0+971b4835",
+   "started_at": "2027-01-01 18:40:26",
+   "ended_at": "2027-01-01 20:14:50"
+  },
+  {
+   "id": 100,
+   "pid": 19508,
+   "entry": "mcp",
+   "build": "0.5.0+971b4835",
+   "started_at": "2027-01-01 17:59:14",
+   "ended_at": null
+  }
+ ],
+ "discoveryAtExit": null,
+ "finishedAt": "2027-01-02T04:27:57.889Z"
+}

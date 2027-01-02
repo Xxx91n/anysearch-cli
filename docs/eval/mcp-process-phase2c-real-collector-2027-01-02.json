@@ -1,0 +1,905 @@
+{
+    "capturedAt":  "2027-01-02T19:37:33.1417182+08:00",
+    "n":  0,
+    "nSource":  "derived",
+    "nBreakdown":  {
+                       "cmdWrappers":  0,
+                       "ansCjsNotUnderCmd":  0,
+                       "directMcpEntry":  0,
+                       "directBridge":  0,
+                       "override":  null
+                   },
+    "nWarning":  "n is 0; pass -N \u003cjams\u003e if jams are running",
+    "warnings":  [
+
+                 ],
+    "serverJsonError":  null,
+    "commit":  "e9f8cf2ee7b9ef46dad407b1be040bdc4045de9b",
+    "buildInfo":  {
+                      "path":  "C:\\Users\\Administrator\\AppData\\Roaming\\npm\\node_modules\\@anysearch-cli\\cli\\dist\\build-info.json",
+                      "schema":  "anysearch/installation@1",
+                      "packageName":  "@anysearch-cli/cli",
+                      "version":  "0.5.1",
+                      "commit":  "e9f8cf2ee7b9ef46dad407b1be040bdc4045de9b",
+                      "dirty":  false,
+                      "builtAt":  "2027-01-01T22:39:21.374Z"
+                  },
+    "buildInfoError":  null,
+    "repoCommit":  null,
+    "node":  {
+                 "version":  "v24.22.1",
+                 "nodePath":  "D:\\nodejs\\node.exe"
+             },
+    "os":  {
+               "caption":  "Microsoft Windows 11 IoT 企业版订阅 LTSC",
+               "version":  "10.0.26100",
+               "build":  "26100",
+               "architecture":  "64 位",
+               "processorArchitecture":  "AMD64",
+               "powershellVersion":  "5.1.26100.2161"
+           },
+    "sampleCount":  3,
+    "samplesRequested":  3,
+    "intervalMs":  1000,
+    "samples":  [
+                    {
+                        "capturedAt":  "2027-01-02T19:37:33.1417182+08:00",
+                        "n":  0,
+                        "nSource":  "derived",
+                        "nBreakdown":  {
+                                           "cmdWrappers":  0,
+                                           "ansCjsNotUnderCmd":  0,
+                                           "directMcpEntry":  0,
+                                           "directBridge":  0,
+                                           "override":  null
+                                       },
+                        "nWarning":  "n is 0; pass -N \u003cjams\u003e if jams are running",
+                        "commit":  "e9f8cf2ee7b9ef46dad407b1be040bdc4045de9b",
+                        "buildInfo":  {
+                                          "path":  "C:\\Users\\Administrator\\AppData\\Roaming\\npm\\node_modules\\@anysearch-cli\\cli\\dist\\build-info.json",
+                                          "schema":  "anysearch/installation@1",
+                                          "packageName":  "@anysearch-cli/cli",
+                                          "version":  "0.5.1",
+                                          "commit":  "e9f8cf2ee7b9ef46dad407b1be040bdc4045de9b",
+                                          "dirty":  false,
+                                          "builtAt":  "2027-01-01T22:39:21.374Z"
+                                      },
+                        "buildInfoError":  null,
+                        "repoCommit":  null,
+                        "node":  {
+                                     "version":  "v24.22.1",
+                                     "nodePath":  "D:\\nodejs\\node.exe"
+                                 },
+                        "os":  {
+                                   "caption":  "Microsoft Windows 11 IoT 企业版订阅 LTSC",
+                                   "version":  "10.0.26100",
+                                   "build":  "26100",
+                                   "architecture":  "64 位",
+                                   "processorArchitecture":  "AMD64",
+                                   "powershellVersion":  "5.1.26100.2161"
+                               },
+                        "counts":  {
+                                       "cmdWrappers":  0,
+                                       "daemonCmdWrappers":  0,
+                                       "ansCjsMcp":  0,
+                                       "ansCjsMcpWithChild":  0,
+                                       "ansCjsMcpInProcess":  0,
+                                       "ansMcpPaired":  0,
+                                       "mcpEntry":  0,
+                                       "mcpDaemon":  0,
+                                       "mcpBridge":  0,
+                                       "mcpHttpStandalone":  1,
+                                       "ansMcpStandalone":  0,
+                                       "pluginServer":  0,
+                                       "hooks":  0,
+                                       "contextMode":  3,
+                                       "oneMcp":  0,
+                                       "nodeAll":  7,
+                                       "capy":  1
+                                   },
+                        "sums":  {
+                                     "cmdWrappersWsMB":  0,
+                                     "cmdWrappersPrivMB":  0,
+                                     "daemonCmdWrappersWsMB":  0,
+                                     "daemonCmdWrappersPrivMB":  0,
+                                     "ansCjsMcpWsMB":  0,
+                                     "ansCjsMcpPrivMB":  0,
+                                     "ansCjsMcpWithChildWsMB":  0,
+                                     "ansCjsMcpWithChildPrivMB":  0,
+                                     "ansCjsMcpInProcessWsMB":  0,
+                                     "ansCjsMcpInProcessPrivMB":  0,
+                                     "ansMcpPairedWsMB":  0,
+                                     "ansMcpPairedPrivMB":  0,
+                                     "mcpEntryWsMB":  0,
+                                     "mcpEntryPrivMB":  0,
+                                     "mcpDaemonWsMB":  0,
+                                     "mcpDaemonPrivMB":  0,
+                                     "mcpBridgeWsMB":  0,
+                                     "mcpBridgePrivMB":  0,
+                                     "mcpHttpStandaloneWsMB":  104.8,
+                                     "mcpHttpStandalonePrivMB":  66.6,
+                                     "ansMcpStandaloneWsMB":  0,
+                                     "ansMcpStandalonePrivMB":  0,
+                                     "pluginServerWsMB":  0,
+                                     "pluginServerPrivMB":  0,
+                                     "hooksWsMB":  0,
+                                     "hooksPrivMB":  0,
+                                     "contextModeWsMB":  272.8,
+                                     "contextModePrivMB":  182.8,
+                                     "oneMcpWsMB":  0,
+                                     "oneMcpPrivMB":  0,
+                                     "nodeAllWsMB":  1017.9,
+                                     "nodeAllPrivMB":  868.2,
+                                     "capyWsMB":  262.3,
+                                     "capyPrivMB":  201.6
+                                 },
+                        "averages":  {
+                                         "cmdWrappersWsMB":  0,
+                                         "cmdWrappersPrivMB":  0,
+                                         "daemonCmdWrappersWsMB":  0,
+                                         "daemonCmdWrappersPrivMB":  0,
+                                         "ansCjsMcpWsMB":  0,
+                                         "ansCjsMcpPrivMB":  0,
+                                         "ansCjsMcpWithChildWsMB":  0,
+                                         "ansCjsMcpWithChildPrivMB":  0,
+                                         "ansCjsMcpInProcessWsMB":  0,
+                                         "ansCjsMcpInProcessPrivMB":  0,
+                                         "ansMcpPairedWsMB":  0,
+                                         "ansMcpPairedPrivMB":  0,
+                                         "mcpEntryWsMB":  0,
+                                         "mcpEntryPrivMB":  0,
+                                         "mcpDaemonWsMB":  0,
+                                         "mcpDaemonPrivMB":  0,
+                                         "mcpBridgeWsMB":  0,
+                                         "mcpBridgePrivMB":  0,
+                                         "mcpHttpStandaloneWsMB":  104.8,
+                                         "mcpHttpStandalonePrivMB":  66.6,
+                                         "ansMcpStandaloneWsMB":  0,
+                                         "ansMcpStandalonePrivMB":  0,
+                                         "pluginServerWsMB":  0,
+                                         "pluginServerPrivMB":  0,
+                                         "hooksWsMB":  0,
+                                         "hooksPrivMB":  0,
+                                         "contextModeWsMB":  90.9,
+                                         "contextModePrivMB":  60.9,
+                                         "oneMcpWsMB":  0,
+                                         "oneMcpPrivMB":  0,
+                                         "nodeAllWsMB":  145.4,
+                                         "nodeAllPrivMB":  124,
+                                         "capyWsMB":  262.3,
+                                         "capyPrivMB":  201.6
+                                     },
+                        "anysearch":  {
+                                          "processCount":  0,
+                                          "privateMB":  0,
+                                          "workingSetMB":  0,
+                                          "perJam":  {
+                                                         "privateMB":  null,
+                                                         "workingSetMB":  null,
+                                                         "processCount":  null,
+                                                         "cmdPrivateMB":  null,
+                                                         "mcpEntryPrivateMB":  null,
+                                                         "mcpBridgePrivateMB":  null,
+                                                         "mcpDaemonPrivateMB":  null,
+                                                         "ansMcpPairedPrivateMB":  null,
+                                                         "ansCjsPrivateMB":  null
+                                                     }
+                                      },
+                        "excluded":  {
+                                         "contextMode":  {
+                                                             "count":  3,
+                                                             "privateMB":  182.8,
+                                                             "workingSetMB":  272.8
+                                                         },
+                                         "oneMcp":  {
+                                                        "count":  0,
+                                                        "privateMB":  0,
+                                                        "workingSetMB":  0
+                                                    },
+                                         "pluginServer":  {
+                                                              "count":  0,
+                                                              "privateMB":  0,
+                                                              "workingSetMB":  0
+                                                          },
+                                         "hooks":  {
+                                                       "count":  0,
+                                                       "privateMB":  0,
+                                                       "workingSetMB":  0
+                                                   },
+                                         "ansMcpStandalone":  {
+                                                                  "count":  0,
+                                                                  "privateMB":  0,
+                                                                  "workingSetMB":  0
+                                                              },
+                                         "mcpHttpStandalone":  {
+                                                                   "count":  1,
+                                                                   "privateMB":  66.6,
+                                                                   "workingSetMB":  104.8
+                                                               }
+                                     },
+                        "pairs":  [
+
+                                  ],
+                        "entries":  [
+
+                                    ],
+                        "daemons":  [
+
+                                    ],
+                        "bridges":  [
+
+                                    ],
+                        "standalone":  [
+
+                                       ],
+                        "httpStandalone":  [
+                                               {
+                                                   "pid":  2340,
+                                                   "ppid":  26076,
+                                                   "parentName":  "cmd.exe",
+                                                   "created":  "2027-01-02T19:32:25.9343360+08:00",
+                                                   "ageMinutes":  5.1,
+                                                   "wsMB":  104.8,
+                                                   "privMB":  66.6,
+                                                   "cmd":  "\"node\"   \"C:\\Users\\Administrator\\AppData\\Roaming\\npm\\\\node_modules\\@anysearch-cli\\cli\\bin\\ans-mcp.cjs\" --transport http --port 3011"
+                                               }
+                                           ],
+                        "processRecords":  {
+                                               "dbPath":  "C:\\Users\\Administrator\\.ans\\ans.db",
+                                               "available":  true,
+                                               "openByEntry":  {
+                                                                   "mcp":  4
+                                                               },
+                                               "mcpOpen":  4,
+                                               "mcpEnded":  103,
+                                               "totalRows":  113,
+                                               "openCliPids":  [
+
+                                                               ],
+                                               "cliOpenMatchesAnysearch":  0,
+                                               "betterSqlitePath":  "C:\\Users\\Administrator\\AppData\\Roaming\\npm\\node_modules\\@anysearch-cli\\cli\\node_modules\\better-sqlite3",
+                                               "note":  "process_records is a historical registry with stale rows and PID reuse; it is NOT a process count. Read from a temp copy; nothing is written under ~/.ans. The temp copy is a point-in-time copy; the source DB may change during the query.",
+                                               "cleanupWarning":  null,
+                                               "error":  null
+                                           },
+                        "discovery":  {
+                                          "dir":  "C:\\Users\\Administrator\\.ans\\mcp",
+                                          "exists":  true,
+                                          "files":  [
+
+                                                    ],
+                                          "error":  null
+                                      },
+                        "serverJson":  null,
+                        "serverJsonPidAlive":  null,
+                        "serverJsonError":  null,
+                        "ports":  [
+
+                                  ],
+                        "capyMain":  {
+                                         "pid":  29304,
+                                         "created":  "2027-01-02T18:55:15.8771700+08:00",
+                                         "wsMB":  262.3,
+                                         "privMB":  201.6,
+                                         "cmd":  "\"C:\\Users\\Administrator\\AppData\\Local\\Programs\\Capy\\Capy.exe\" "
+                                     },
+                        "nodeAll":  {
+                                        "count":  7,
+                                        "wsMB":  1017.9,
+                                        "privMB":  868.2
+                                    },
+                        "warnings":  [
+
+                                     ],
+                        "notes":  [
+                                      "n is the jam count N: -N override when given; otherwise cmdWrappers + ansCjsNotUnderCmd + directMcpEntry + directBridge (see nBreakdown).",
+                                      "perJam values divide by the first sample n (see perJamN; null when n is 0); processCount uses 2 decimals, other perJam values use 1 decimal.",
+                                      "processRecords is read from a temp copy of ANS_DB_PATH or ~/.ans/ans.db; stale rows and PID reuse mean it is not a process count.",
+                                      "warnings lists non-fatal lookup failures; top-level warnings is the unique union of per-sample warnings.",
+                                      "Private memory (PrivatePageCount) is the primary metric; working set (WorkingSetSize) is auxiliary and can be trimmed by Windows."
+                                  ]
+                    },
+                    {
+                        "capturedAt":  "2027-01-02T19:37:35.7734303+08:00",
+                        "n":  0,
+                        "nSource":  "derived",
+                        "nBreakdown":  {
+                                           "cmdWrappers":  0,
+                                           "ansCjsNotUnderCmd":  0,
+                                           "directMcpEntry":  0,
+                                           "directBridge":  0,
+                                           "override":  null
+                                       },
+                        "nWarning":  "n is 0; pass -N \u003cjams\u003e if jams are running",
+                        "commit":  "e9f8cf2ee7b9ef46dad407b1be040bdc4045de9b",
+                        "buildInfo":  {
+                                          "path":  "C:\\Users\\Administrator\\AppData\\Roaming\\npm\\node_modules\\@anysearch-cli\\cli\\dist\\build-info.json",
+                                          "schema":  "anysearch/installation@1",
+                                          "packageName":  "@anysearch-cli/cli",
+                                          "version":  "0.5.1",
+                                          "commit":  "e9f8cf2ee7b9ef46dad407b1be040bdc4045de9b",
+                                          "dirty":  false,
+                                          "builtAt":  "2027-01-01T22:39:21.374Z"
+                                      },
+                        "buildInfoError":  null,
+                        "repoCommit":  null,
+                        "node":  {
+                                     "version":  "v24.22.1",
+                                     "nodePath":  "D:\\nodejs\\node.exe"
+                                 },
+                        "os":  {
+                                   "caption":  "Microsoft Windows 11 IoT 企业版订阅 LTSC",
+                                   "version":  "10.0.26100",
+                                   "build":  "26100",
+                                   "architecture":  "64 位",
+                                   "processorArchitecture":  "AMD64",
+                                   "powershellVersion":  "5.1.26100.2161"
+                               },
+                        "counts":  {
+                                       "cmdWrappers":  0,
+                                       "daemonCmdWrappers":  0,
+                                       "ansCjsMcp":  0,
+                                       "ansCjsMcpWithChild":  0,
+                                       "ansCjsMcpInProcess":  0,
+                                       "ansMcpPaired":  0,
+                                       "mcpEntry":  0,
+                                       "mcpDaemon":  0,
+                                       "mcpBridge":  0,
+                                       "mcpHttpStandalone":  1,
+                                       "ansMcpStandalone":  0,
+                                       "pluginServer":  0,
+                                       "hooks":  0,
+                                       "contextMode":  3,
+                                       "oneMcp":  0,
+                                       "nodeAll":  7,
+                                       "capy":  1
+                                   },
+                        "sums":  {
+                                     "cmdWrappersWsMB":  0,
+                                     "cmdWrappersPrivMB":  0,
+                                     "daemonCmdWrappersWsMB":  0,
+                                     "daemonCmdWrappersPrivMB":  0,
+                                     "ansCjsMcpWsMB":  0,
+                                     "ansCjsMcpPrivMB":  0,
+                                     "ansCjsMcpWithChildWsMB":  0,
+                                     "ansCjsMcpWithChildPrivMB":  0,
+                                     "ansCjsMcpInProcessWsMB":  0,
+                                     "ansCjsMcpInProcessPrivMB":  0,
+                                     "ansMcpPairedWsMB":  0,
+                                     "ansMcpPairedPrivMB":  0,
+                                     "mcpEntryWsMB":  0,
+                                     "mcpEntryPrivMB":  0,
+                                     "mcpDaemonWsMB":  0,
+                                     "mcpDaemonPrivMB":  0,
+                                     "mcpBridgeWsMB":  0,
+                                     "mcpBridgePrivMB":  0,
+                                     "mcpHttpStandaloneWsMB":  104.8,
+                                     "mcpHttpStandalonePrivMB":  66.6,
+                                     "ansMcpStandaloneWsMB":  0,
+                                     "ansMcpStandalonePrivMB":  0,
+                                     "pluginServerWsMB":  0,
+                                     "pluginServerPrivMB":  0,
+                                     "hooksWsMB":  0,
+                                     "hooksPrivMB":  0,
+                                     "contextModeWsMB":  272.8,
+                                     "contextModePrivMB":  182.8,
+                                     "oneMcpWsMB":  0,
+                                     "oneMcpPrivMB":  0,
+                                     "nodeAllWsMB":  1070.6,
+                                     "nodeAllPrivMB":  921.8,
+                                     "capyWsMB":  261.2,
+                                     "capyPrivMB":  200.5
+                                 },
+                        "averages":  {
+                                         "cmdWrappersWsMB":  0,
+                                         "cmdWrappersPrivMB":  0,
+                                         "daemonCmdWrappersWsMB":  0,
+                                         "daemonCmdWrappersPrivMB":  0,
+                                         "ansCjsMcpWsMB":  0,
+                                         "ansCjsMcpPrivMB":  0,
+                                         "ansCjsMcpWithChildWsMB":  0,
+                                         "ansCjsMcpWithChildPrivMB":  0,
+                                         "ansCjsMcpInProcessWsMB":  0,
+                                         "ansCjsMcpInProcessPrivMB":  0,
+                                         "ansMcpPairedWsMB":  0,
+                                         "ansMcpPairedPrivMB":  0,
+                                         "mcpEntryWsMB":  0,
+                                         "mcpEntryPrivMB":  0,
+                                         "mcpDaemonWsMB":  0,
+                                         "mcpDaemonPrivMB":  0,
+                                         "mcpBridgeWsMB":  0,
+                                         "mcpBridgePrivMB":  0,
+                                         "mcpHttpStandaloneWsMB":  104.8,
+                                         "mcpHttpStandalonePrivMB":  66.6,
+                                         "ansMcpStandaloneWsMB":  0,
+                                         "ansMcpStandalonePrivMB":  0,
+                                         "pluginServerWsMB":  0,
+                                         "pluginServerPrivMB":  0,
+                                         "hooksWsMB":  0,
+                                         "hooksPrivMB":  0,
+                                         "contextModeWsMB":  90.9,
+                                         "contextModePrivMB":  60.9,
+                                         "oneMcpWsMB":  0,
+                                         "oneMcpPrivMB":  0,
+                                         "nodeAllWsMB":  152.9,
+                                         "nodeAllPrivMB":  131.7,
+                                         "capyWsMB":  261.2,
+                                         "capyPrivMB":  200.5
+                                     },
+                        "anysearch":  {
+                                          "processCount":  0,
+                                          "privateMB":  0,
+                                          "workingSetMB":  0,
+                                          "perJam":  {
+                                                         "privateMB":  null,
+                                                         "workingSetMB":  null,
+                                                         "processCount":  null,
+                                                         "cmdPrivateMB":  null,
+                                                         "mcpEntryPrivateMB":  null,
+                                                         "mcpBridgePrivateMB":  null,
+                                                         "mcpDaemonPrivateMB":  null,
+                                                         "ansMcpPairedPrivateMB":  null,
+                                                         "ansCjsPrivateMB":  null
+                                                     }
+                                      },
+                        "excluded":  {
+                                         "contextMode":  {
+                                                             "count":  3,
+                                                             "privateMB":  182.8,
+                                                             "workingSetMB":  272.8
+                                                         },
+                                         "oneMcp":  {
+                                                        "count":  0,
+                                                        "privateMB":  0,
+                                                        "workingSetMB":  0
+                                                    },
+                                         "pluginServer":  {
+                                                              "count":  0,
+                                                              "privateMB":  0,
+                                                              "workingSetMB":  0
+                                                          },
+                                         "hooks":  {
+                                                       "count":  0,
+                                                       "privateMB":  0,
+                                                       "workingSetMB":  0
+                                                   },
+                                         "ansMcpStandalone":  {
+                                                                  "count":  0,
+                                                                  "privateMB":  0,
+                                                                  "workingSetMB":  0
+                                                              },
+                                         "mcpHttpStandalone":  {
+                                                                   "count":  1,
+                                                                   "privateMB":  66.6,
+                                                                   "workingSetMB":  104.8
+                                                               }
+                                     },
+                        "pairs":  [
+
+                                  ],
+                        "entries":  [
+
+                                    ],
+                        "daemons":  [
+
+                                    ],
+                        "bridges":  [
+
+                                    ],
+                        "standalone":  [
+
+                                       ],
+                        "httpStandalone":  [
+                                               {
+                                                   "pid":  2340,
+                                                   "ppid":  26076,
+                                                   "parentName":  "cmd.exe",
+                                                   "created":  "2027-01-02T19:32:25.9343360+08:00",
+                                                   "ageMinutes":  5.2,
+                                                   "wsMB":  104.8,
+                                                   "privMB":  66.6,
+                                                   "cmd":  "\"node\"   \"C:\\Users\\Administrator\\AppData\\Roaming\\npm\\\\node_modules\\@anysearch-cli\\cli\\bin\\ans-mcp.cjs\" --transport http --port 3011"
+                                               }
+                                           ],
+                        "processRecords":  {
+                                               "dbPath":  "C:\\Users\\Administrator\\.ans\\ans.db",
+                                               "available":  true,
+                                               "openByEntry":  {
+                                                                   "mcp":  4
+                                                               },
+                                               "mcpOpen":  4,
+                                               "mcpEnded":  103,
+                                               "totalRows":  113,
+                                               "openCliPids":  [
+
+                                                               ],
+                                               "cliOpenMatchesAnysearch":  0,
+                                               "betterSqlitePath":  "C:\\Users\\Administrator\\AppData\\Roaming\\npm\\node_modules\\@anysearch-cli\\cli\\node_modules\\better-sqlite3",
+                                               "note":  "process_records is a historical registry with stale rows and PID reuse; it is NOT a process count. Read from a temp copy; nothing is written under ~/.ans. The temp copy is a point-in-time copy; the source DB may change during the query.",
+                                               "cleanupWarning":  null,
+                                               "error":  null
+                                           },
+                        "discovery":  {
+                                          "dir":  "C:\\Users\\Administrator\\.ans\\mcp",
+                                          "exists":  true,
+                                          "files":  [
+
+                                                    ],
+                                          "error":  null
+                                      },
+                        "serverJson":  null,
+                        "serverJsonPidAlive":  null,
+                        "serverJsonError":  null,
+                        "ports":  [
+
+                                  ],
+                        "capyMain":  {
+                                         "pid":  29304,
+                                         "created":  "2027-01-02T18:55:15.8771700+08:00",
+                                         "wsMB":  261.2,
+                                         "privMB":  200.5,
+                                         "cmd":  "\"C:\\Users\\Administrator\\AppData\\Local\\Programs\\Capy\\Capy.exe\" "
+                                     },
+                        "nodeAll":  {
+                                        "count":  7,
+                                        "wsMB":  1070.6,
+                                        "privMB":  921.8
+                                    },
+                        "warnings":  [
+
+                                     ],
+                        "notes":  [
+                                      "n is the jam count N: -N override when given; otherwise cmdWrappers + ansCjsNotUnderCmd + directMcpEntry + directBridge (see nBreakdown).",
+                                      "perJam values divide by the first sample n (see perJamN; null when n is 0); processCount uses 2 decimals, other perJam values use 1 decimal.",
+                                      "processRecords is read from a temp copy of ANS_DB_PATH or ~/.ans/ans.db; stale rows and PID reuse mean it is not a process count.",
+                                      "warnings lists non-fatal lookup failures; top-level warnings is the unique union of per-sample warnings.",
+                                      "Private memory (PrivatePageCount) is the primary metric; working set (WorkingSetSize) is auxiliary and can be trimmed by Windows."
+                                  ]
+                    },
+                    {
+                        "capturedAt":  "2027-01-02T19:37:36.9860726+08:00",
+                        "n":  0,
+                        "nSource":  "derived",
+                        "nBreakdown":  {
+                                           "cmdWrappers":  0,
+                                           "ansCjsNotUnderCmd":  0,
+                                           "directMcpEntry":  0,
+                                           "directBridge":  0,
+                                           "override":  null
+                                       },
+                        "nWarning":  "n is 0; pass -N \u003cjams\u003e if jams are running",
+                        "commit":  "e9f8cf2ee7b9ef46dad407b1be040bdc4045de9b",
+                        "buildInfo":  {
+                                          "path":  "C:\\Users\\Administrator\\AppData\\Roaming\\npm\\node_modules\\@anysearch-cli\\cli\\dist\\build-info.json",
+                                          "schema":  "anysearch/installation@1",
+                                          "packageName":  "@anysearch-cli/cli",
+                                          "version":  "0.5.1",
+                                          "commit":  "e9f8cf2ee7b9ef46dad407b1be040bdc4045de9b",
+                                          "dirty":  false,
+                                          "builtAt":  "2027-01-01T22:39:21.374Z"
+                                      },
+                        "buildInfoError":  null,
+                        "repoCommit":  null,
+                        "node":  {
+                                     "version":  "v24.22.1",
+                                     "nodePath":  "D:\\nodejs\\node.exe"
+                                 },
+                        "os":  {
+                                   "caption":  "Microsoft Windows 11 IoT 企业版订阅 LTSC",
+                                   "version":  "10.0.26100",
+                                   "build":  "26100",
+                                   "architecture":  "64 位",
+                                   "processorArchitecture":  "AMD64",
+                                   "powershellVersion":  "5.1.26100.2161"
+                               },
+                        "counts":  {
+                                       "cmdWrappers":  0,
+                                       "daemonCmdWrappers":  0,
+                                       "ansCjsMcp":  0,
+                                       "ansCjsMcpWithChild":  0,
+                                       "ansCjsMcpInProcess":  0,
+                                       "ansMcpPaired":  0,
+                                       "mcpEntry":  0,
+                                       "mcpDaemon":  0,
+                                       "mcpBridge":  0,
+                                       "mcpHttpStandalone":  1,
+                                       "ansMcpStandalone":  0,
+                                       "pluginServer":  0,
+                                       "hooks":  0,
+                                       "contextMode":  3,
+                                       "oneMcp":  0,
+                                       "nodeAll":  7,
+                                       "capy":  1
+                                   },
+                        "sums":  {
+                                     "cmdWrappersWsMB":  0,
+                                     "cmdWrappersPrivMB":  0,
+                                     "daemonCmdWrappersWsMB":  0,
+                                     "daemonCmdWrappersPrivMB":  0,
+                                     "ansCjsMcpWsMB":  0,
+                                     "ansCjsMcpPrivMB":  0,
+                                     "ansCjsMcpWithChildWsMB":  0,
+                                     "ansCjsMcpWithChildPrivMB":  0,
+                                     "ansCjsMcpInProcessWsMB":  0,
+                                     "ansCjsMcpInProcessPrivMB":  0,
+                                     "ansMcpPairedWsMB":  0,
+                                     "ansMcpPairedPrivMB":  0,
+                                     "mcpEntryWsMB":  0,
+                                     "mcpEntryPrivMB":  0,
+                                     "mcpDaemonWsMB":  0,
+                                     "mcpDaemonPrivMB":  0,
+                                     "mcpBridgeWsMB":  0,
+                                     "mcpBridgePrivMB":  0,
+                                     "mcpHttpStandaloneWsMB":  104.8,
+                                     "mcpHttpStandalonePrivMB":  66.6,
+                                     "ansMcpStandaloneWsMB":  0,
+                                     "ansMcpStandalonePrivMB":  0,
+                                     "pluginServerWsMB":  0,
+                                     "pluginServerPrivMB":  0,
+                                     "hooksWsMB":  0,
+                                     "hooksPrivMB":  0,
+                                     "contextModeWsMB":  272.8,
+                                     "contextModePrivMB":  182.8,
+                                     "oneMcpWsMB":  0,
+                                     "oneMcpPrivMB":  0,
+                                     "nodeAllWsMB":  1096.7,
+                                     "nodeAllPrivMB":  948.6,
+                                     "capyWsMB":  261.2,
+                                     "capyPrivMB":  200.5
+                                 },
+                        "averages":  {
+                                         "cmdWrappersWsMB":  0,
+                                         "cmdWrappersPrivMB":  0,
+                                         "daemonCmdWrappersWsMB":  0,
+                                         "daemonCmdWrappersPrivMB":  0,
+                                         "ansCjsMcpWsMB":  0,
+                                         "ansCjsMcpPrivMB":  0,
+                                         "ansCjsMcpWithChildWsMB":  0,
+                                         "ansCjsMcpWithChildPrivMB":  0,
+                                         "ansCjsMcpInProcessWsMB":  0,
+                                         "ansCjsMcpInProcessPrivMB":  0,
+                                         "ansMcpPairedWsMB":  0,
+                                         "ansMcpPairedPrivMB":  0,
+                                         "mcpEntryWsMB":  0,
+                                         "mcpEntryPrivMB":  0,
+                                         "mcpDaemonWsMB":  0,
+                                         "mcpDaemonPrivMB":  0,
+                                         "mcpBridgeWsMB":  0,
+                                         "mcpBridgePrivMB":  0,
+                                         "mcpHttpStandaloneWsMB":  104.8,
+                                         "mcpHttpStandalonePrivMB":  66.6,
+                                         "ansMcpStandaloneWsMB":  0,
+                                         "ansMcpStandalonePrivMB":  0,
+                                         "pluginServerWsMB":  0,
+                                         "pluginServerPrivMB":  0,
+                                         "hooksWsMB":  0,
+                                         "hooksPrivMB":  0,
+                                         "contextModeWsMB":  90.9,
+                                         "contextModePrivMB":  60.9,
+                                         "oneMcpWsMB":  0,
+                                         "oneMcpPrivMB":  0,
+                                         "nodeAllWsMB":  156.7,
+                                         "nodeAllPrivMB":  135.5,
+                                         "capyWsMB":  261.2,
+                                         "capyPrivMB":  200.5
+                                     },
+                        "anysearch":  {
+                                          "processCount":  0,
+                                          "privateMB":  0,
+                                          "workingSetMB":  0,
+                                          "perJam":  {
+                                                         "privateMB":  null,
+                                                         "workingSetMB":  null,
+                                                         "processCount":  null,
+                                                         "cmdPrivateMB":  null,
+                                                         "mcpEntryPrivateMB":  null,
+                                                         "mcpBridgePrivateMB":  null,
+                                                         "mcpDaemonPrivateMB":  null,
+                                                         "ansMcpPairedPrivateMB":  null,
+                                                         "ansCjsPrivateMB":  null
+                                                     }
+                                      },
+                        "excluded":  {
+                                         "contextMode":  {
+                                                             "count":  3,
+                                                             "privateMB":  182.8,
+                                                             "workingSetMB":  272.8
+                                                         },
+                                         "oneMcp":  {
+                                                        "count":  0,
+                                                        "privateMB":  0,
+                                                        "workingSetMB":  0
+                                                    },
+                                         "pluginServer":  {
+                                                              "count":  0,
+                                                              "privateMB":  0,
+                                                              "workingSetMB":  0
+                                                          },
+                                         "hooks":  {
+                                                       "count":  0,
+                                                       "privateMB":  0,
+                                                       "workingSetMB":  0
+                                                   },
+                                         "ansMcpStandalone":  {
+                                                                  "count":  0,
+                                                                  "privateMB":  0,
+                                                                  "workingSetMB":  0
+                                                              },
+                                         "mcpHttpStandalone":  {
+                                                                   "count":  1,
+                                                                   "privateMB":  66.6,
+                                                                   "workingSetMB":  104.8
+                                                               }
+                                     },
+                        "pairs":  [
+
+                                  ],
+                        "entries":  [
+
+                                    ],
+                        "daemons":  [
+
+                                    ],
+                        "bridges":  [
+
+                                    ],
+                        "standalone":  [
+
+                                       ],
+                        "httpStandalone":  [
+                                               {
+                                                   "pid":  2340,
+                                                   "ppid":  26076,
+                                                   "parentName":  "cmd.exe",
+                                                   "created":  "2027-01-02T19:32:25.9343360+08:00",
+                                                   "ageMinutes":  5.2,
+                                                   "wsMB":  104.8,
+                                                   "privMB":  66.6,
+                                                   "cmd":  "\"node\"   \"C:\\Users\\Administrator\\AppData\\Roaming\\npm\\\\node_modules\\@anysearch-cli\\cli\\bin\\ans-mcp.cjs\" --transport http --port 3011"
+                                               }
+                                           ],
+                        "processRecords":  {
+                                               "dbPath":  "C:\\Users\\Administrator\\.ans\\ans.db",
+                                               "available":  true,
+                                               "openByEntry":  {
+                                                                   "mcp":  4
+                                                               },
+                                               "mcpOpen":  4,
+                                               "mcpEnded":  103,
+                                               "totalRows":  113,
+                                               "openCliPids":  [
+
+                                                               ],
+                                               "cliOpenMatchesAnysearch":  0,
+                                               "betterSqlitePath":  "C:\\Users\\Administrator\\AppData\\Roaming\\npm\\node_modules\\@anysearch-cli\\cli\\node_modules\\better-sqlite3",
+                                               "note":  "process_records is a historical registry with stale rows and PID reuse; it is NOT a process count. Read from a temp copy; nothing is written under ~/.ans. The temp copy is a point-in-time copy; the source DB may change during the query.",
+                                               "cleanupWarning":  null,
+                                               "error":  null
+                                           },
+                        "discovery":  {
+                                          "dir":  "C:\\Users\\Administrator\\.ans\\mcp",
+                                          "exists":  true,
+                                          "files":  [
+
+                                                    ],
+                                          "error":  null
+                                      },
+                        "serverJson":  null,
+                        "serverJsonPidAlive":  null,
+                        "serverJsonError":  null,
+                        "ports":  [
+
+                                  ],
+                        "capyMain":  {
+                                         "pid":  29304,
+                                         "created":  "2027-01-02T18:55:15.8771700+08:00",
+                                         "wsMB":  261.2,
+                                         "privMB":  200.5,
+                                         "cmd":  "\"C:\\Users\\Administrator\\AppData\\Local\\Programs\\Capy\\Capy.exe\" "
+                                     },
+                        "nodeAll":  {
+                                        "count":  7,
+                                        "wsMB":  1096.7,
+                                        "privMB":  948.6
+                                    },
+                        "warnings":  [
+
+                                     ],
+                        "notes":  [
+                                      "n is the jam count N: -N override when given; otherwise cmdWrappers + ansCjsNotUnderCmd + directMcpEntry + directBridge (see nBreakdown).",
+                                      "perJam values divide by the first sample n (see perJamN; null when n is 0); processCount uses 2 decimals, other perJam values use 1 decimal.",
+                                      "processRecords is read from a temp copy of ANS_DB_PATH or ~/.ans/ans.db; stale rows and PID reuse mean it is not a process count.",
+                                      "warnings lists non-fatal lookup failures; top-level warnings is the unique union of per-sample warnings.",
+                                      "Private memory (PrivatePageCount) is the primary metric; working set (WorkingSetSize) is auxiliary and can be trimmed by Windows."
+                                  ]
+                    }
+                ],
+    "sampleErrors":  [
+
+                     ],
+    "median":  {
+                   "perJamN":  null,
+                   "anysearch":  {
+                                     "processCount":  0,
+                                     "privateMB":  0,
+                                     "workingSetMB":  0,
+                                     "perJam":  {
+                                                    "privateMB":  null,
+                                                    "workingSetMB":  null,
+                                                    "processCount":  null,
+                                                    "cmdPrivateMB":  null,
+                                                    "mcpEntryPrivateMB":  null,
+                                                    "mcpBridgePrivateMB":  null,
+                                                    "mcpDaemonPrivateMB":  null,
+                                                    "ansMcpPairedPrivateMB":  null,
+                                                    "ansCjsPrivateMB":  null
+                                                }
+                                 },
+                   "counts":  {
+                                  "mcpEntry":  0,
+                                  "mcpBridge":  0,
+                                  "mcpDaemon":  0,
+                                  "cmdWrappers":  0,
+                                  "ansMcpPaired":  0
+                              }
+               },
+    "min":  {
+                "perJamN":  null,
+                "anysearch":  {
+                                  "processCount":  0,
+                                  "privateMB":  0,
+                                  "workingSetMB":  0,
+                                  "perJam":  {
+                                                 "privateMB":  null,
+                                                 "workingSetMB":  null,
+                                                 "processCount":  null,
+                                                 "cmdPrivateMB":  null,
+                                                 "mcpEntryPrivateMB":  null,
+                                                 "mcpBridgePrivateMB":  null,
+                                                 "mcpDaemonPrivateMB":  null,
+                                                 "ansMcpPairedPrivateMB":  null,
+                                                 "ansCjsPrivateMB":  null
+                                             }
+                              },
+                "counts":  {
+                               "mcpEntry":  0,
+                               "mcpBridge":  0,
+                               "mcpDaemon":  0,
+                               "cmdWrappers":  0,
+                               "ansMcpPaired":  0
+                           }
+            },
+    "max":  {
+                "perJamN":  null,
+                "anysearch":  {
+                                  "processCount":  0,
+                                  "privateMB":  0,
+                                  "workingSetMB":  0,
+                                  "perJam":  {
+                                                 "privateMB":  null,
+                                                 "workingSetMB":  null,
+                                                 "processCount":  null,
+                                                 "cmdPrivateMB":  null,
+                                                 "mcpEntryPrivateMB":  null,
+                                                 "mcpBridgePrivateMB":  null,
+                                                 "mcpDaemonPrivateMB":  null,
+                                                 "ansMcpPairedPrivateMB":  null,
+                                                 "ansCjsPrivateMB":  null
+                                             }
+                              },
+                "counts":  {
+                               "mcpEntry":  0,
+                               "mcpBridge":  0,
+                               "mcpDaemon":  0,
+                               "cmdWrappers":  0,
+                               "ansMcpPaired":  0
+                           }
+            },
+    "notes":  [
+                  "n is the jam count N: -N override when given; otherwise cmdWrappers + ansCjsNotUnderCmd + directMcpEntry + directBridge (see nBreakdown).",
+                  "perJam values divide by the first sample n (see perJamN; null when n is 0); processCount uses 2 decimals, other perJam values use 1 decimal.",
+                  "processRecords is read from a temp copy of ANS_DB_PATH or ~/.ans/ans.db; stale rows and PID reuse mean it is not a process count.",
+                  "warnings lists non-fatal lookup failures; top-level warnings is the unique union of per-sample warnings.",
+                  "Private memory (PrivatePageCount) is the primary metric; working set (WorkingSetSize) is auxiliary and can be trimmed by Windows."
+              ]
+}
