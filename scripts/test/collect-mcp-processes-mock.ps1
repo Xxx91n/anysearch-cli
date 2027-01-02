@@ -145,6 +145,30 @@ switch ($Scenario) {
       (New-FakeProc 'node.exe' 301 101 'node --import tsx D:\repo\apps\mcp\src\index.ts --transport http --daemon' 20 70)
     )
   }
+  'phase2b-entry-script-pure' {
+    $global:FakeProcs = @(
+      $capy,
+      (New-FakeProc 'node.exe' 101 1 'node "C:\npm\node_modules\@anysearch-cli\cli\mcp\dist\index.js" --bridge' 10 30),
+      (New-FakeProc 'node.exe' 201 1 'node "C:\npm\node_modules\@anysearch-cli\cli\mcp\dist\index.js" --bridge' 10 30),
+      (New-FakeProc 'node.exe' 301 101 'node "C:\npm\node_modules\@anysearch-cli\cli\mcp\dist\index.js" --transport http --daemon' 20 70)
+    )
+  }
+  'phase2b-mcp-package' {
+    $global:FakeProcs = @(
+      $capy,
+      (New-FakeProc 'node.exe' 101 1 'node "C:\npm\node_modules\@anysearch-cli\mcp\dist\index.js" --bridge' 10 30),
+      (New-FakeProc 'node.exe' 201 1 'node "C:\npm\node_modules\@anysearch-cli\mcp\dist\index.js" --bridge' 10 30),
+      (New-FakeProc 'node.exe' 301 101 'node "C:\npm\node_modules\@anysearch-cli\mcp\dist\index.js" --transport http --daemon' 20 70)
+    )
+  }
+  'phase2b-dev-dist' {
+    $global:FakeProcs = @(
+      $capy,
+      (New-FakeProc 'node.exe' 101 1 'node D:\repo\apps\mcp\dist\index.js --bridge' 10 30),
+      (New-FakeProc 'node.exe' 201 1 'node D:\repo\apps\mcp\dist\index.js --bridge' 10 30),
+      (New-FakeProc 'node.exe' 301 101 'node D:\repo\apps\mcp\dist\index.js --transport http --daemon' 20 70)
+    )
+  }
   'direct-stdio' {
     $global:FakeProcs = @(
       $capy,
@@ -168,7 +192,8 @@ switch ($Scenario) {
       (New-FakeProc 'node.exe' 401 1 'node C:\tools\context-mode\index.js' 10 40),
       (New-FakeProc '1mcp-win32-x64.exe' 501 1 'C:\tools\1mcp\1mcp-win32-x64.exe' 5 20),
       (New-FakeProc 'node.exe' 601 1 'node C:\npm\node_modules\@anysearch-cli\cli\bin\ans-plugin-server.cjs' 10 30),
-      (New-FakeProc 'node.exe' 701 1 'node C:\npm\node_modules\@anysearch-cli\cli\bin\ans-hook-claude.cjs' 5 10)
+      (New-FakeProc 'node.exe' 701 1 'node C:\npm\node_modules\@anysearch-cli\cli\bin\ans-hook-claude.cjs' 5 10),
+      (New-FakeProc 'node.exe' 801 1 'node C:\tools\other\mcp\dist\index.js --transport http --daemon' 10 40)
     )
   }
   'http-standalone' {
